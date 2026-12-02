@@ -1,0 +1,13 @@
+{
+  "name": "wintheme-studio-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "frontend:dev": "pnpm.cmd --dir frontend dev",
+    "frontend:build": "pnpm.cmd --dir frontend build",
+    "frontend:typecheck": "pnpm.cmd --dir frontend typecheck",
+    "tauri:dev": "cargo tauri dev",
+    "tauri:build": "cargo tauri build",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml"
+  }
+}

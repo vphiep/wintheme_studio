@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0.0",
+  "id": "obsidian-glass",
+  "name": "Obsidian Glass",
+  "version": "1.0.0",
+  "author": "WinTheme Studio",
+  "description": "Ultra-clean monochrome slate-blue and obsidian frosted glass aesthetic with zero visual clutter.",
+  "category": "Glassmorphism",
+  "tags": ["obsidian", "slate", "frosted", "minimal"],
+  "compatibility": {
+    "min_windows_build": 22621,
+    "recommended_third_party": ["translucenttb"]
+  },
+  "appearance": {
+    "mode": "dark",
+    "system_mode": "dark",
+    "accent_color": "#60A5FA",
+    "colorize_titlebars": false,
+    "colorize_taskbar": false,
+    "transparency": true,
+    "window_corners": "rounded",
+    "wallpaper_mode": "fill"
+  },
+  "taskbar": {
+    "alignment": "center",
+    "transparency": true,
+    "auto_hide": false,
+    "search_mode": "icon_only",
+    "show_widgets": false,
+    "show_task_view": false,
+    "multi_monitor_mode": "main_and_open"
+  },
+  "start_menu": {
+    "layout": "more_pins",
+    "show_recommendations": false
+  },
+  "icons": {
+    "show_this_pc": false,
+    "show_recycle_bin": true,
+    "show_user_files": false,
+    "show_network": false,
+    "show_control_panel": false,
+    "overrides": {}
+  }
+}
