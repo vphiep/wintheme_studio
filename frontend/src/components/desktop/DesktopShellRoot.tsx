@@ -2,9 +2,14 @@ import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { GlobalMotionProvider } from '../../animations/motion-provider';
+import { AmbientColorProvider } from '../../design-system/ambient-color';
+import {
+  GlassEnvironmentProvider,
+  LiquidGlassProvider,
+} from '../../design-system/liquid-glass';
+import { I18nProvider } from '../../localization';
 import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import type {
-  AudioSpectrumFrame,
   DynamicIslandMode,
   DynamicIslandState,
   InstalledAppShortcut,
@@ -21,7 +26,6 @@ import { TopStatusBar } from './TopStatusBar';
 export function DesktopShellRoot() {
   const [workspace, setWorkspace] = useState<LiquidGlassWorkspace | null>(null);
   const [islandState, setIslandState] = useState<DynamicIslandState | null>(null);
-  const [spectrum, setSpectrum] = useState<AudioSpectrumFrame | undefined>(undefined);
   const [accentHex, setAccentHex] = useState('#00E5FF');
   const [darkMode, setDarkMode] = useState(true);
   const [controlOpen, setControlOpen] = useState(false);
@@ -43,17 +47,17 @@ export function DesktopShellRoot() {
     });
 
     let unlistenIsland: (() => void) | undefined;
-    let unlistenAudio: (() => void) | undefined;
+    let unlistenWorkspace: (() => void) | undefined;
     if (isTauriRuntime()) {
       void listen<DynamicIslandState>('island:state-changed', (ev) => {
         setIslandState(ev.payload);
       }).then((fn) => {
         unlistenIsland = fn;
       });
-      void listen<AudioSpectrumFrame>('audio:spectrum', (ev) => {
-        setSpectrum(ev.payload);
+      void listen<LiquidGlassWorkspace>('workspace:changed', (ev) => {
+        if (ev.payload) setWorkspace(ev.payload);
       }).then((fn) => {
-        unlistenAudio = fn;
+        unlistenWorkspace = fn;
       });
     }
 
@@ -75,7 +79,7 @@ export function DesktopShellRoot() {
     window.addEventListener('keydown', onKey);
     return () => {
       unlistenIsland?.();
-      unlistenAudio?.();
+      unlistenWorkspace?.();
       window.clearInterval(id);
       window.removeEventListener('keydown', onKey);
     };
@@ -118,18 +122,28 @@ export function DesktopShellRoot() {
   };
 
   return (
-    <GlobalMotionProvider osReducedMotion={islandState.telemetry.reduced_motion}>
-      <div
-        className="relative flex h-screen w-screen flex-col justify-between overflow-hidden select-none text-slate-100"
-        style={{
-          background: darkMode
-            ? `radial-gradient(circle at 20% 20%, ${accentHex}2A 0%, transparent 46%), radial-gradient(circle at 80% 75%, #1E293B 0%, #050810 68%)`
-            : `radial-gradient(circle at 25% 20%, ${accentHex}33 0%, transparent 46%), linear-gradient(135deg, #CBD8EA 0%, #9EB8D8 100%)`,
-        }}
-      >
-        <TopStatusBar
-          islandState={islandState}
-          spectrum={spectrum}
+    <I18nProvider>
+      <GlobalMotionProvider osReducedMotion={islandState.telemetry.reduced_motion}>
+      <LiquidGlassProvider>
+        <AmbientColorProvider>
+          <GlassEnvironmentProvider
+            value={{
+              appearance: darkMode ? 'dark' : 'light',
+              dominantColor: workspace.lighting.primary_color,
+              accentColor: accentHex,
+            }}
+          >
+        <div
+          className="relative flex h-screen w-screen flex-col justify-between overflow-hidden select-none text-slate-100"
+          style={{
+            background: darkMode
+              ? `radial-gradient(circle at 20% 20%, ${accentHex}2A 0%, transparent 46%), radial-gradient(circle at 80% 75%, #1E293B 0%, #050810 68%)`
+              : `radial-gradient(circle at 25% 20%, ${accentHex}33 0%, transparent 46%), linear-gradient(135deg, #CBD8EA 0%, #9EB8D8 100%)`,
+          }}
+        >
+          <TopStatusBar
+            islandState={islandState}
+            lighting={workspace.lighting}
           accentHex={accentHex}
           darkMode={darkMode}
           onIslandModeChange={(mode: DynamicIslandMode) =>
@@ -141,6 +155,9 @@ export function DesktopShellRoot() {
           onMediaAction={(action) =>
             void tauriClient.controlMediaSession(action).then(setIslandState)
           }
+          onSelectSession={(sid) =>
+            void tauriClient.selectMediaSession(sid).then(setIslandState)
+          }
           onSetVolume={(pct) =>
             void tauriClient
               .setSystemVolume(pct)
@@ -151,7 +168,15 @@ export function DesktopShellRoot() {
               .setSystemMute(muted)
               .then((telemetry) => setIslandState((p) => (p ? { ...p, telemetry } : p)))
           }
+          onSetBrightness={(pct) =>
+            void tauriClient
+              .setSystemBrightness(pct)
+              .then((telemetry) => setIslandState((p) => (p ? { ...p, telemetry } : p)))
+          }
           onToggleThemeMode={handleToggleThemeMode}
+          onDismissNotification={(id) =>
+            void tauriClient.dismissIslandNotification(id).then(setIslandState)
+          }
           onToggleControlCenter={() => setControlOpen((v) => !v)}
           onOpenLauncher={() => setLauncherOpen(true)}
           onPushTestNotification={() =>
@@ -210,6 +235,10 @@ export function DesktopShellRoot() {
           onClose={() => setLauncherOpen(false)}
         />
       </div>
+      </GlassEnvironmentProvider>
+        </AmbientColorProvider>
+      </LiquidGlassProvider>
     </GlobalMotionProvider>
+    </I18nProvider>
   );
 }

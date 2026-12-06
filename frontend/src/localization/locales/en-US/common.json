@@ -1,0 +1,97 @@
+{
+  "appName": "WinTheme Studio",
+  "initializing": "Initializing WinTheme Studio...",
+  "nav": {
+    "dashboard": "Dashboard",
+    "liquidGlass": "Liquid Glass",
+    "glassPlayground": "Glass Playground",
+    "dynamicIsland": "Dynamic Island",
+    "animations": "Motion Engine",
+    "themes": "Themes",
+    "taskbar": "Taskbar",
+    "startMenu": "Start Menu",
+    "appearance": "Windows Appearance",
+    "wallpapers": "Wallpapers",
+    "icons": "Icons",
+    "settings": "Settings"
+  },
+  "titleBar": {
+    "nativeWin32": "NATIVE WIN32",
+    "uiPreview": "UI PREVIEW",
+    "safeGuard": "Safe Registry Guard Active",
+    "minimize": "Minimize",
+    "maximize": "Maximize",
+    "close": "Close"
+  },
+  "sidebar": {
+    "windowsBuild": "Windows Build {{build}}",
+    "safeScope": "HKCU + Theme Pack Safe Scope",
+    "detecting": "Detecting OS..."
+  },
+  "actions": {
+    "apply": "Apply",
+    "applyChanges": "Apply Changes",
+    "back": "Back",
+    "cancel": "Cancel",
+    "close": "Close",
+    "reset": "Reset",
+    "resetDefault": "Reset to Default",
+    "restore": "Restore",
+    "save": "Save",
+    "preview": "Preview",
+    "active": "ACTIVE",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "live": "Live",
+    "exit": "Exit",
+    "restart": "Restart"
+  },
+  "desktop": {
+    "desktopOne": "Desktop 1",
+    "apps": "Apps",
+    "launcherPlaceholder": "Search Windows Start Menu applications...",
+    "quickMenu": "Quick Menu",
+    "quickMenuTitle": "WinTheme Studio Quick Menu",
+    "controlCenter": "Control Center",
+    "hybridSubtitle": "Windows 11 Hybrid",
+    "wifi": "Wi-Fi",
+    "bluetooth": "Bluetooth",
+    "nightLight": "Night Light",
+    "settingsLink": "Settings ↗",
+    "darkMode": "Dark Mode",
+    "lightMode": "Light Mode",
+    "nativeToggle": "Native Toggle",
+    "systemSound": "System Sound",
+    "muted": "Muted",
+    "battery": "Battery {{percent}}%",
+    "displaySettings": "Display Settings ↗",
+    "toggleMute": "Toggle Mute",
+    "notifications": "Notifications",
+    "exitDesktop": "Exit Liquid Glass Desktop",
+    "launchDesktop": "Launch Liquid Glass Desktop",
+    "appLauncher": "App Launcher",
+    "menuItems": {
+      "dashboard": "Dashboard",
+      "desktop": "Desktop customization",
+      "themes": "Theme library",
+      "widgets": "Widget management",
+      "island": "Dynamic Island settings",
+      "animations": "Animation settings",
+      "perf": "Performance monitor",
+      "settings": "General settings",
+      "restartDesktop": "Restart desktop",
+      "exit": "Exit"
+    }
+  },
+  "modal": {
+    "reviewTitle": "Review Theme Apply Plan",
+    "backupCreated": "Backup snapshot created automatically",
+    "targetChanges": "Target Windows changes",
+    "riskWarnings": "Compatibility notes & warnings",
+    "confirmApply": "Confirm & Apply Theme"
+  },
+  "widgets": {
+    "today": "Today {{day}}",
+    "power": "Power"
+  }
+}

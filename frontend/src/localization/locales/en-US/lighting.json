@@ -1,0 +1,122 @@
+{
+  "studioTitle": "Dynamic Ambient Color Engine",
+  "studioSubtitle": "Shared across Preview & Desktop Dynamic Island with LRU palette caching and smooth {{duration}}ms transitions.",
+  "resetAmbient": "Reset Ambient",
+  "enableAmbient": "Enable Dynamic Ambient Color",
+  "enableAmbientDesc": "Applies Gaussian-blurred artwork ambient lighting strictly behind foreground controls.",
+  "autoExtract": "Automatic Palette Extraction",
+  "autoExtractDesc": "Quantizes dominant hues from track artwork with CORS-safe downsampling.",
+  "ambientModeLabel": "Ambient Lighting Mode",
+  "extractedSwatches": "Extracted Palette Swatches",
+  "colorCount": "{{count}} colors",
+  "manualPrimary": "Manual Primary",
+  "manualSecondary": "Manual Secondary",
+  "manualAccent": "Manual Accent",
+  "renderQuality": "Ambient Render Quality",
+  "sliders": {
+    "ambientIntensity": "Ambient Intensity",
+    "blurRadius": "Background Blur Radius",
+    "gradientIntensity": "Gradient Intensity",
+    "saturation": "Color Saturation",
+    "transitionDuration": "Transition Duration",
+    "audioReactiveIntensity": "Audio-Reactive Intensity"
+  },
+  "modes": {
+    "youtube-ambient": {
+      "label": "YouTube Ambient",
+      "short": "YouTube",
+      "desc": "Soft atmospheric glow with luminous background lift and wide blur diffusion."
+    },
+    "apple-music-ambient": {
+      "label": "Apple Music Ambient",
+      "short": "Apple Music",
+      "desc": "Deep album artwork color washes with rich gradient depth and smooth fades."
+    },
+    "liquid-glass-ambient": {
+      "label": "Liquid Glass Ambient",
+      "short": "Liquid Glass",
+      "desc": "Balanced translucent aura engineered for Liquid Glass edge highlights and clarity."
+    },
+    "minimal-ambient": {
+      "label": "Minimal Ambient",
+      "short": "Minimal",
+      "desc": "Ultra-subtle ambient tint for distraction-free focus over any wallpaper."
+    },
+    "custom": {
+      "label": "Custom",
+      "short": "Custom",
+      "desc": "Fine-tuned ambient parameters with manual or auto extraction."
+    }
+  },
+  "colorSource": {
+    "title": "Color Source",
+    "artwork": "Album Artwork",
+    "customPalette": "Custom Palette",
+    "automatic": "Automatic"
+  },
+  "quality": {
+    "low": "Low",
+    "balanced": "Balanced",
+    "high": "High",
+    "ultra": "Ultra"
+  },
+  "quickSettings": {
+    "title": "Lighting Studio",
+    "tooltip": "Lighting Studio Quick Settings",
+    "audioReactive": "Audio Reactive",
+    "openFullStudio": "Open Full Lighting Studio",
+    "reset": "Reset to Default",
+    "tabs": {
+      "system": "System",
+      "lighting": "Lighting",
+      "visualizer": "Visualizer"
+    }
+  },
+  "presets": {
+    "title": "Lighting Studio Presets",
+    "visualizerTitle": "3D Visualizer Mode",
+    "paletteTitle": "Color Palette & Custom Colors",
+    "wasapiTitle": "WASAPI Audio Analysis & Sensitivity",
+    "enableReactivity": "Enable Real-Time Audio Reactivity",
+    "enableReactivityDesc": "Captures local WASAPI loopback FFT locally (no audio stored).",
+    "geometryTitle": "3D Geometry, Depth & Quality Profile"
+  },
+  "visualizerModes": {
+    "orb": "Energy Orb",
+    "wave": "Fluid Wave",
+    "spectrum": "Spectrum",
+    "particles": "Particles",
+    "aurora": "Ambient Glow",
+    "duo": "Duo Shapes",
+    "silk_wave": "Silk Wave"
+  },
+  "adaptiveColor": {
+    "title": "Adaptive Color & Contrast Synchronization",
+    "syncAmbient": "Synchronize with Ambient Color",
+    "syncAmbientDesc": "Dynamically updates visualizer palette whenever Dynamic Island artwork or background changes.",
+    "adaptiveContrast": "Adaptive Contrast Protection",
+    "adaptiveContrastDesc": "Maintains contrast and visual separation across dark, colored, and bright backgrounds.",
+    "customContrast": "Minimum Contrast Protection in Custom Mode",
+    "customContrastDesc": "Automatically lifts or outlines custom colors when background contrast drops.",
+    "colorModeLabel": "Visualizer Color Mode",
+    "paletteIntensity": "Adaptive Palette Intensity",
+    "transitionMs": "Color Transition Duration",
+    "contrastStrength": "Contrast Strength",
+    "highlightIntensity": "Highlight Intensity",
+    "colorModes": {
+      "auto_adaptive": "Auto Adaptive",
+      "ambient_match": "Ambient Match",
+      "complementary": "Complementary",
+      "high_contrast": "High Contrast",
+      "custom": "Custom"
+    }
+  },
+  "audioDynamics": {
+    "beatDetection": "Beat & Transient Detection",
+    "beatDetectionDesc": "Triggers synchronized beat pulses with adaptive threshold and refractory gating.",
+    "beatThreshold": "Beat Threshold",
+    "attackSpeed": "Attack Speed",
+    "releaseSpeed": "Release Speed",
+    "smoothing": "Signal Smoothing"
+  }
+}

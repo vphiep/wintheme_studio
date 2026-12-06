@@ -547,7 +547,8 @@ impl Win32Platform {
     #[cfg(not(target_os = "windows"))]
     pub fn apply_window_backdrop(_hwnd_raw: isize) {}
 
-    /// Configures transparent floating overlay windows with zero DWM border/outline and no focus stealing.
+    /// Preserves tao/WebView2 per-pixel alpha composition while hiding overlay from Alt-Tab
+    /// and disabling DWM native border outline without overwriting DWM blur-behind transparency.
     #[cfg(target_os = "windows")]
     pub fn configure_overlay_hwnd(hwnd_raw: isize) {
         use windows::Win32::Foundation::HWND;
@@ -563,6 +564,12 @@ impl Win32Platform {
         let corner = DWMWCP_DONOTROUND.0;
         let no_border = DWMWA_COLOR_NONE;
         unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next_ex = ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
+            if next_ex != ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
+            }
+
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -575,10 +582,32 @@ impl Win32Platform {
                 &no_border as *const _ as *const std::ffi::c_void,
                 std::mem::size_of_val(&no_border) as u32,
             );
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next = ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
-            let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn apply_rounded_overlay_region(
+        hwnd_raw: isize,
+        _width_px: i32,
+        _height_px: i32,
+        _radius_px: i32,
+    ) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::SetWindowRgn;
+
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        unsafe {
+            let _ = SetWindowRgn(hwnd, None, true);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn apply_rounded_overlay_region(
+        _hwnd_raw: isize,
+        _width_px: i32,
+        _height_px: i32,
+        _radius_px: i32,
+    ) {
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -787,4 +816,170 @@ impl Win32Platform {
 
     #[cfg(not(target_os = "windows"))]
     pub fn notify_shell_assoc_changed() {}
+
+    #[cfg(target_os = "windows")]
+    pub fn restore_and_focus_hwnd(hwnd_raw: isize) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn restore_and_focus_hwnd(_hwnd_raw: isize) {}
+
+    /// Opens a file with its default handler, or reveals it selected in Explorer.
+    #[cfg(target_os = "windows")]
+    pub fn shell_open_path(path: &std::path::Path, reveal: bool) -> AppResult<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{w, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let to_wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() };
+        let result = unsafe {
+            if reveal {
+                let mut arg = std::ffi::OsString::from("/select,\"");
+                arg.push(path.as_os_str());
+                arg.push("\"");
+                let arg_w = to_wide(&arg);
+                ShellExecuteW(None, w!("open"), w!("explorer.exe"), PCWSTR(arg_w.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL)
+            } else {
+                let file_w = to_wide(path.as_os_str());
+                ShellExecuteW(None, w!("open"), PCWSTR(file_w.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+            }
+        };
+        // ShellExecute returns a value > 32 on success.
+        if result.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err(AppError::WindowsApi(format!("ShellExecute failed ({})", result.0 as isize)))
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn shell_open_path(_path: &std::path::Path, _reveal: bool) -> AppResult<()> {
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+        use windows::Win32::System::Threading::{
+            CreateEventW, CreateMutexW, OpenEventW, SetEvent, EVENT_MODIFY_STATE,
+        };
+
+        let mutex_name: Vec<u16> = OsStr::new("Local\\WinThemeStudio_SingleInstance_Mutex_v1")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let event_name: Vec<u16> = OsStr::new("Local\\WinThemeStudio_ShowMain_Event_v1")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+
+        unsafe {
+            let mutex = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())).ok()?;
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(event_name.as_ptr())) {
+                    let _ = SetEvent(ev);
+                    let _ = CloseHandle(ev);
+                }
+                let _ = CloseHandle(mutex);
+                return None;
+            }
+
+            let event = match CreateEventW(None, false, false, PCWSTR(event_name.as_ptr())) {
+                Ok(ev) => ev,
+                Err(_) => {
+                    let _ = CloseHandle(mutex);
+                    return Some(SingleInstanceGuard {
+                        mutex_handle: mutex.0 as isize,
+                        event_handle: 0,
+                    });
+                }
+            };
+
+            Some(SingleInstanceGuard {
+                mutex_handle: mutex.0 as isize,
+                event_handle: event.0 as isize,
+            })
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+        Some(SingleInstanceGuard::default())
+    }
+}
+
+#[derive(Default)]
+pub struct SingleInstanceGuard {
+    mutex_handle: isize,
+    event_handle: isize,
+}
+
+impl SingleInstanceGuard {
+    #[cfg(target_os = "windows")]
+    pub fn spawn_wake_listener<F>(&self, on_wake: F)
+    where
+        F: Fn() + Send + 'static,
+    {
+        let ev_raw = self.event_handle;
+        if ev_raw == 0 {
+            return;
+        }
+        std::thread::Builder::new()
+            .name("single-instance-wake".into())
+            .spawn(move || {
+                use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+                use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+
+                let ev = HANDLE(ev_raw as *mut std::ffi::c_void);
+                loop {
+                    let status = unsafe { WaitForSingleObject(ev, INFINITE) };
+                    if status == WAIT_OBJECT_0 {
+                        on_wake();
+                    } else {
+                        break;
+                    }
+                }
+            })
+            .ok();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn spawn_wake_listener<F>(&self, _on_wake: F)
+    where
+        F: Fn() + Send + 'static,
+    {
+    }
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            use windows::Win32::Foundation::{CloseHandle, HANDLE};
+            if self.event_handle != 0 {
+                let _ = CloseHandle(HANDLE(self.event_handle as *mut std::ffi::c_void));
+            }
+            if self.mutex_handle != 0 {
+                let _ = CloseHandle(HANDLE(self.mutex_handle as *mut std::ffi::c_void));
+            }
+        }
+    }
 }

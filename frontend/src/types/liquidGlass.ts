@@ -15,6 +15,14 @@ export type DynamicIslandMode =
   | 'system_status';
 
 export type IslandHorizontalAnchor = 'left' | 'center' | 'right';
+export type IslandAppearanceMode = 'notch' | 'dynamic_island' | 'adaptive';
+export type DefaultMediaPresentation =
+  | 'compact_pill'
+  | 'compact_bar'
+  | 'lyrics_card'
+  | 'radial_studio'
+  | 'vinyl_deck'
+  | 'artwork_hero';
 
 export interface DynamicIslandConfig {
   enabled: boolean;
@@ -27,6 +35,26 @@ export interface DynamicIslandConfig {
   respect_fullscreen: boolean;
   audio_visualization_enabled: boolean;
   visualization_fps: number;
+  system_hud_enabled: boolean;
+  hide_windows_osd: boolean;
+  appearance_mode?: IslandAppearanceMode;
+  enable_hover_expansion?: boolean;
+  hover_delay_ms?: number;
+  notification_duration_ms?: number;
+  animation_speed?: number;
+  idle_width?: number;
+  idle_height?: number;
+  expanded_width?: number;
+  expanded_height?: number;
+  corner_radius?: number;
+  auto_activity_switching?: boolean;
+  default_media_presentation?: DefaultMediaPresentation;
+}
+
+export interface IslandHudEvent {
+  kind: 'volume' | 'brightness';
+  value: number;
+  muted: boolean;
 }
 
 export interface IslandNotification {
@@ -38,23 +66,145 @@ export interface IslandNotification {
   timestamp: string;
 }
 
+export type SmtcPlaybackType = 'unknown' | 'music' | 'video' | 'image';
+
+export interface MediaSessionSummary {
+  session_id: string;
+  source_app_id: string;
+  source_app_name: string;
+  title: string;
+  artist: string;
+  album: string;
+  is_playing: boolean;
+  playback_type_hint?: SmtcPlaybackType;
+  has_artwork?: boolean;
+}
+
+export interface BrowserMediaContext {
+  source: string;
+  host: string;
+  page_url: string;
+  title: string;
+  artist: string;
+  has_video_element: boolean;
+  video_width: number;
+  video_height: number;
+  duration_seconds?: number | null;
+  duration_is_infinite: boolean;
+  seekable_start?: number | null;
+  seekable_end?: number | null;
+  current_time?: number | null;
+  paused: boolean;
+  is_live_explicit: boolean;
+  adapter_hint: string;
+  updated_at_ms: number;
+}
+
 export interface MediaSessionInfo {
   has_session: boolean;
   is_playing: boolean;
+  is_paused?: boolean;
+  track_id?: string;
+  active_session_id?: string;
+  source_app_id?: string;
+  source_app_name?: string;
+  playback_type_hint?: SmtcPlaybackType;
+  can_play_pause?: boolean;
+  can_seek?: boolean;
+  can_skip_next?: boolean;
+  can_skip_previous?: boolean;
+  /** Source app accepts shuffle / repeat changes via Windows media controls. */
+  can_shuffle?: boolean;
+  can_repeat?: boolean;
+  shuffle_active?: boolean;
+  repeat_mode?: 'none' | 'track' | 'list';
+  min_seek_seconds?: number;
+  max_seek_seconds?: number;
   title: string;
   artist: string;
   album: string;
   artwork_data_url?: string;
   progress_seconds: number;
   duration_seconds: number;
+  position_seconds?: number;
+  duration_precise_seconds?: number;
+  playback_rate?: number;
+  timestamp_ms?: number;
+  sessions?: MediaSessionSummary[];
+  selected_session_id?: string | null;
+  browser_context?: BrowserMediaContext | null;
 }
 
 export interface AudioSpectrumFrame {
-  rms: number;
+  playing: boolean;
+  amplitude: number;
+  peak: number;
+  sub_bass?: number;
   bass: number;
   mid: number;
+  high_mid?: number;
   treble: number;
-  bands: number[];
+  beat: number;
+  transient?: number;
+  energy?: number;
+  spectrum: number[];
+  waveform?: number[];
+}
+
+export type VisualizerMode =
+  | 'orb'
+  | 'wave'
+  | 'spectrum'
+  | 'particles'
+  | 'aurora'
+  | 'duo'
+  | 'silk_wave';
+export type VisualizerColorMode =
+  | 'auto_adaptive'
+  | 'ambient_match'
+  | 'complementary'
+  | 'high_contrast'
+  | 'custom';
+export type AnimationQuality = 'low' | 'balanced' | 'high' | 'ultra';
+export type LightingPresetId =
+  | 'liquid-energy'
+  | 'ocean-flow'
+  | 'aurora'
+  | 'minimal-glass'
+  | 'custom';
+
+export interface LightingStudioConfig {
+  preset: LightingPresetId;
+  mode: VisualizerMode;
+  palette_id: string;
+  primary_color: string;
+  secondary_color: string;
+  accent_color: string;
+  audio_sensitivity: number;
+  bass_sensitivity: number;
+  mid_sensitivity: number;
+  treble_sensitivity: number;
+  noise_threshold: number;
+  depth_3d: number;
+  distortion: number;
+  glow_intensity: number;
+  particle_density: number;
+  quality: AnimationQuality;
+  fps_limit: number;
+  audio_reactivity_enabled: boolean;
+  beat_detection_enabled?: boolean;
+  beat_threshold?: number;
+  attack_speed?: number;
+  release_speed?: number;
+  smoothing?: number;
+  color_mode?: VisualizerColorMode;
+  ambient_sync_enabled?: boolean;
+  adaptive_contrast_enabled?: boolean;
+  custom_contrast_protection?: boolean;
+  adaptive_palette_intensity?: number;
+  color_transition_ms?: number;
+  contrast_strength?: number;
+  highlight_intensity?: number;
 }
 
 export interface SystemTelemetry {
@@ -63,17 +213,23 @@ export interface SystemTelemetry {
   volume_percent: number;
   muted: boolean;
   mic_active: boolean;
+  /** An app is currently capturing from the microphone. */
+  mic_in_use?: boolean;
   network_connected: boolean;
   network_label: string;
+  network_type?: 'wifi' | 'ethernet' | 'cellular' | 'none';
   cpu_usage_percent: number;
   memory_usage_percent: number;
   reduced_motion: boolean;
+  brightness_percent?: number;
+  brightness_supported?: boolean;
 }
 
 export interface DynamicIslandState {
   mode: DynamicIslandMode;
   config: DynamicIslandConfig;
   active_notification?: IslandNotification;
+  notification_queue?: IslandNotification[];
   media: MediaSessionInfo;
   telemetry: SystemTelemetry;
 }
@@ -130,4 +286,5 @@ export interface LiquidGlassWorkspace {
   island: DynamicIslandConfig;
   dock: DockConfig;
   widgets: WidgetLayoutItem[];
+  lighting: LightingStudioConfig;
 }

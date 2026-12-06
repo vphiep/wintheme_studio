@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   BatteryCharging,
   Bluetooth,
@@ -9,9 +9,13 @@ import {
   VolumeX,
   Wifi,
 } from 'lucide-react';
-import { buildGlassSurfaceStyle } from '../../design-system/materials';
+import { useMotionEngine } from '../../animations/motion-provider';
+import { popoverVariants } from '../../animations/motion-variants';
+import { accessibleSpring } from '../../animations/reduced-motion';
+import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
+import { useI18n } from '../../localization';
 import type { SystemTelemetry } from '../../types/liquidGlass';
-import { modalVariants, getSpringTransition } from '../animations/motionPresets';
+import { GlassSlider } from '../glass';
 
 interface ControlCenterPopoverProps {
   open: boolean;
@@ -36,7 +40,15 @@ export function ControlCenterPopover({
   onOpenSettingsUri,
   onClose,
 }: ControlCenterPopoverProps) {
-  const reducedMotion = Boolean(useReducedMotion());
+  const { t } = useI18n();
+  const { getSpring, reducedMotion } = useMotionEngine();
+  const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
+  const resolved = useResolvedGlassMaterial({
+    preset: 'thick',
+    borderRadius: 28,
+    tint: accentHex,
+    shadowIntensity: 0.56,
+  });
 
   return (
     <AnimatePresence>
@@ -44,22 +56,28 @@ export function ControlCenterPopover({
         <>
           <div className="fixed inset-0 z-40" onClick={onClose} />
           <motion.div
-            variants={modalVariants}
-            initial="initial"
+            variants={popoverVariants}
+            initial={reducedMotion ? false : 'initial'}
             animate="animate"
             exit="exit"
-            transition={getSpringTransition('snappy', reducedMotion)}
-            style={buildGlassSurfaceStyle('thick', {
-              radius: 'xl',
-              elevated: true,
-              reflection: true,
-              adaptiveTintHex: accentHex,
-            })}
-            className="fixed right-4 top-14 z-50 w-80 space-y-3 p-4 shadow-2xl"
+            transition={spring}
+            style={{
+              ...resolved.containerStyle,
+              color: resolved.textColor,
+              willChange: 'transform, opacity',
+            }}
+            className="lg-surface fixed right-4 top-14 z-50 w-80 overflow-hidden p-4 shadow-2xl"
           >
+            {resolved.renderSpecularLayer && (
+              <div aria-hidden className="lg-specular-layer" style={resolved.specularStyle} />
+            )}
+            {resolved.renderEdgeRing && (
+              <div aria-hidden className="lg-edge-ring" style={resolved.edgeRingStyle} />
+            )}
+            <div className="relative z-10 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold">Control Center</span>
-              <span className="text-[10px] opacity-65">Windows 11 Hybrid</span>
+              <span className="font-semibold">{t('common:desktop.controlCenter')}</span>
+              <span className="text-[10px] opacity-65">{t('common:desktop.hybridSubtitle')}</span>
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -74,8 +92,8 @@ export function ControlCenterPopover({
                   <Wifi className="h-4 w-4" style={{ color: accentHex }} />
                 </div>
                 <div>
-                  <p className="font-medium">Wi-Fi</p>
-                  <p className="text-[10px] opacity-65">Settings ↗</p>
+                  <p className="font-medium">{t('common:desktop.wifi')}</p>
+                  <p className="text-[10px] opacity-65">{t('common:desktop.settingsLink')}</p>
                 </div>
               </button>
 
@@ -87,8 +105,8 @@ export function ControlCenterPopover({
                   <Bluetooth className="h-4 w-4 text-blue-300" />
                 </div>
                 <div>
-                  <p className="font-medium">Bluetooth</p>
-                  <p className="text-[10px] opacity-65">Settings ↗</p>
+                  <p className="font-medium">{t('common:desktop.bluetooth')}</p>
+                  <p className="text-[10px] opacity-65">{t('common:desktop.settingsLink')}</p>
                 </div>
               </button>
 
@@ -104,8 +122,10 @@ export function ControlCenterPopover({
                   )}
                 </div>
                 <div>
-                  <p className="font-medium">{darkMode ? 'Dark Mode' : 'Light Mode'}</p>
-                  <p className="text-[10px] opacity-65">Native Toggle</p>
+                  <p className="font-medium">
+                    {darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode')}
+                  </p>
+                  <p className="text-[10px] opacity-65">{t('common:desktop.nativeToggle')}</p>
                 </div>
               </button>
 
@@ -117,8 +137,8 @@ export function ControlCenterPopover({
                   <Monitor className="h-4 w-4 text-amber-300" />
                 </div>
                 <div>
-                  <p className="font-medium">Night Light</p>
-                  <p className="text-[10px] opacity-65">Settings ↗</p>
+                  <p className="font-medium">{t('common:desktop.nightLight')}</p>
+                  <p className="text-[10px] opacity-65">{t('common:desktop.settingsLink')}</p>
                 </div>
               </button>
             </div>
@@ -126,9 +146,9 @@ export function ControlCenterPopover({
             {/* Real CoreAudio Volume Control */}
             <div className="space-y-2 rounded-2xl border border-white/10 bg-white/5 p-3">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium">System Sound</span>
+                <span className="font-medium">{t('common:desktop.systemSound')}</span>
                 <span className="font-mono opacity-75">
-                  {telemetry.muted ? 'Muted' : `${telemetry.volume_percent}%`}
+                  {telemetry.muted ? t('common:desktop.muted') : `${telemetry.volume_percent}%`}
                 </span>
               </div>
               <div className="flex items-center gap-2.5">
@@ -142,28 +162,31 @@ export function ControlCenterPopover({
                     <Volume2 className="h-4 w-4" style={{ color: accentHex }} />
                   )}
                 </button>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={telemetry.volume_percent}
-                  onChange={(e) => onSetVolume(Number(e.target.value))}
-                  className="h-1.5 flex-1 accent-sky-400"
-                />
+                <div className="flex-1">
+                  <GlassSlider
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={telemetry.volume_percent}
+                    accentHex={accentHex}
+                    onChange={onSetVolume}
+                  />
+                </div>
               </div>
             </div>
 
             <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-[11px]">
               <span className="flex items-center gap-1.5">
                 <BatteryCharging className="h-3.5 w-3.5 text-emerald-400" />
-                Battery {telemetry.battery_percent ?? 100}%
+                {t('common:desktop.battery', { percent: telemetry.battery_percent ?? 100 })}
               </span>
               <button
                 onClick={() => onOpenSettingsUri('ms-settings:display')}
                 className="text-sky-300 hover:underline"
               >
-                Display Settings ↗
+                {t('common:desktop.displaySettings')}
               </button>
+            </div>
             </div>
           </motion.div>
         </>

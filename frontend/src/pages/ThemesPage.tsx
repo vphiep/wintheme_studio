@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Search, Check, Eye } from 'lucide-react';
+import { Check, Eye, Search } from 'lucide-react';
 import { GlassCard } from '../components/GlassCard';
 import { StatusBadge } from '../components/StatusBadge';
+import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type { ThemeCategory } from '../types/theme';
 
@@ -15,20 +16,21 @@ const CATEGORIES: Array<'All' | ThemeCategory> = [
 ];
 
 export function ThemesPage() {
+  const { t } = useI18n();
   const themes = useAppStore((s) => s.themes);
   const previewTheme = useAppStore((s) => s.previewTheme);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'All' | ThemeCategory>('All');
 
   const filtered = useMemo(() => {
-    return themes.filter((t) => {
-      const matchesCat = category === 'All' || t.manifest.category === category;
+    return themes.filter((th) => {
+      const matchesCat = category === 'All' || th.manifest.category === category;
       const q = query.trim().toLowerCase();
       const matchesQuery =
         !q ||
-        t.manifest.name.toLowerCase().includes(q) ||
-        t.manifest.description.toLowerCase().includes(q) ||
-        t.manifest.tags.some((tag) => tag.toLowerCase().includes(q));
+        th.manifest.name.toLowerCase().includes(q) ||
+        th.manifest.description.toLowerCase().includes(q) ||
+        th.manifest.tags.some((tag) => tag.toLowerCase().includes(q));
       return matchesCat && matchesQuery;
     });
   }, [themes, query, category]);
@@ -37,9 +39,11 @@ export function ThemesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">Theme Library</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-white">
+            {t('settings:themes.title')}
+          </h1>
           <p className="mt-0.5 text-xs text-slate-400">
-            Validated JSON theme packages with schema checks, live diff previews, and safe rollback.
+            {t('settings:themes.subtitle')}
           </p>
         </div>
 
@@ -48,7 +52,7 @@ export function ThemesPage() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search themes or tags..."
+            placeholder={t('settings:themes.searchPlaceholder')}
             className="w-full rounded-lg border border-white/10 bg-obsidian-900 py-2 pl-8 pr-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyanaccent-500/50 focus:outline-none"
           />
         </div>
@@ -65,7 +69,7 @@ export function ThemesPage() {
                 : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
             }`}
           >
-            {cat}
+            {t(`settings:themes.categories.${cat}`)}
           </button>
         ))}
       </div>
@@ -94,14 +98,16 @@ export function ThemesPage() {
                       {m.appearance.accent_color}
                     </span>
                   </div>
-                  {theme.is_active && <StatusBadge tone="active" label="ACTIVE" />}
+                  {theme.is_active && (
+                    <StatusBadge tone="active" label={t('common:actions.active')} />
+                  )}
                 </div>
 
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-white">{m.name}</h3>
                     <p className="text-[11px] text-slate-400">
-                      by {m.author} · v{m.version}
+                      {m.author} · v{m.version}
                     </p>
                   </div>
                   <StatusBadge tone="native" label={m.category} />
@@ -126,8 +132,8 @@ export function ThemesPage() {
               <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-3.5">
                 <span className="text-[11px] text-slate-500">
                   {m.compatibility.recommended_third_party.length > 0
-                    ? `Optional: ${m.compatibility.recommended_third_party.join(', ')}`
-                    : '100% Native Windows 11'}
+                    ? m.compatibility.recommended_third_party.join(', ')
+                    : 'Windows 11'}
                 </span>
 
                 <button
@@ -135,7 +141,7 @@ export function ThemesPage() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-cyanaccent-500/15 px-3 py-1.5 text-xs font-medium text-cyanaccent-400 transition hover:bg-cyanaccent-500 hover:text-slate-950"
                 >
                   {theme.is_active ? <Check className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  {theme.is_active ? 'Re-Apply' : 'Preview & Apply'}
+                  {t('settings:themes.previewApply')}
                 </button>
               </div>
             </GlassCard>

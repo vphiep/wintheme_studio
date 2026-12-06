@@ -10,6 +10,7 @@ import type {
 export type NavSection =
   | 'dashboard'
   | 'liquid-glass'
+  | 'glass-playground'
   | 'dynamic-island'
   | 'animations'
   | 'themes'

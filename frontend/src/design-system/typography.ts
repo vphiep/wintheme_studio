@@ -13,7 +13,7 @@ export type TypographyTokenName =
   | 'micro-label';
 
 export const FONT_STACK_UI =
-  '"Inter", "Inter Display", "Segoe UI Variable", "Segoe UI", "Noto Sans", "Noto Sans SC", system-ui, -apple-system, sans-serif';
+  '"Be Vietnam Pro", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Noto Sans", "Noto Sans SC", system-ui, sans-serif';
 
 export const TYPOGRAPHY_TOKENS: Record<
   TypographyTokenName,

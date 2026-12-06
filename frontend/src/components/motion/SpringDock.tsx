@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Activity, AppWindow, FileText, Folder, Globe, Grid, Music2, Settings, Terminal } from 'lucide-react';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
-import { buildGlassSurfaceStyle } from '../../design-system/materials';
+import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import type { DockConfig, DockShortcutItem } from '../../types/liquidGlass';
 
@@ -48,11 +48,16 @@ export function SpringDock({
   const rafLock = useRef(false);
 
   const spring = accessibleSpring(getSpring('bouncy'), reducedMotion);
-  const dockStyle = buildGlassSurfaceStyle(config.material, {
-    radius: 'xl',
-    elevated: true,
-    reflection: true,
-    adaptiveTintHex: accentHex,
+  const dockGlass = useResolvedGlassMaterial({
+    preset: config.material,
+    borderRadius: 28,
+    tint: accentHex,
+    shadowIntensity: 0.52,
+  });
+  const tooltipGlass = useResolvedGlassMaterial({
+    preset: 'dark',
+    borderRadius: 10,
+    shadowIntensity: 0.38,
   });
 
   const handleHoverIndex = (idx: number | null) => {
@@ -80,14 +85,20 @@ export function SpringDock({
         }}
         transition={spring}
         style={{
-          ...dockStyle,
+          ...dockGlass.containerStyle,
           gap: `${config.icon_spacing}px`,
           willChange: 'transform, opacity',
         }}
-        className="flex items-end px-4 py-2.5"
+        className="lg-surface relative flex items-end overflow-visible px-4 py-2.5"
       >
+        {dockGlass.renderSpecularLayer && (
+          <div aria-hidden className="lg-specular-layer" style={dockGlass.specularStyle} />
+        )}
+        {dockGlass.renderEdgeRing && (
+          <div aria-hidden className="lg-edge-ring" style={dockGlass.edgeRingStyle} />
+        )}
         {onOpenLauncher && (
-          <div className="relative flex flex-col items-center border-r border-white/15 pr-3">
+          <div className="relative z-10 flex flex-col items-center border-r border-white/15 pr-3">
             <motion.button
               onClick={onOpenLauncher}
               whileHover={reducedMotion ? undefined : { scale: 1.15, y: -4 }}
@@ -125,14 +136,18 @@ export function SpringDock({
               : dist * 2;
 
           return (
-            <div key={app.id} className="relative flex flex-col items-center">
+            <div key={app.id} className="relative z-10 flex flex-col items-center">
               {hoveredIdx === idx && (
                 <motion.div
                   initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={spring}
-                  style={TYPOGRAPHY_TOKENS.caption}
-                  className="pointer-events-none absolute -top-8 whitespace-nowrap rounded-lg border border-white/15 bg-black/80 px-2 py-0.5 text-white backdrop-blur-md"
+                  style={{
+                    ...tooltipGlass.containerStyle,
+                    ...TYPOGRAPHY_TOKENS.caption,
+                    color: tooltipGlass.textColor,
+                  }}
+                  className="pointer-events-none absolute -top-8 whitespace-nowrap px-2 py-0.5"
                 >
                   {app.label}
                 </motion.div>

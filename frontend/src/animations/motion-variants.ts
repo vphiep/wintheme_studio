@@ -33,3 +33,13 @@ export const menuItemVariants: Variants = {
   animate: { opacity: 1, x: 0 },
   exit: { opacity: 0, x: -4 },
 };
+
+export const expansionVariants: Variants = {
+  collapsed: { opacity: 0, scale: 0.96 },
+  expanded: { opacity: 1, scale: 1 },
+};
+
+export const dragSurfaceVariants: Variants = {
+  idle: { scale: 1 },
+  dragging: { scale: 1.03 },
+};

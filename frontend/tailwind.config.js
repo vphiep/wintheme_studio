@@ -17,7 +17,7 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['"Segoe UI Variable"', '"Segoe UI"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['"Be Vietnam Pro"', '"Segoe UI Variable Text"', '"Segoe UI"', 'system-ui', 'sans-serif'],
         mono: ['"Cascadia Code"', '"JetBrains Mono"', 'Consolas', 'monospace'],
       },
     },

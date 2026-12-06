@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, ArrowRight, Check, X } from 'lucide-react';
+import { useI18n } from '../localization';
 import type { ThemeApplyPlan } from '../types/theme';
 
 interface ThemePlanModalProps {
@@ -10,6 +11,7 @@ interface ThemePlanModalProps {
 }
 
 export function ThemePlanModal({ plan, busy, onCancel, onConfirm }: ThemePlanModalProps) {
+  const { t } = useI18n();
   return (
     <AnimatePresence>
       {plan && (
@@ -29,7 +31,7 @@ export function ThemePlanModal({ plan, busy, onCancel, onConfirm }: ThemePlanMod
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <p className="text-xs uppercase tracking-wider text-cyanaccent-400">
-                  Pre-Apply Validation & Diff
+                  {t('common:modal.reviewTitle')}
                 </p>
                 <h3 className="text-lg font-semibold text-white">{plan.theme_name}</h3>
               </div>
@@ -73,7 +75,7 @@ export function ThemePlanModal({ plan, busy, onCancel, onConfirm }: ThemePlanMod
 
             <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4">
               <p className="text-[11px] text-slate-400">
-                An automatic snapshot backup will be saved before writing any changes.
+                {t('common:modal.backupCreated')}
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -81,7 +83,7 @@ export function ThemePlanModal({ plan, busy, onCancel, onConfirm }: ThemePlanMod
                   disabled={busy}
                   className="rounded-lg border border-white/10 px-3.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/5"
                 >
-                  Cancel
+                  {t('common:actions.cancel')}
                 </button>
                 <button
                   onClick={() => onConfirm(plan.theme_id)}
@@ -89,7 +91,7 @@ export function ThemePlanModal({ plan, busy, onCancel, onConfirm }: ThemePlanMod
                   className="inline-flex items-center gap-1.5 rounded-lg bg-cyanaccent-500 px-4 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyanaccent-400 disabled:opacity-50"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Apply Safely
+                  {t('common:modal.confirmApply')}
                 </button>
               </div>
             </div>

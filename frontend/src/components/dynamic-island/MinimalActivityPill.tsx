@@ -1,0 +1,97 @@
+import { Bell, Disc3, FolderOpen, Sparkles } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { useMotionEngine } from '../../animations/motion-provider';
+import { accessibleSpring } from '../../animations/reduced-motion';
+import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
+import type { GlassMaterialVariant } from '../../types/liquidGlass';
+import type { SecondaryActivityItem } from './IslandStateMachine';
+
+interface MinimalActivityPillProps {
+  item: SecondaryActivityItem;
+  variant: GlassMaterialVariant;
+  tone: 'dark' | 'light' | 'adaptive';
+  accentHex: string;
+  height?: number;
+  isDesktopOverlay?: boolean;
+  onActivate: (item: SecondaryActivityItem) => void;
+}
+
+/**
+ * Secondary Minimal activity capsule shown next to the primary Dynamic Island
+ * when multiple concurrent activities are running (multi-session music, queued notifications,
+ * pinned shelf items, or live lighting studio). Shares the exact LiquidGlassMaterial Engine.
+ */
+export function MinimalActivityPill({
+  item,
+  variant,
+  tone,
+  accentHex,
+  height = 40,
+  isDesktopOverlay = false,
+  onActivate,
+}: MinimalActivityPillProps) {
+  const { getSpring, reducedMotion } = useMotionEngine();
+  const spring = accessibleSpring(getSpring('bouncy'), reducedMotion);
+
+  const glass = useResolvedGlassMaterial({
+    preset: variant,
+    appearance: tone,
+    borderRadius: 999,
+    tint: accentHex,
+    opacity: isDesktopOverlay ? 0.56 : undefined,
+    shadowIntensity: 0.45,
+  });
+
+  const Icon =
+    item.kind === 'notification'
+      ? Bell
+      : item.kind === 'lighting'
+      ? Sparkles
+      : item.kind === 'shelf'
+      ? FolderOpen
+      : Disc3;
+
+  return (
+    <motion.button
+      type="button"
+      initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, x: -8 }}
+      animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, x: 0 }}
+      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, x: -8 }}
+      whileHover={reducedMotion ? undefined : { scale: 1.07 }}
+      whileTap={reducedMotion ? undefined : { scale: 0.92 }}
+      transition={spring}
+      onClick={(e) => {
+        e.stopPropagation();
+        onActivate(item);
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      title={item.sublabel ? `${item.label} — ${item.sublabel}` : item.label}
+      aria-label={item.label}
+      style={{
+        ...glass.containerStyle,
+        height,
+        minWidth: height,
+        color: glass.textColor,
+      }}
+      className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5 shadow-xl"
+    >
+      {glass.renderSpecularLayer && (
+        <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+      )}
+      <Icon
+        className={`relative z-10 h-3.5 w-3.5 ${
+          item.kind === 'media' && item.active ? 'animate-spin' : ''
+        }`}
+        style={{
+          color: item.active ? accentHex : undefined,
+          animationDuration: '8s',
+        }}
+      />
+      {(item.kind === 'notification' || item.kind === 'shelf' || item.kind === 'lighting') && (
+        <span className="relative z-10 font-tabular text-[10px] font-semibold">
+          {item.label}
+        </span>
+      )}
+    </motion.button>
+  );
+}

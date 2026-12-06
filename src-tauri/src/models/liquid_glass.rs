@@ -30,6 +30,15 @@ pub enum IslandHorizontalAnchor {
     Right,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IslandAppearanceMode {
+    Notch,
+    DynamicIsland,
+    #[default]
+    Adaptive,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DynamicIslandConfig {
     pub enabled: bool,
@@ -44,6 +53,36 @@ pub struct DynamicIslandConfig {
     pub audio_visualization_enabled: bool,
     #[serde(default = "default_viz_fps")]
     pub visualization_fps: u32,
+    /// Show a volume / brightness HUD on the island when they change (NotchNook/MediaMate style).
+    #[serde(default = "default_true")]
+    pub system_hud_enabled: bool,
+    /// Best-effort: hide the legacy Windows volume/brightness OSD while the island HUD is active.
+    #[serde(default)]
+    pub hide_windows_osd: bool,
+    #[serde(default)]
+    pub appearance_mode: IslandAppearanceMode,
+    #[serde(default = "default_true")]
+    pub enable_hover_expansion: bool,
+    #[serde(default = "default_hover_delay_ms")]
+    pub hover_delay_ms: u32,
+    #[serde(default = "default_notification_duration_ms")]
+    pub notification_duration_ms: u32,
+    #[serde(default = "default_animation_speed")]
+    pub animation_speed: f32,
+    #[serde(default = "default_idle_width")]
+    pub idle_width: u32,
+    #[serde(default = "default_idle_height")]
+    pub idle_height: u32,
+    #[serde(default = "default_expanded_width")]
+    pub expanded_width: u32,
+    #[serde(default = "default_expanded_height")]
+    pub expanded_height: u32,
+    #[serde(default = "default_corner_radius")]
+    pub corner_radius: u32,
+    #[serde(default = "default_true")]
+    pub auto_activity_switching: bool,
+    #[serde(default = "default_media_presentation")]
+    pub default_media_presentation: String,
 }
 
 fn default_true() -> bool {
@@ -52,6 +91,42 @@ fn default_true() -> bool {
 
 fn default_viz_fps() -> u32 {
     30
+}
+
+fn default_hover_delay_ms() -> u32 {
+    240
+}
+
+fn default_notification_duration_ms() -> u32 {
+    4500
+}
+
+fn default_animation_speed() -> f32 {
+    1.0
+}
+
+fn default_idle_width() -> u32 {
+    264
+}
+
+fn default_idle_height() -> u32 {
+    40
+}
+
+fn default_expanded_width() -> u32 {
+    476
+}
+
+fn default_expanded_height() -> u32 {
+    316
+}
+
+fn default_corner_radius() -> u32 {
+    26
+}
+
+fn default_media_presentation() -> String {
+    "compact_pill".into()
 }
 
 impl Default for DynamicIslandConfig {
@@ -67,8 +142,30 @@ impl Default for DynamicIslandConfig {
             respect_fullscreen: true,
             audio_visualization_enabled: true,
             visualization_fps: 30,
+            system_hud_enabled: true,
+            hide_windows_osd: false,
+            appearance_mode: IslandAppearanceMode::Adaptive,
+            enable_hover_expansion: true,
+            hover_delay_ms: 240,
+            notification_duration_ms: 4500,
+            animation_speed: 1.0,
+            idle_width: 264,
+            idle_height: 40,
+            expanded_width: 476,
+            expanded_height: 316,
+            corner_radius: 26,
+            auto_activity_switching: true,
+            default_media_presentation: "compact_pill".into(),
         }
     }
+}
+
+/// Transient HUD payload for `island:hud` (volume / brightness changed outside the app).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IslandHudEvent {
+    pub kind: String,
+    pub value: u8,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,16 +178,135 @@ pub struct IslandNotification {
     pub timestamp: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtcPlaybackType {
+    #[default]
+    Unknown,
+    Music,
+    Video,
+    Image,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MediaSessionSummary {
+    pub session_id: String,
+    pub source_app_id: String,
+    pub source_app_name: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub is_playing: bool,
+    #[serde(default)]
+    pub playback_type_hint: SmtcPlaybackType,
+    #[serde(default)]
+    pub has_artwork: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BrowserMediaContext {
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub page_url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub has_video_element: bool,
+    #[serde(default)]
+    pub video_width: u32,
+    #[serde(default)]
+    pub video_height: u32,
+    #[serde(default)]
+    pub duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub duration_is_infinite: bool,
+    #[serde(default)]
+    pub seekable_start: Option<f64>,
+    #[serde(default)]
+    pub seekable_end: Option<f64>,
+    #[serde(default)]
+    pub current_time: Option<f64>,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub is_live_explicit: bool,
+    #[serde(default)]
+    pub adapter_hint: String,
+    #[serde(default)]
+    pub updated_at_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MediaSessionInfo {
     pub has_session: bool,
     pub is_playing: bool,
+    #[serde(default)]
+    pub is_paused: bool,
+    #[serde(default)]
+    pub track_id: String,
+    #[serde(default)]
+    pub active_session_id: String,
+    #[serde(default)]
+    pub source_app_id: String,
+    #[serde(default)]
+    pub source_app_name: String,
+    #[serde(default)]
+    pub playback_type_hint: SmtcPlaybackType,
+    #[serde(default = "default_true")]
+    pub can_play_pause: bool,
+    #[serde(default)]
+    pub can_seek: bool,
+    #[serde(default)]
+    pub can_skip_next: bool,
+    #[serde(default)]
+    pub can_skip_previous: bool,
+    /// Source app accepts shuffle / repeat changes through Windows media controls.
+    #[serde(default)]
+    pub can_shuffle: bool,
+    #[serde(default)]
+    pub can_repeat: bool,
+    #[serde(default)]
+    pub shuffle_active: bool,
+    /// "none" | "track" | "list"
+    #[serde(default = "default_repeat_mode")]
+    pub repeat_mode: String,
+    #[serde(default)]
+    pub min_seek_seconds: f64,
+    #[serde(default)]
+    pub max_seek_seconds: f64,
     pub title: String,
     pub artist: String,
     pub album: String,
     pub artwork_data_url: Option<String>,
     pub progress_seconds: u32,
     pub duration_seconds: u32,
+    #[serde(default)]
+    pub position_seconds: f64,
+    #[serde(default)]
+    pub duration_precise_seconds: f64,
+    #[serde(default = "default_playback_rate")]
+    pub playback_rate: f64,
+    #[serde(default)]
+    pub timestamp_ms: f64,
+    #[serde(default)]
+    pub sessions: Vec<MediaSessionSummary>,
+    #[serde(default)]
+    pub selected_session_id: Option<String>,
+    #[serde(default)]
+    pub browser_context: Option<BrowserMediaContext>,
+}
+
+fn default_repeat_mode() -> String {
+    "none".into()
+}
+
+fn default_playback_rate() -> f64 {
+    1.0
 }
 
 impl Default for MediaSessionInfo {
@@ -98,33 +314,223 @@ impl Default for MediaSessionInfo {
         Self {
             has_session: false,
             is_playing: false,
+            is_paused: false,
+            track_id: String::new(),
+            active_session_id: String::new(),
+            source_app_id: String::new(),
+            source_app_name: String::new(),
+            playback_type_hint: SmtcPlaybackType::Unknown,
+            can_play_pause: false,
+            can_seek: false,
+            can_skip_next: false,
+            can_skip_previous: false,
+            can_shuffle: false,
+            can_repeat: false,
+            shuffle_active: false,
+            repeat_mode: "none".into(),
+            min_seek_seconds: 0.0,
+            max_seek_seconds: 0.0,
             title: "No Active Media".into(),
             artist: "Windows Media Session".into(),
             album: "Standby".into(),
             artwork_data_url: None,
             progress_seconds: 0,
             duration_seconds: 0,
+            position_seconds: 0.0,
+            duration_precise_seconds: 0.0,
+            playback_rate: 1.0,
+            timestamp_ms: 0.0,
+            sessions: Vec::new(),
+            selected_session_id: None,
+            browser_context: None,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioSpectrumFrame {
-    pub rms: f32,
+    pub playing: bool,
+    pub amplitude: f32,
+    pub peak: f32,
+    #[serde(default)]
+    pub sub_bass: f32,
     pub bass: f32,
     pub mid: f32,
+    #[serde(default)]
+    pub high_mid: f32,
     pub treble: f32,
-    pub bands: Vec<f32>,
+    pub beat: f32,
+    #[serde(default)]
+    pub transient: f32,
+    #[serde(default)]
+    pub energy: f32,
+    pub spectrum: Vec<f32>,
+    #[serde(default)]
+    pub waveform: Vec<f32>,
 }
 
 impl Default for AudioSpectrumFrame {
     fn default() -> Self {
         Self {
-            rms: 0.0,
+            playing: false,
+            amplitude: 0.0,
+            peak: 0.0,
+            sub_bass: 0.0,
             bass: 0.0,
             mid: 0.0,
+            high_mid: 0.0,
             treble: 0.0,
-            bands: vec![0.0; 12],
+            beat: 0.0,
+            transient: 0.0,
+            energy: 0.0,
+            spectrum: vec![0.0; 24],
+            waveform: vec![0.0; 32],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerColorMode {
+    #[default]
+    AutoAdaptive,
+    AmbientMatch,
+    Complementary,
+    HighContrast,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerMode {
+    Orb,
+    Wave,
+    Spectrum,
+    Particles,
+    /// Phone-style ambient smoke glow rising from the island's bottom edge.
+    Aurora,
+    /// Two overlapping colour blobs; morphs into a play glyph when paused.
+    Duo,
+    /// Undulating frosted-glass iridescent silk ribbon wave hugging the bottom edge.
+    SilkWave,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationQuality {
+    Low,
+    Balanced,
+    High,
+    Ultra,
+}
+
+fn default_beat_threshold() -> f32 {
+    1.35
+}
+fn default_attack_speed() -> f32 {
+    0.55
+}
+fn default_release_speed() -> f32 {
+    0.22
+}
+fn default_smoothing() -> f32 {
+    0.35
+}
+fn default_adaptive_palette_intensity() -> f32 {
+    0.85
+}
+fn default_color_transition_ms() -> u32 {
+    900
+}
+fn default_contrast_strength() -> f32 {
+    0.78
+}
+fn default_highlight_intensity() -> f32 {
+    0.75
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LightingStudioConfig {
+    pub preset: String,
+    pub mode: VisualizerMode,
+    pub palette_id: String,
+    pub primary_color: String,
+    pub secondary_color: String,
+    pub accent_color: String,
+    pub audio_sensitivity: f32,
+    pub bass_sensitivity: f32,
+    pub mid_sensitivity: f32,
+    pub treble_sensitivity: f32,
+    pub noise_threshold: f32,
+    pub depth_3d: f32,
+    pub distortion: f32,
+    pub glow_intensity: f32,
+    pub particle_density: f32,
+    pub quality: AnimationQuality,
+    pub fps_limit: u32,
+    pub audio_reactivity_enabled: bool,
+    #[serde(default = "default_true")]
+    pub beat_detection_enabled: bool,
+    #[serde(default = "default_beat_threshold")]
+    pub beat_threshold: f32,
+    #[serde(default = "default_attack_speed")]
+    pub attack_speed: f32,
+    #[serde(default = "default_release_speed")]
+    pub release_speed: f32,
+    #[serde(default = "default_smoothing")]
+    pub smoothing: f32,
+    #[serde(default)]
+    pub color_mode: VisualizerColorMode,
+    #[serde(default = "default_true")]
+    pub ambient_sync_enabled: bool,
+    #[serde(default = "default_true")]
+    pub adaptive_contrast_enabled: bool,
+    #[serde(default = "default_true")]
+    pub custom_contrast_protection: bool,
+    #[serde(default = "default_adaptive_palette_intensity")]
+    pub adaptive_palette_intensity: f32,
+    #[serde(default = "default_color_transition_ms")]
+    pub color_transition_ms: u32,
+    #[serde(default = "default_contrast_strength")]
+    pub contrast_strength: f32,
+    #[serde(default = "default_highlight_intensity")]
+    pub highlight_intensity: f32,
+}
+
+impl Default for LightingStudioConfig {
+    fn default() -> Self {
+        Self {
+            preset: "liquid-energy".into(),
+            mode: VisualizerMode::Orb,
+            palette_id: "cyan-teal".into(),
+            primary_color: "#38BDF8".into(),
+            secondary_color: "#14B8A6".into(),
+            accent_color: "#60A5FA".into(),
+            audio_sensitivity: 1.0,
+            bass_sensitivity: 1.15,
+            mid_sensitivity: 1.0,
+            treble_sensitivity: 1.05,
+            noise_threshold: 0.015,
+            depth_3d: 0.75,
+            distortion: 0.55,
+            glow_intensity: 0.72,
+            particle_density: 0.7,
+            quality: AnimationQuality::High,
+            fps_limit: 60,
+            audio_reactivity_enabled: true,
+            beat_detection_enabled: true,
+            beat_threshold: default_beat_threshold(),
+            attack_speed: default_attack_speed(),
+            release_speed: default_release_speed(),
+            smoothing: default_smoothing(),
+            color_mode: VisualizerColorMode::AutoAdaptive,
+            ambient_sync_enabled: true,
+            adaptive_contrast_enabled: true,
+            custom_contrast_protection: true,
+            adaptive_palette_intensity: default_adaptive_palette_intensity(),
+            color_transition_ms: default_color_transition_ms(),
+            contrast_strength: default_contrast_strength(),
+            highlight_intensity: default_highlight_intensity(),
         }
     }
 }
@@ -136,11 +542,29 @@ pub struct SystemTelemetry {
     pub volume_percent: u8,
     pub muted: bool,
     pub mic_active: bool,
+    /// True while any app is capturing from the microphone (Windows privacy indicator).
+    #[serde(default)]
+    pub mic_in_use: bool,
     pub network_connected: bool,
     pub network_label: String,
+    /// "wifi" | "ethernet" | "cellular" | "none"
+    #[serde(default = "default_network_type")]
+    pub network_type: String,
     pub cpu_usage_percent: f32,
     pub memory_usage_percent: f32,
     pub reduced_motion: bool,
+    #[serde(default = "default_brightness_percent")]
+    pub brightness_percent: u8,
+    #[serde(default)]
+    pub brightness_supported: bool,
+}
+
+fn default_network_type() -> String {
+    "wifi".into()
+}
+
+fn default_brightness_percent() -> u8 {
+    80
 }
 
 impl Default for SystemTelemetry {
@@ -151,11 +575,15 @@ impl Default for SystemTelemetry {
             volume_percent: 64,
             muted: false,
             mic_active: false,
+            mic_in_use: false,
             network_connected: true,
             network_label: "Wi-Fi 6E · Connected".into(),
+            network_type: "wifi".into(),
             cpu_usage_percent: 14.2,
             memory_usage_percent: 48.0,
             reduced_motion: false,
+            brightness_percent: 80,
+            brightness_supported: false,
         }
     }
 }
@@ -165,6 +593,8 @@ pub struct DynamicIslandState {
     pub mode: DynamicIslandMode,
     pub config: DynamicIslandConfig,
     pub active_notification: Option<IslandNotification>,
+    #[serde(default)]
+    pub notification_queue: Vec<IslandNotification>,
     pub media: MediaSessionInfo,
     pub telemetry: SystemTelemetry,
 }
@@ -175,6 +605,7 @@ impl Default for DynamicIslandState {
             mode: DynamicIslandMode::Compact,
             config: DynamicIslandConfig::default(),
             active_notification: None,
+            notification_queue: Vec::new(),
             media: MediaSessionInfo::default(),
             telemetry: SystemTelemetry::default(),
         }
@@ -280,6 +711,8 @@ pub struct LiquidGlassWorkspace {
     pub island: DynamicIslandConfig,
     pub dock: DockConfig,
     pub widgets: Vec<WidgetLayoutItem>,
+    #[serde(default)]
+    pub lighting: LightingStudioConfig,
 }
 
 impl Default for LiquidGlassWorkspace {
@@ -289,6 +722,7 @@ impl Default for LiquidGlassWorkspace {
             adaptive_wallpaper_tint: true,
             island: DynamicIslandConfig::default(),
             dock: DockConfig::default(),
+            lighting: LightingStudioConfig::default(),
             widgets: vec![
                 WidgetLayoutItem {
                     id: "widget-clock".into(),
@@ -325,5 +759,108 @@ impl Default for LiquidGlassWorkspace {
                 },
             ],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DynamicIslandConfig, DynamicIslandState, IslandAppearanceMode, LightingStudioConfig,
+        MediaSessionInfo, VisualizerColorMode, VisualizerMode,
+    };
+
+    #[test]
+    fn media_session_info_defaults_and_legacy_deserialization() {
+        let def = MediaSessionInfo::default();
+        assert!(!def.has_session);
+        assert!(!def.is_playing);
+        assert!(!def.is_paused);
+        assert!((def.playback_rate - 1.0).abs() < f64::EPSILON);
+
+        let legacy_json = r#"{
+            "has_session": true,
+            "is_playing": true,
+            "title": "Test Track",
+            "artist": "Artist",
+            "album": "Album",
+            "artwork_data_url": null,
+            "progress_seconds": 42,
+            "duration_seconds": 180
+        }"#;
+        let parsed: MediaSessionInfo = serde_json::from_str(legacy_json).expect("valid legacy json");
+        assert!(parsed.has_session);
+        assert_eq!(parsed.title, "Test Track");
+        assert!((parsed.playback_rate - 1.0).abs() < f64::EPSILON);
+        assert_eq!(parsed.progress_seconds, 42);
+    }
+
+    #[test]
+    fn dynamic_island_config_defaults_and_legacy_deserialization() {
+        let def = DynamicIslandConfig::default();
+        assert_eq!(def.appearance_mode, IslandAppearanceMode::Adaptive);
+        assert!(def.enable_hover_expansion);
+        assert_eq!(def.notification_duration_ms, 4500);
+        assert!((def.animation_speed - 1.0).abs() < f32::EPSILON);
+        assert!(def.auto_activity_switching);
+
+        // Minimal legacy JSON without new appearance/behavior fields should deserialize cleanly.
+        let legacy_cfg_json = r#"{
+            "enabled": true,
+            "overlay_window_open": false,
+            "material": "dark",
+            "monitor_index": 0,
+            "anchor": "center",
+            "top_offset_px": 12,
+            "auto_collapse_seconds": 3,
+            "respect_fullscreen": true,
+            "audio_visualization_enabled": true,
+            "visualization_fps": 30
+        }"#;
+        let parsed: DynamicIslandConfig =
+            serde_json::from_str(legacy_cfg_json).expect("legacy config deserializes");
+        assert_eq!(parsed.appearance_mode, IslandAppearanceMode::Adaptive);
+        assert!(parsed.enable_hover_expansion);
+        assert!(parsed.auto_activity_switching);
+        assert_eq!(parsed.notification_duration_ms, 4500);
+
+        let default_state = DynamicIslandState::default();
+        assert!(default_state.notification_queue.is_empty());
+        assert!(default_state.active_notification.is_none());
+    }
+
+    #[test]
+    fn lighting_studio_config_defaults_and_legacy_deserialization() {
+        let def = LightingStudioConfig::default();
+        assert_eq!(def.color_mode, VisualizerColorMode::AutoAdaptive);
+        assert!(def.ambient_sync_enabled);
+        assert!(def.adaptive_contrast_enabled);
+        assert!(def.beat_detection_enabled);
+
+        let legacy_json = r##"{
+            "preset": "liquid-energy",
+            "mode": "silk_wave",
+            "palette_id": "cyan-teal",
+            "primary_color": "#38BDF8",
+            "secondary_color": "#14B8A6",
+            "accent_color": "#60A5FA",
+            "audio_sensitivity": 1.0,
+            "bass_sensitivity": 1.15,
+            "mid_sensitivity": 1.0,
+            "treble_sensitivity": 1.05,
+            "noise_threshold": 0.015,
+            "depth_3d": 0.75,
+            "distortion": 0.55,
+            "glow_intensity": 0.72,
+            "particle_density": 0.7,
+            "quality": "high",
+            "fps_limit": 60,
+            "audio_reactivity_enabled": true
+        }"##;
+        let parsed: LightingStudioConfig =
+            serde_json::from_str(legacy_json).expect("legacy lighting deserializes");
+        assert_eq!(parsed.mode, VisualizerMode::SilkWave);
+        assert_eq!(parsed.color_mode, VisualizerColorMode::AutoAdaptive);
+        assert!(parsed.ambient_sync_enabled);
+        assert!(parsed.custom_contrast_protection);
     }
 }

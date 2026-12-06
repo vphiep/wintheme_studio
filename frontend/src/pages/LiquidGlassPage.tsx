@@ -4,6 +4,7 @@ import { GlassButton, GlassPanel, GlassToggle } from '../components/glass';
 import { GlassDock } from '../components/dock/GlassDock';
 import { GlassWidgetsGrid } from '../components/widgets/GlassWidgetsGrid';
 import { SafetyBanner } from '../components/SafetyBanner';
+import { useI18n } from '../localization';
 import { tauriClient } from '../services/tauriClient';
 import { useAppStore } from '../stores/useAppStore';
 import type { GlassMaterialVariant } from '../types/liquidGlass';
@@ -18,6 +19,7 @@ const VARIANTS: GlassMaterialVariant[] = [
 ];
 
 export function LiquidGlassPage() {
+  const { t } = useI18n();
   const workspace = useAppStore((s) => s.workspace);
   const islandState = useAppStore((s) => s.islandState);
   const appearance = useAppStore((s) => s.appearance);
@@ -34,10 +36,10 @@ export function LiquidGlassPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">
-            Liquid Glass Desktop Environment
+            {t('settings:liquidGlass.title')}
           </h1>
           <p className="mt-0.5 text-xs text-slate-400">
-            Configure the 6 glass materials, Floating Glass Dock, and launch the full Custom Desktop Shell.
+            {t('settings:liquidGlass.subtitle')}
           </p>
         </div>
 
@@ -45,7 +47,7 @@ export function LiquidGlassPage() {
           {desktopShellOpen ? (
             <GlassButton variant="danger" onClick={() => void closeDesktopShell()}>
               <PowerOff className="h-3.5 w-3.5" />
-              Exit Desktop Shell
+              {t('common:desktop.exitDesktop')}
             </GlassButton>
           ) : (
             <GlassButton
@@ -54,15 +56,15 @@ export function LiquidGlassPage() {
               onClick={() => void launchDesktopShell(0)}
             >
               <MonitorPlay className="h-3.5 w-3.5" />
-              Launch Liquid Glass Desktop
+              {t('common:desktop.launchDesktop')}
             </GlassButton>
           )}
         </div>
       </div>
 
       <SafetyBanner
-        title="How to Use Liquid Glass Desktop vs Native Windows Taskbar"
-        description="Click 'Launch Liquid Glass Desktop' to open the Apple-inspired full-screen desktop shell (Top Status Bar + Dynamic Island + Floating Dock + Clock/Calendar/System Widgets + Control Center). Your Windows Explorer taskbar remains safe underneath—click 'Exit' or press Exit Desktop Shell anytime to return."
+        title={t('settings:liquidGlass.bannerTitle')}
+        description={t('settings:liquidGlass.bannerDesc')}
       />
 
       {/* 6 Glass Material Variants */}
@@ -87,14 +89,18 @@ export function LiquidGlassPage() {
               className={`p-4 ${selected ? 'ring-2 ring-sky-400/70' : ''}`}
             >
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold">{spec.label}</p>
+                <p className="text-xs font-semibold">
+                  {t(`settings:liquidGlass.variants.${variant}.label`, { defaultValue: spec.label })}
+                </p>
                 {selected && (
                   <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-semibold">
-                    ACTIVE
+                    {t('common:actions.active')}
                   </span>
                 )}
               </div>
-              <p className="mt-1.5 text-[11px] opacity-80">{spec.description}</p>
+              <p className="mt-1.5 text-[11px] opacity-80">
+                {t(`settings:liquidGlass.variants.${variant}.desc`, { defaultValue: spec.description })}
+              </p>
             </GlassPanel>
           );
         })}
@@ -105,8 +111,8 @@ export function LiquidGlassPage() {
         onChange={(checked) =>
           void saveWorkspace({ ...workspace, adaptive_wallpaper_tint: checked })
         }
-        label="Adaptive Wallpaper & Accent Luminance Tinting"
-        description="Subtly harmonizes glass highlights and borders with the active Windows accent."
+        label={t('settings:liquidGlass.adaptiveTint')}
+        description={t('settings:liquidGlass.adaptiveTintDesc')}
         accentHex={accent}
       />
 
@@ -114,14 +120,16 @@ export function LiquidGlassPage() {
       <GlassPanel variant="regular" className="space-y-5 p-5" adaptiveTintHex={accent}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-white">Floating Glass Dock</h2>
+            <h2 className="text-sm font-semibold text-white">
+              {t('settings:liquidGlass.floatingDockTitle')}
+            </h2>
             <p className="text-[11px] text-slate-400">
-              Click any dock icon to launch its Windows app; hover for spring magnification. (Separate from Windows Taskbar.)
+              {t('settings:liquidGlass.floatingDockDesc')}
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs">
             <label className="flex items-center gap-2 text-slate-300">
-              <span>Spacing</span>
+              <span>{t('settings:liquidGlass.spacing')}</span>
               <input
                 type="range"
                 min={6}
@@ -137,7 +145,7 @@ export function LiquidGlassPage() {
               />
             </label>
             <label className="flex items-center gap-2 text-slate-300">
-              <span>Magnify</span>
+              <span>{t('settings:liquidGlass.magnify')}</span>
               <input
                 type="range"
                 min={1.1}
@@ -169,10 +177,10 @@ export function LiquidGlassPage() {
       <div className="space-y-3">
         <div>
           <h2 className="text-sm font-semibold text-white">
-            Desktop Widgets (Clock, Calendar & System Monitor)
+            {t('settings:liquidGlass.widgetsTitle')}
           </h2>
           <p className="text-[11px] text-slate-400">
-            Active inside the Liquid Glass Desktop Shell with persistent positions. Drag cards below to test spring inertia.
+            {t('settings:liquidGlass.widgetsDesc')}
           </p>
         </div>
 

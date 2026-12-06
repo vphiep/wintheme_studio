@@ -1,0 +1,9 @@
+{
+  "name": "com.wintheme.studio.media_bridge",
+  "description": "WinTheme Studio Native Messaging Media Bridge",
+  "path": "host.cmd",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://REPLACE_WITH_LOADED_EXTENSION_ID/"
+  ]
+}

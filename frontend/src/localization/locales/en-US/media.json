@@ -1,0 +1,80 @@
+{
+  "noActiveMedia": "No Active Media",
+  "windowsMediaSession": "Windows Media Session",
+  "standby": "Standby",
+  "liveStream": "LIVE",
+  "liveEdge": "Live broadcast",
+  "playingStatus": "Playing live",
+  "pausedStatus": "Paused",
+  "brightness": "Brightness",
+  "volume": "Volume",
+  "sessions": "Media Sessions",
+  "allSessionsAuto": "Auto (Active)",
+  "typeLabel": "Media Type",
+  "types": {
+    "music": "Music",
+    "video": "Video",
+    "livestream": "Livestream",
+    "unknown": "Media"
+  },
+  "typeAuto": "Auto-detect",
+  "overrideHint": "Classification override",
+  "controls": {
+    "play": "Play",
+    "pause": "Pause",
+    "previous": "Previous track",
+    "next": "Next track",
+    "seekBack10": "Seek back 10s",
+    "seekForward10": "Seek forward 10s",
+    "favorite": "Favorite track",
+    "collapse": "Collapse Dynamic Island",
+    "seekSlider": "Playback timeline",
+    "lightingQuickSettings": "Lighting Studio Quick Settings",
+    "openHub": "Open Island Hub",
+    "switchToHero": "Artwork Hero View",
+    "switchToBar": "Compact Bar View",
+    "switchView": "Switch view",
+    "nextView": "Switch view → {{name}}",
+    "shuffle": "Shuffle",
+    "repeat_none": "Repeat: off",
+    "repeat_list": "Repeat all",
+    "repeat_track": "Repeat one",
+    "notSupported": "The playing app doesn't support this control"
+  },
+  "sampleTracks": {
+    "header": "Live Track Artwork & Type Detection Test",
+    "clearSession": "Clear Session",
+    "sunsetTitle": "Solaris Horizon",
+    "sunsetArtist": "Midnight Telemetry",
+    "emeraldTitle": "Emerald Tide",
+    "emeraldArtist": "Arctic Glass",
+    "nebulaTitle": "Velvet Violet",
+    "nebulaArtist": "Chrome Harmonics",
+    "sampleVideo": "Test Video Session",
+    "sampleLive": "Test Livestream",
+    "sampleUnknown": "Test Unknown Media"
+  },
+  "views": {
+    "compact_bar": "Compact bar",
+    "lyrics_card": "Lyrics card",
+    "radial_studio": "Radial studio",
+    "artwork_hero": "Artwork hero",
+    "vinyl_deck": "Vinyl deck"
+  },
+  "studioTabs": {
+    "panel": "Panel",
+    "media": "Multimedia",
+    "performance": "Performance",
+    "weather": "Weather",
+    "unknownAlbum": "Unknown album"
+  },
+  "lyrics": {
+    "button": "Lyrics",
+    "loading": "Finding lyrics…",
+    "missing": "No lyrics found for this track",
+    "error": "Couldn't reach LRCLIB",
+    "instrumental": "Instrumental",
+    "source": "Synced lyrics · LRCLIB",
+    "plainOnly": "Unsynced lyrics · LRCLIB"
+  }
+}

@@ -1,14 +1,18 @@
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::AppHandle;
 
 use crate::events::emit_audio_spectrum;
-use crate::models::liquid_glass::AudioSpectrumFrame;
+use crate::models::liquid_glass::{AudioSpectrumFrame, LightingStudioConfig};
 
-const FFT_SIZE: usize = 512;
+const FFT_SIZE: usize = 2048;
+const BAND_COUNT: usize = 24;
+const WAVEFORM_POINTS: usize = 32;
+/// Upper bound for `audio:spectrum` events per second.
+const MAX_EMIT_FPS: u32 = 45;
 
 #[derive(Clone, Copy)]
 struct Complex {
@@ -40,7 +44,6 @@ impl Complex {
     }
 }
 
-/// Pure-Rust in-place radix-2 Cooley-Tukey FFT for `FFT_SIZE` (power of 2) samples.
 fn fft_radix2(buf: &mut [Complex]) {
     let n = buf.len();
     let mut j = 0usize;
@@ -77,119 +80,377 @@ fn fft_radix2(buf: &mut [Complex]) {
     }
 }
 
-/// Computes normalized RMS, Bass (20-250Hz), Mid (250-4000Hz), Treble (4k-16kHz), and 12 spectrum bars.
-pub fn analyze_pcm_window(samples: &[f32], sample_rate: u32) -> AudioSpectrumFrame {
+#[derive(Clone, Copy)]
+pub struct AudioAnalysisParams {
+    pub audio_sensitivity: f32,
+    pub bass_sensitivity: f32,
+    pub mid_sensitivity: f32,
+    pub treble_sensitivity: f32,
+    pub noise_threshold: f32,
+    pub beat_detection_enabled: bool,
+    pub beat_threshold: f32,
+    pub attack_speed: f32,
+    pub release_speed: f32,
+    pub smoothing: f32,
+}
+
+impl Default for AudioAnalysisParams {
+    fn default() -> Self {
+        Self {
+            audio_sensitivity: 1.0,
+            bass_sensitivity: 1.15,
+            mid_sensitivity: 1.0,
+            treble_sensitivity: 1.05,
+            noise_threshold: 0.015,
+            beat_detection_enabled: true,
+            beat_threshold: 1.35,
+            attack_speed: 0.55,
+            release_speed: 0.22,
+            smoothing: 0.35,
+        }
+    }
+}
+
+pub struct AudioDetectorState {
+    pub prev_bass_avg: f32,
+    pub prev_bass_var: f32,
+    pub prev_flux_avg: f32,
+    pub beat_cooldown: u8,
+    pub prev_mags: [f32; FFT_SIZE / 2],
+    pub hann_table: [f32; FFT_SIZE],
+}
+
+impl Default for AudioDetectorState {
+    fn default() -> Self {
+        let mut hann_table = [0.0f32; FFT_SIZE];
+        let denom = (FFT_SIZE as f32 - 1.0).max(1.0);
+        for (i, slot) in hann_table.iter_mut().enumerate() {
+            *slot = 0.5 * (1.0 - ((2.0 * PI * i as f32) / denom).cos());
+        }
+        Self {
+            prev_bass_avg: 0.0,
+            prev_bass_var: 0.002,
+            prev_flux_avg: 0.0,
+            beat_cooldown: 0,
+            prev_mags: [0.0; FFT_SIZE / 2],
+            hann_table,
+        }
+    }
+}
+
+/// Computes normalized RMS amplitude, peak amplitude, 5-band frequency energies (sub-bass 20-60Hz,
+/// bass 60-250Hz, mid 250-2000Hz, high-mid 2000-6000Hz, treble 6000-16000Hz), beat onset,
+/// spectral-flux transient, 24 log spectrum bands, and 32 real time-domain waveform points.
+pub fn analyze_pcm_with_state(
+    samples: &[f32],
+    sample_rate: u32,
+    params: &AudioAnalysisParams,
+    detector: &mut AudioDetectorState,
+) -> AudioSpectrumFrame {
     if samples.is_empty() || sample_rate == 0 {
+        detector.prev_bass_avg *= 0.85;
+        detector.prev_flux_avg *= 0.82;
+        detector.beat_cooldown = detector.beat_cooldown.saturating_sub(1);
         return AudioSpectrumFrame::default();
     }
 
-    let mut energy = 0.0f32;
+    let mut energy_acc = 0.0f32;
+    let mut peak = 0.0f32;
     let mut buf = [Complex { re: 0.0, im: 0.0 }; FFT_SIZE];
     let count = samples.len().min(FFT_SIZE);
 
     for (i, &s) in samples.iter().take(count).enumerate() {
-        energy += s * s;
-        let hann = 0.5 * (1.0 - ((2.0 * PI * i as f32) / (FFT_SIZE as f32 - 1.0)).cos());
-        buf[i].re = s * hann;
+        let abs = s.abs();
+        if abs > peak {
+            peak = abs;
+        }
+        energy_acc += s * s;
+        buf[i].re = s * detector.hann_table[i];
     }
 
-    let rms = ((energy / count as f32).sqrt() * 2.8).clamp(0.0, 1.0);
+    let raw_rms = (energy_acc / count as f32).sqrt();
+    if raw_rms < params.noise_threshold {
+        detector.prev_bass_avg *= 0.85;
+        detector.prev_flux_avg *= 0.82;
+        detector.beat_cooldown = detector.beat_cooldown.saturating_sub(1);
+        detector.prev_mags.fill(0.0);
+        return AudioSpectrumFrame::default();
+    }
+
+    // Soft-knee dynamic range compression so quiet tracks remain visible & loud tracks don't clip at 1.0
+    let rms_scaled = raw_rms * 3.1 * params.audio_sensitivity;
+    let amplitude = (rms_scaled / (1.0 + rms_scaled * 0.35)).clamp(0.0, 1.0);
+    let peak_scaled = peak * 1.15 * params.audio_sensitivity;
+    let peak_norm = (peak_scaled / (1.0 + peak_scaled * 0.2)).clamp(0.0, 1.0);
+
+    // Real time-domain 32-point signed waveform preserving peak swing polarity
+    let wave_window = count.min(768);
+    let wave_start = count - wave_window;
+    let stride = (wave_window / WAVEFORM_POINTS).max(1);
+    let mut waveform = Vec::with_capacity(WAVEFORM_POINTS);
+    let norm_gain = (1.6 * params.audio_sensitivity / (peak.max(0.18))).clamp(1.0, 4.5);
+    for w in 0..WAVEFORM_POINTS {
+        let seg_start = wave_start + (w * stride).min(wave_window - 1);
+        let seg_end = (seg_start + stride).min(count);
+        let mut max_signed = 0.0f32;
+        for &s in &samples[seg_start..seg_end] {
+            if s.abs() > max_signed.abs() {
+                max_signed = s;
+            }
+        }
+        waveform.push((max_signed * norm_gain).clamp(-1.0, 1.0));
+    }
+
     fft_radix2(&mut buf);
 
     let bin_hz = sample_rate as f32 / FFT_SIZE as f32;
     let half = FFT_SIZE / 2;
     let mut mags = [0.0f32; FFT_SIZE / 2];
+    let mut spectral_flux = 0.0f32;
     for (k, c) in buf.iter().take(half).enumerate() {
-        mags[k] = (c.re * c.re + c.im * c.im).sqrt() / (FFT_SIZE as f32 * 0.25);
+        let mag = (c.re * c.re + c.im * c.im).sqrt() / (FFT_SIZE as f32 * 0.25);
+        mags[k] = mag;
+        let diff = mag - detector.prev_mags[k];
+        if diff > 0.0 {
+            spectral_flux += diff;
+        }
+        detector.prev_mags[k] = mag;
     }
 
-    let avg_band = |min_hz: f32, max_hz: f32| -> f32 {
+    let avg_band = |min_hz: f32, max_hz: f32, sens: f32| -> f32 {
         let lo = ((min_hz / bin_hz).floor() as usize).clamp(1, half - 1);
         let hi = ((max_hz / bin_hz).ceil() as usize).clamp(lo + 1, half);
         let sum: f32 = mags[lo..hi].iter().sum();
-        ((sum / (hi - lo) as f32) * 3.2).clamp(0.0, 1.0)
+        let raw_band = (sum / (hi - lo) as f32) * 3.4 * sens;
+        (raw_band / (1.0 + raw_band * 0.28)).clamp(0.0, 1.0)
     };
 
-    let bass = avg_band(20.0, 250.0);
-    let mid = avg_band(250.0, 4000.0);
-    let treble = avg_band(4000.0, 16000.0);
+    let sub_bass = avg_band(20.0, 60.0, params.bass_sensitivity * params.audio_sensitivity);
+    let bass = avg_band(60.0, 250.0, params.bass_sensitivity * params.audio_sensitivity);
+    let mid = avg_band(250.0, 2000.0, params.mid_sensitivity * params.audio_sensitivity);
+    let high_mid = avg_band(2000.0, 6000.0, params.mid_sensitivity * params.audio_sensitivity);
+    let treble = avg_band(6000.0, 16000.0, params.treble_sensitivity * params.audio_sensitivity);
 
-    let mut bands = Vec::with_capacity(12);
-    let band_edges: &[(f32, f32)] = &[
-        (30.0, 80.0),
-        (80.0, 150.0),
-        (150.0, 250.0),
-        (250.0, 450.0),
-        (450.0, 750.0),
-        (750.0, 1200.0),
-        (1200.0, 2000.0),
-        (2000.0, 3200.0),
-        (3200.0, 5000.0),
-        (5000.0, 8000.0),
-        (8000.0, 12000.0),
-        (12000.0, 16000.0),
-    ];
-    for &(lo, hi) in band_edges {
-        bands.push(avg_band(lo, hi));
+    // Spectral flux transient (normalized)
+    let flux_norm = (spectral_flux / 18.0 * params.audio_sensitivity).clamp(0.0, 1.0);
+    let transient = ((flux_norm - detector.prev_flux_avg * 1.15) * 2.2).clamp(0.0, 1.0);
+    detector.prev_flux_avg = detector.prev_flux_avg * 0.80 + flux_norm * 0.20;
+
+    // Adaptive beat onset detector with local energy threshold + refractory cooldown
+    let low_energy = sub_bass * 0.55 + bass * 0.45;
+    let delta_bass = low_energy - detector.prev_bass_avg;
+    detector.prev_bass_var = detector.prev_bass_var * 0.9 + (delta_bass * delta_bass) * 0.1;
+    let std_dev = detector.prev_bass_var.sqrt().max(0.02);
+    let beat_gate = detector.prev_bass_avg * params.beat_threshold.max(1.05) + std_dev * 0.45;
+
+    detector.beat_cooldown = detector.beat_cooldown.saturating_sub(1);
+    let beat = if params.beat_detection_enabled
+        && detector.beat_cooldown == 0
+        && low_energy > beat_gate.max(0.14)
+    {
+        detector.beat_cooldown = 4; // ~90-110ms guard against false double triggers
+        ((low_energy - detector.prev_bass_avg) * 3.0 + transient * 0.35).clamp(0.0, 1.0)
+    } else if params.beat_detection_enabled && delta_bass > 0.08 && detector.prev_bass_avg < 0.05 {
+        // First hit from silence fires crisply even before history adapts
+        detector.beat_cooldown = 4;
+        (low_energy * 1.4).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    detector.prev_bass_avg = detector.prev_bass_avg * 0.84 + low_energy * 0.16;
+
+    // 24 quasi-logarithmic frequency bands from 25Hz to 16kHz
+    let mut spectrum = Vec::with_capacity(BAND_COUNT);
+    let min_log = 25.0f32.ln();
+    let max_log = 16000.0f32.ln();
+    for b in 0..BAND_COUNT {
+        let t0 = b as f32 / BAND_COUNT as f32;
+        let t1 = (b + 1) as f32 / BAND_COUNT as f32;
+        let f0 = (min_log + (max_log - min_log) * t0).exp();
+        let f1 = (min_log + (max_log - min_log) * t1).exp();
+        let band_sens = if b < 7 {
+            params.bass_sensitivity
+        } else if b < 17 {
+            params.mid_sensitivity
+        } else {
+            params.treble_sensitivity
+        };
+        spectrum.push(avg_band(f0, f1, band_sens * params.audio_sensitivity));
     }
 
+    let overall_energy = (amplitude * 0.4 + low_energy * 0.35 + mid * 0.15 + treble * 0.10).clamp(0.0, 1.0);
+
     AudioSpectrumFrame {
-        rms,
+        playing: amplitude > 0.01,
+        amplitude,
+        peak: peak_norm,
+        sub_bass,
         bass,
         mid,
+        high_mid,
         treble,
-        bands,
+        beat,
+        transient,
+        energy: overall_energy,
+        spectrum,
+        waveform,
     }
 }
 
+/// Legacy signature preserved for unit tests and compatibility.
+pub fn analyze_pcm_window(
+    samples: &[f32],
+    sample_rate: u32,
+    params: &AudioAnalysisParams,
+    prev_bass_avg: f32,
+) -> (AudioSpectrumFrame, f32) {
+    let mut detector = AudioDetectorState {
+        prev_bass_avg,
+        ..Default::default()
+    };
+    let frame = analyze_pcm_with_state(samples, sample_rate, params, &mut detector);
+    (frame, detector.prev_bass_avg)
+}
+
 pub fn smooth_ema(prev: &AudioSpectrumFrame, next: &AudioSpectrumFrame) -> AudioSpectrumFrame {
+    smooth_ema_with_params(prev, next, &AudioAnalysisParams::default())
+}
+
+pub fn smooth_ema_with_params(
+    prev: &AudioSpectrumFrame,
+    next: &AudioSpectrumFrame,
+    params: &AudioAnalysisParams,
+) -> AudioSpectrumFrame {
+    let smooth_blend = 1.0 - params.smoothing.clamp(0.0, 0.85) * 0.55;
+    let attack = (params.attack_speed.clamp(0.15, 0.95) * smooth_blend).clamp(0.15, 0.92);
+    let release = (params.release_speed.clamp(0.05, 0.75) * smooth_blend).clamp(0.05, 0.65);
+
     let ema = |p: f32, n: f32| -> f32 {
-        let alpha = if n > p { 0.42 } else { 0.22 };
+        let alpha = if n > p { attack } else { release };
         (p + alpha * (n - p)).clamp(0.0, 1.0)
     };
-    let bands = prev
-        .bands
+    let spectrum = prev
+        .spectrum
         .iter()
-        .zip(next.bands.iter())
+        .zip(next.spectrum.iter())
         .map(|(&p, &n)| ema(p, n))
         .collect();
+
+    // Waveform keeps instantaneous signed shape (lightly smoothed to avoid jitter without phase smearing)
+    let waveform = if next.waveform.len() == WAVEFORM_POINTS {
+        if prev.waveform.len() == WAVEFORM_POINTS {
+            prev.waveform
+                .iter()
+                .zip(next.waveform.iter())
+                .map(|(&p, &n)| (p + 0.68 * (n - p)).clamp(-1.0, 1.0))
+                .collect()
+        } else {
+            next.waveform.clone()
+        }
+    } else {
+        vec![0.0; WAVEFORM_POINTS]
+    };
+
+    let amplitude = ema(prev.amplitude, next.amplitude);
     AudioSpectrumFrame {
-        rms: ema(prev.rms, next.rms),
+        playing: next.playing || amplitude > 0.012,
+        amplitude,
+        peak: ema(prev.peak, next.peak),
+        sub_bass: ema(prev.sub_bass, next.sub_bass),
         bass: ema(prev.bass, next.bass),
         mid: ema(prev.mid, next.mid),
+        high_mid: ema(prev.high_mid, next.high_mid),
         treble: ema(prev.treble, next.treble),
-        bands,
+        beat: if next.beat > prev.beat {
+            next.beat
+        } else {
+            (prev.beat * (1.0 - release * 1.15)).clamp(0.0, 1.0)
+        },
+        transient: if next.transient > prev.transient {
+            next.transient
+        } else {
+            (prev.transient * (1.0 - release * 1.35)).clamp(0.0, 1.0)
+        },
+        energy: ema(prev.energy, next.energy),
+        spectrum,
+        waveform,
     }
 }
 
 pub struct AudioVisualizerService {
     enabled: Arc<AtomicBool>,
     fps: Arc<AtomicU32>,
+    params: Arc<Mutex<AudioAnalysisParams>>,
+}
+
+fn params_from_lighting(lighting: &LightingStudioConfig) -> AudioAnalysisParams {
+    AudioAnalysisParams {
+        audio_sensitivity: lighting.audio_sensitivity,
+        bass_sensitivity: lighting.bass_sensitivity,
+        mid_sensitivity: lighting.mid_sensitivity,
+        treble_sensitivity: lighting.treble_sensitivity,
+        noise_threshold: lighting.noise_threshold,
+        beat_detection_enabled: lighting.beat_detection_enabled,
+        beat_threshold: lighting.beat_threshold,
+        attack_speed: lighting.attack_speed,
+        release_speed: lighting.release_speed,
+        smoothing: lighting.smoothing,
+    }
 }
 
 impl AudioVisualizerService {
-    pub fn start(app: AppHandle, initial_enabled: bool, initial_fps: u32) -> Self {
-        let enabled = Arc::new(AtomicBool::new(initial_enabled));
-        let fps = Arc::new(AtomicU32::new(initial_fps.clamp(10, 60)));
+    pub fn start(
+        app: AppHandle,
+        initial_enabled: bool,
+        initial_fps: u32,
+        initial_lighting: &LightingStudioConfig,
+    ) -> Self {
+        let enabled = Arc::new(AtomicBool::new(
+            initial_enabled && initial_lighting.audio_reactivity_enabled,
+        ));
+        let fps = Arc::new(AtomicU32::new(initial_fps.clamp(15, 120)));
+        let params = Arc::new(Mutex::new(params_from_lighting(initial_lighting)));
 
         let enabled_bg = Arc::clone(&enabled);
         let fps_bg = Arc::clone(&fps);
+        let params_bg = Arc::clone(&params);
 
         std::thread::Builder::new()
             .name("wasapi-loopback-viz".into())
-            .spawn(move || run_loop(app, enabled_bg, fps_bg))
+            .spawn(move || run_loop(app, enabled_bg, fps_bg, params_bg))
             .ok();
 
-        Self { enabled, fps }
+        Self {
+            enabled,
+            fps,
+            params,
+        }
     }
 
     pub fn configure(&self, enabled: bool, fps: u32) {
         self.enabled.store(enabled, Ordering::Relaxed);
-        self.fps.store(fps.clamp(10, 60), Ordering::Relaxed);
+        self.fps.store(fps.clamp(15, 120), Ordering::Relaxed);
+    }
+
+    pub fn configure_lighting(&self, lighting: &LightingStudioConfig, island_enabled: bool) {
+        self.enabled.store(
+            island_enabled && lighting.audio_reactivity_enabled,
+            Ordering::Relaxed,
+        );
+        self.fps
+            .store(lighting.fps_limit.clamp(15, 120), Ordering::Relaxed);
+        if let Ok(mut guard) = self.params.lock() {
+            *guard = params_from_lighting(lighting);
+        }
     }
 }
 
-fn run_loop(app: AppHandle, enabled: Arc<AtomicBool>, fps: Arc<AtomicU32>) {
+fn run_loop(
+    app: AppHandle,
+    enabled: Arc<AtomicBool>,
+    fps: Arc<AtomicU32>,
+    params: Arc<Mutex<AudioAnalysisParams>>,
+) {
     let mut smoothed = AudioSpectrumFrame::default();
     let mut idle_zero_sent = false;
 
@@ -207,7 +468,7 @@ fn run_loop(app: AppHandle, enabled: Arc<AtomicBool>, fps: Arc<AtomicU32>) {
 
         #[cfg(target_os = "windows")]
         {
-            if let Err(err) = capture_wasapi_session(&app, &enabled, &fps, &mut smoothed) {
+            if let Err(err) = capture_wasapi_session(&app, &enabled, &fps, &params, &mut smoothed) {
                 tracing::debug!("WASAPI loopback standby: {}", err);
                 std::thread::sleep(Duration::from_millis(600));
             }
@@ -225,6 +486,7 @@ fn capture_wasapi_session(
     app: &AppHandle,
     enabled: &AtomicBool,
     fps: &AtomicU32,
+    params_lock: &Mutex<AudioAnalysisParams>,
     smoothed: &mut AudioSpectrumFrame,
 ) -> Result<(), String> {
     use windows::Win32::Media::Audio::{
@@ -259,7 +521,6 @@ fn capture_wasapi_session(
             let channels = fmt.nChannels.max(1) as usize;
             let bits = fmt.wBitsPerSample;
 
-            // 100ms buffer (1_000_000 in 100ns units)
             audio_client
                 .Initialize(
                     AUDCLNT_SHAREMODE_SHARED,
@@ -282,10 +543,13 @@ fn capture_wasapi_session(
 
             let mut ring = Vec::with_capacity(FFT_SIZE * 2);
             let mut silent_ticks = 0u32;
+            let mut detector = AudioDetectorState::default();
 
             while enabled.load(Ordering::Relaxed) {
-                let frame_sleep_ms = (1000 / fps.load(Ordering::Relaxed).clamp(10, 60)).max(16);
+                let frame_sleep_ms =
+                    1000 / fps.load(Ordering::Relaxed).clamp(15, MAX_EMIT_FPS);
                 let mut packet_len = capture.GetNextPacketSize().unwrap_or(0);
+                let mut pushed_any = false;
 
                 while packet_len > 0 {
                     let mut data_ptr: *mut u8 = std::ptr::null_mut();
@@ -298,9 +562,10 @@ fn capture_wasapi_session(
                         break;
                     }
 
-                    let silent = (flags & 0x2) != 0; // AUDCLNT_BUFFERFLAGS_SILENT
+                    let silent = (flags & 0x2) != 0;
                     if silent || data_ptr.is_null() {
                         ring.resize(ring.len() + frames_read as usize, 0.0);
+                        pushed_any = true;
                     } else if bits == 32 {
                         let floats = std::slice::from_raw_parts(
                             data_ptr as *const f32,
@@ -310,6 +575,7 @@ fn capture_wasapi_session(
                             let mono = frame.iter().sum::<f32>() / channels as f32;
                             ring.push(mono);
                         }
+                        pushed_any = true;
                     } else if bits == 16 {
                         let ints = std::slice::from_raw_parts(
                             data_ptr as *const i16,
@@ -320,28 +586,36 @@ fn capture_wasapi_session(
                                 / channels as f32;
                             ring.push(mono);
                         }
+                        pushed_any = true;
                     }
 
                     let _ = capture.ReleaseBuffer(frames_read);
                     packet_len = capture.GetNextPacketSize().unwrap_or(0);
                 }
 
-                if ring.len() >= FFT_SIZE {
-                    let start = ring.len() - FFT_SIZE;
-                    let raw = analyze_pcm_window(&ring[start..], sample_rate);
-                    *smoothed = smooth_ema(smoothed, &raw);
-                    ring.clear();
+                // Retain trailing FFT_SIZE samples as a sliding window so consecutive FFTs have
+                // zero phase-stall and immediate transient tracking without re-allocating.
+                if ring.len() > FFT_SIZE {
+                    let drop_n = ring.len() - FFT_SIZE;
+                    ring.drain(..drop_n);
+                }
 
-                    if smoothed.rms > 0.005 {
+                if ring.len() == FFT_SIZE && pushed_any {
+                    let p = params_lock.lock().map(|g| *g).unwrap_or_default();
+                    let raw = analyze_pcm_with_state(&ring, sample_rate, &p, &mut detector);
+                    *smoothed = smooth_ema_with_params(smoothed, &raw, &p);
+
+                    if smoothed.amplitude > 0.005 {
                         silent_ticks = 0;
                         emit_audio_spectrum(app, smoothed);
                     } else if silent_ticks < 3 {
                         silent_ticks += 1;
                         emit_audio_spectrum(app, smoothed);
                     }
-                } else if smoothed.rms > 0.005 {
+                } else if smoothed.amplitude > 0.005 {
+                    let p = params_lock.lock().map(|g| *g).unwrap_or_default();
                     let zero = AudioSpectrumFrame::default();
-                    *smoothed = smooth_ema(smoothed, &zero);
+                    *smoothed = smooth_ema_with_params(smoothed, &zero, &p);
                     emit_audio_spectrum(app, smoothed);
                 }
 
@@ -366,17 +640,39 @@ mod tests {
     #[test]
     fn fft_distinguishes_bass_from_treble_sine_wave() {
         let sr = 48_000u32;
+        let params = AudioAnalysisParams::default();
         let bass_wave: Vec<f32> = (0..FFT_SIZE)
             .map(|i| (2.0 * PI * 110.0 * i as f32 / sr as f32).sin() * 0.6)
             .collect();
-        let bass_frame = analyze_pcm_window(&bass_wave, sr);
+        let (bass_frame, _) = analyze_pcm_window(&bass_wave, sr, &params, 0.0);
         assert!(bass_frame.bass > bass_frame.treble);
-        assert!(bass_frame.rms > 0.2);
+        assert!(bass_frame.amplitude > 0.2);
+        assert_eq!(bass_frame.spectrum.len(), 24);
+        assert_eq!(bass_frame.waveform.len(), WAVEFORM_POINTS);
+        assert!(bass_frame.beat > 0.1);
+
+        let sub_bass_wave: Vec<f32> = (0..FFT_SIZE)
+            .map(|i| (2.0 * PI * 42.0 * i as f32 / sr as f32).sin() * 0.7)
+            .collect();
+        let (sub_frame, _) = analyze_pcm_window(&sub_bass_wave, sr, &params, 0.0);
+        assert!(sub_frame.sub_bass > sub_frame.mid);
 
         let treble_wave: Vec<f32> = (0..FFT_SIZE)
             .map(|i| (2.0 * PI * 8000.0 * i as f32 / sr as f32).sin() * 0.6)
             .collect();
-        let treble_frame = analyze_pcm_window(&treble_wave, sr);
+        let (treble_frame, _) = analyze_pcm_window(&treble_wave, sr, &params, 0.0);
         assert!(treble_frame.treble > treble_frame.bass);
+    }
+
+    #[test]
+    fn noise_threshold_gates_near_silent_signals() {
+        let params = AudioAnalysisParams {
+            noise_threshold: 0.05,
+            ..Default::default()
+        };
+        let quiet = vec![0.005f32; FFT_SIZE];
+        let (frame, _) = analyze_pcm_window(&quiet, 48_000, &params, 0.0);
+        assert_eq!(frame.amplitude, 0.0);
+        assert!(!frame.playing);
     }
 }

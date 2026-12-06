@@ -1,21 +1,43 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
-import { DesktopShellRoot } from './components/desktop/DesktopShellRoot';
-import { DynamicIslandOverlay } from './components/island/DynamicIslandOverlay';
+// Bundled locally (font-src 'self'); unicode-range subsets mean only Latin/Vietnamese glyph
+// files that are actually used get loaded.
+import '@fontsource/be-vietnam-pro/400.css';
+import '@fontsource/be-vietnam-pro/500.css';
+import '@fontsource/be-vietnam-pro/600.css';
+import '@fontsource/be-vietnam-pro/700.css';
 import './index.css';
 
 const params = new URLSearchParams(window.location.search);
 const windowMode = params.get('window');
 
+// Each webview only downloads/parses the code for its own root. The overlay windows no longer
+// carry every Studio page in their JS heap, which keeps per-window renderer memory low.
+const Root =
+  windowMode === 'dynamic-island'
+    ? lazy(() =>
+        import('./components/island/DynamicIslandOverlay').then((m) => ({
+          default: m.DynamicIslandOverlay,
+        }))
+      )
+    : windowMode === 'screen-light'
+    ? lazy(() =>
+        import('./components/screen-light/ScreenLightRoot').then((m) => ({
+          default: m.ScreenLightRoot,
+        }))
+      )
+    : windowMode === 'desktop-shell'
+    ? lazy(() =>
+        import('./components/desktop/DesktopShellRoot').then((m) => ({
+          default: m.DesktopShellRoot,
+        }))
+      )
+    : lazy(() => import('./App').then((m) => ({ default: m.App })));
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {windowMode === 'dynamic-island' ? (
-      <DynamicIslandOverlay />
-    ) : windowMode === 'desktop-shell' ? (
-      <DesktopShellRoot />
-    ) : (
-      <App />
-    )}
+    <Suspense fallback={null}>
+      <Root />
+    </Suspense>
   </StrictMode>
 );

@@ -1,4 +1,8 @@
 import { create } from 'zustand';
+import {
+  DEFAULT_LIQUID_GLASS_THEME,
+  type LiquidGlassThemeConfig,
+} from '../design-system/liquid-glass/LiquidGlassEngine';
 import { tauriClient } from '../services/tauriClient';
 import type {
   AppPreferences,
@@ -45,6 +49,7 @@ interface AppStoreState {
   islandState: DynamicIslandState | null;
   displays: DisplayBounds[];
   desktopShellOpen: boolean;
+  liquidGlassTheme: LiquidGlassThemeConfig;
 
   setActiveNav: (nav: NavSection) => void;
   clearError: () => void;
@@ -73,13 +78,49 @@ interface AppStoreState {
   setIslandMode: (mode: DynamicIslandMode) => Promise<void>;
   updateIslandConfig: (config: DynamicIslandConfig) => Promise<void>;
   pushIslandNotification: (title: string, body: string) => Promise<void>;
+  dismissIslandNotification: (notificationId?: string | null) => Promise<void>;
   updateIslandMedia: (media: MediaSessionInfo) => Promise<void>;
   controlMediaSession: (action: 'play' | 'pause' | 'toggle' | 'next' | 'previous') => Promise<void>;
+  seekMediaSession: (positionSeconds: number) => Promise<boolean>;
+  selectMediaSession: (sessionId: string | null) => Promise<void>;
   launchDesktopShell: (monitorIndex?: number) => Promise<void>;
   closeDesktopShell: () => Promise<void>;
   setSystemVolume: (percent: number) => Promise<void>;
   setSystemMute: (muted: boolean) => Promise<void>;
+  setSystemBrightness: (percent: number) => Promise<void>;
   pickWallpaperFile: () => Promise<string | null>;
+  setLiquidGlassTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
+  resetLiquidGlassTheme: () => void;
+}
+
+const LG_THEME_STORAGE_KEY = 'wintheme.liquidGlassTheme.v1';
+
+function loadStoredLiquidGlassTheme(): LiquidGlassThemeConfig {
+  if (typeof window === 'undefined') return DEFAULT_LIQUID_GLASS_THEME;
+  try {
+    const raw = window.localStorage.getItem(LG_THEME_STORAGE_KEY);
+    if (!raw) return DEFAULT_LIQUID_GLASS_THEME;
+    const parsed = JSON.parse(raw) as Partial<LiquidGlassThemeConfig>;
+    return {
+      ...DEFAULT_LIQUID_GLASS_THEME,
+      ...parsed,
+      globalOverrides: {
+        ...DEFAULT_LIQUID_GLASS_THEME.globalOverrides,
+        ...parsed.globalOverrides,
+      },
+    };
+  } catch {
+    return DEFAULT_LIQUID_GLASS_THEME;
+  }
+}
+
+function persistLiquidGlassTheme(cfg: LiquidGlassThemeConfig) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LG_THEME_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function formatError(err: unknown): string {
@@ -107,6 +148,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   islandState: null,
   displays: [],
   desktopShellOpen: false,
+  liquidGlassTheme: loadStoredLiquidGlassTheme(),
 
   setActiveNav: (activeNav) => set({ activeNav }),
   clearError: () => set({ errorBanner: null }),
@@ -344,6 +386,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   saveWorkspace: async (workspace) => {
+    set({ workspace });
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('wintheme.workspace.v1', JSON.stringify(workspace));
+      } catch {
+        // Ignore storage write errors.
+      }
+    }
     try {
       const saved = await tauriClient.saveLiquidGlassWorkspace(workspace);
       set({ workspace: saved, toastMessage: 'Liquid Glass workspace updated.' });
@@ -386,6 +436,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  dismissIslandNotification: async (notificationId) => {
+    try {
+      const islandState = await tauriClient.dismissIslandNotification(notificationId);
+      set({ islandState });
+    } catch (err) {
+      set({ errorBanner: formatError(err) });
+    }
+  },
+
   updateIslandMedia: async (media) => {
     try {
       const islandState = await tauriClient.updateIslandMedia(media);
@@ -398,6 +457,25 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   controlMediaSession: async (action) => {
     try {
       const islandState = await tauriClient.controlMediaSession(action);
+      set({ islandState });
+    } catch (err) {
+      set({ errorBanner: formatError(err) });
+    }
+  },
+
+  seekMediaSession: async (positionSeconds) => {
+    try {
+      const islandState = await tauriClient.seekMediaSession(positionSeconds);
+      set({ islandState });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  selectMediaSession: async (sessionId) => {
+    try {
+      const islandState = await tauriClient.selectMediaSession(sessionId);
       set({ islandState });
     } catch (err) {
       set({ errorBanner: formatError(err) });
@@ -442,6 +520,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  setSystemBrightness: async (percent) => {
+    try {
+      const telemetry = await tauriClient.setSystemBrightness(percent);
+      const isSt = get().islandState;
+      if (isSt) set({ islandState: { ...isSt, telemetry } });
+    } catch (err) {
+      set({ errorBanner: formatError(err) });
+    }
+  },
+
   pickWallpaperFile: async () => {
     try {
       return await tauriClient.pickWallpaperFile();
@@ -449,5 +537,24 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({ errorBanner: formatError(err) });
       return null;
     }
+  },
+
+  setLiquidGlassTheme: (patch) => {
+    const cur = get().liquidGlassTheme;
+    const next: LiquidGlassThemeConfig = {
+      ...cur,
+      ...patch,
+      globalOverrides:
+        patch.globalOverrides !== undefined
+          ? patch.globalOverrides
+          : cur.globalOverrides,
+    };
+    persistLiquidGlassTheme(next);
+    set({ liquidGlassTheme: next });
+  },
+
+  resetLiquidGlassTheme: () => {
+    persistLiquidGlassTheme(DEFAULT_LIQUID_GLASS_THEME);
+    set({ liquidGlassTheme: DEFAULT_LIQUID_GLASS_THEME });
   },
 }));

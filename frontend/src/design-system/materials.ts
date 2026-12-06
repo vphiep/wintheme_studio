@@ -1,7 +1,8 @@
 import type React from 'react';
 import type { MotionStyle } from 'framer-motion';
-import { tokens, type GlassRadius } from './tokens';
 import type { GlassMaterialVariant } from '../types/liquidGlass';
+import { LiquidGlassEngine } from './liquid-glass/LiquidGlassEngine';
+import { tokens, type GlassRadius } from './tokens';
 
 export interface GlassMaterialSpec {
   variant: GlassMaterialVariant;
@@ -100,24 +101,17 @@ export function buildGlassSurfaceStyle(
     reflection?: boolean;
   }
 ): MotionStyle & React.CSSProperties {
-  const mat = GLASS_MATERIALS[variant];
-  const radius = tokens.glass.radius[options?.radius ?? 'md'];
-  const tintOverlay = options?.adaptiveTintHex
-    ? `linear-gradient(160deg, ${options.adaptiveTintHex}14 0%, transparent 58%)`
-    : undefined;
-  const reflectionLayer = options?.reflection ? tokens.glass.highlight.reflection : undefined;
-  const bgImages = [reflectionLayer, tintOverlay].filter(Boolean).join(', ');
-
-  return {
-    backgroundColor: mat.background,
-    backgroundImage: bgImages || undefined,
-    backdropFilter: mat.backdropFilter,
-    WebkitBackdropFilter: mat.backdropFilter,
-    borderColor: mat.borderColor,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderRadius: radius,
-    color: mat.textColor,
-    boxShadow: `${options?.elevated ? tokens.glass.shadow.elevated : mat.shadow}, ${mat.insetHighlight}`,
+  const radiusMap: Record<GlassRadius, number> = {
+    sm: 10,
+    md: 16,
+    lg: 22,
+    xl: 28,
+    pill: 9999,
   };
+  return LiquidGlassEngine.resolve({
+    preset: variant,
+    borderRadius: radiusMap[options?.radius ?? 'md'],
+    shadowIntensity: options?.elevated ? 0.52 : 0.28,
+    ...(options?.adaptiveTintHex ? { tint: options.adaptiveTintHex } : {}),
+  }).containerStyle;
 }

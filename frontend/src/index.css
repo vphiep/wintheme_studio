@@ -8,7 +8,8 @@
   #root {
     height: 100%;
     overflow: hidden;
-    font-family: "Inter", "Inter Display", "Segoe UI Variable", "Segoe UI", "Noto Sans", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    background: transparent;
+    font-family: "Be Vietnam Pro", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Noto Sans", "Noto Sans SC", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -47,4 +48,37 @@
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.glass-island {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.18),
+    rgba(255, 255, 255, 0.045) 45%,
+    rgba(255, 255, 255, 0.09)
+  );
+  backdrop-filter: blur(35px) saturate(180%) brightness(1.08);
+  -webkit-backdrop-filter: blur(35px) saturate(180%) brightness(1.08);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.25),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.05),
+    0 12px 40px rgba(0, 0, 0, 0.2);
+  border-radius: 32px;
+}
+
+/* Compact island pill: spinning vinyl artwork (compositor-only transform). */
+@keyframes island-vinyl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.island-vinyl {
+  animation: island-vinyl-spin 6s linear infinite;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .island-vinyl {
+    animation: none;
+  }
 }

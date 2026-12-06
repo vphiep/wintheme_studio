@@ -1,31 +1,68 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { motion } from 'framer-motion';
 import { GlobalMotionProvider } from '../../animations/motion-provider';
+import { AmbientColorProvider } from '../../design-system/ambient-color';
+import {
+  GlassEnvironmentProvider,
+  LiquidGlassProvider,
+} from '../../design-system/liquid-glass';
+import { I18nProvider } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import type {
-  AudioSpectrumFrame,
   DynamicIslandMode,
   DynamicIslandState,
+  LightingStudioConfig,
+  LiquidGlassWorkspace,
   MediaSessionInfo,
 } from '../../types/liquidGlass';
-import { DynamicIsland } from './DynamicIsland';
+import type { CurrentAppearanceSnapshot } from '../../types/settings';
+import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
+import { NotchServices } from '../dynamic-island/notch/NotchServices';
 
 export function DynamicIslandOverlay() {
   const [islandState, setIslandState] = useState<DynamicIslandState | null>(null);
-  const [spectrum, setSpectrum] = useState<AudioSpectrumFrame | undefined>(undefined);
+  const [lighting, setLighting] = useState<LightingStudioConfig>(DEFAULT_LIGHTING_CONFIG);
   const [darkMode, setDarkMode] = useState(true);
+  const [accentHex, setAccentHex] = useState('#38BDF8');
+  const [silhouette, setSilhouette] = useState<'notch' | 'dynamic_island'>('dynamic_island');
+  const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const lastPopoverRef = useRef<boolean | null>(null);
+
+  const handleLayoutBoundsChange = useCallback((width: number, height: number) => {
+    const rw = Math.round(width);
+    const rh = Math.round(height);
+    if (lastBoundsRef.current.w === rw && lastBoundsRef.current.h === rh) return;
+    lastBoundsRef.current = { w: rw, h: rh };
+    void tauriClient.setIslandLayoutBounds(rw, rh);
+  }, []);
+
+  const handleQuickPopoverOpenChange = useCallback((open: boolean) => {
+    if (lastPopoverRef.current === open) return;
+    lastPopoverRef.current = open;
+    void tauriClient.setIslandQuickPopoverOpen(open);
+  }, []);
 
   useEffect(() => {
-    document.documentElement.style.cssText = 'background: transparent !important; border: none !important;';
-    document.body.style.cssText = 'background: transparent !important; border: none !important; overflow: hidden;';
+    const clearCss =
+      'background: transparent !important; background-color: transparent !important; border: none !important; box-shadow: none !important;';
+    document.documentElement.className = 'bg-transparent';
+    document.documentElement.style.cssText = clearCss;
+    document.body.className = 'bg-transparent overflow-hidden m-0 p-0';
+    document.body.style.cssText = `${clearCss} overflow: hidden; margin: 0; padding: 0;`;
+    const rootEl = document.getElementById('root');
+    if (rootEl) rootEl.style.cssText = clearCss;
 
     void tauriClient.getIslandState().then(setIslandState);
-    void tauriClient
-      .getCurrentAppearance()
-      .then((a) => setDarkMode(a.app_mode === 'dark'));
+    void tauriClient.getLiquidGlassWorkspace().then((ws) => setLighting(ws.lighting));
+    void tauriClient.getCurrentAppearance().then((a) => {
+      setDarkMode(a.app_mode === 'dark');
+      if (a.accent_color) setAccentHex(a.accent_color);
+    });
 
     let unlistenState: (() => void) | undefined;
-    let unlistenAudio: (() => void) | undefined;
+    let unlistenWorkspace: (() => void) | undefined;
+    let unlistenAppearance: (() => void) | undefined;
 
     void listen<DynamicIslandState>('island:state-changed', (event) => {
       setIslandState(event.payload);
@@ -33,62 +70,159 @@ export function DynamicIslandOverlay() {
       unlistenState = fn;
     });
 
-    void listen<AudioSpectrumFrame>('audio:spectrum', (event) => {
-      setSpectrum(event.payload);
+    void listen<LiquidGlassWorkspace>('workspace:changed', (event) => {
+      if (event.payload?.lighting) {
+        setLighting(event.payload.lighting);
+      }
     }).then((fn) => {
-      unlistenAudio = fn;
+      unlistenWorkspace = fn;
     });
+
+    void listen<CurrentAppearanceSnapshot>('appearance:changed', (event) => {
+      if (event.payload) {
+        setDarkMode(event.payload.app_mode === 'dark');
+        if (event.payload.accent_color) setAccentHex(event.payload.accent_color);
+      }
+    }).then((fn) => {
+      unlistenAppearance = fn;
+    });
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'wintheme.workspace.v1' && ev.newValue) {
+        try {
+          const parsed = JSON.parse(ev.newValue) as LiquidGlassWorkspace;
+          if (parsed?.lighting) setLighting(parsed.lighting);
+        } catch {
+          // Ignore malformed storage payload.
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
 
     return () => {
       unlistenState?.();
-      unlistenAudio?.();
+      unlistenWorkspace?.();
+      unlistenAppearance?.();
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
   if (!islandState) return null;
 
   return (
-    <GlobalMotionProvider osReducedMotion={islandState.telemetry.reduced_motion}>
-      <div className="flex h-screen w-screen items-start justify-center bg-transparent pt-1">
-        <DynamicIsland
-          state={islandState}
-          spectrum={spectrum}
-          darkMode={darkMode}
-          onModeChange={(mode: DynamicIslandMode) =>
-            void tauriClient.setIslandMode(mode).then(setIslandState)
-          }
-          onUpdateMedia={(media: MediaSessionInfo) =>
-            void tauriClient.updateIslandMedia(media).then(setIslandState)
-          }
-          onMediaAction={(action) =>
-            void tauriClient.controlMediaSession(action).then(setIslandState)
-          }
-          onSetVolume={(percent) =>
-            void tauriClient.setSystemVolume(percent).then((telemetry) =>
-              setIslandState((prev) => (prev ? { ...prev, telemetry } : prev))
-            )
-          }
-          onToggleMute={(muted) =>
-            void tauriClient.setSystemMute(muted).then((telemetry) =>
-              setIslandState((prev) => (prev ? { ...prev, telemetry } : prev))
-            )
-          }
-          onToggleThemeMode={() => {
-            void tauriClient.getCurrentAppearance().then((cur) => {
-              const nextMode = cur.app_mode === 'dark' ? 'light' : 'dark';
-              setDarkMode(nextMode === 'dark');
-              return tauriClient.updateAppearance({
-                app_mode: nextMode,
-                system_mode: nextMode,
-                accent_color: cur.accent_color,
-                transparency_enabled: cur.transparency_enabled,
-                colorize_titlebars: cur.colorize_titlebars,
-                colorize_taskbar: cur.colorize_taskbar,
+    <I18nProvider>
+      <NotchServices />
+      <GlobalMotionProvider osReducedMotion={islandState.telemetry.reduced_motion}>
+      <LiquidGlassProvider>
+        <AmbientColorProvider>
+          <GlassEnvironmentProvider
+            value={{
+              appearance: darkMode ? 'dark' : 'light',
+              dominantColor: lighting.primary_color,
+              accentColor: accentHex,
+            }}
+          >
+          <motion.div
+            animate={{
+              paddingTop:
+                silhouette === 'notch'
+                  ? 0
+                  : Math.max(8, islandState.config.top_offset_px ?? 16),
+            }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[40px] pb-[36px]"
+          >
+            <div className="pointer-events-none">
+              <DynamicIsland
+                state={islandState}
+                lighting={lighting}
+                accentHex={accentHex}
+                darkMode={darkMode}
+                tone={darkMode ? 'dark' : 'light'}
+                isDesktopOverlay
+                dismissOnOutsideClick
+                onSilhouetteChange={setSilhouette}
+                onDismissNotification={(notificationId) =>
+                  void tauriClient.dismissIslandNotification(notificationId).then(setIslandState)
+                }
+                onModeChange={(mode: DynamicIslandMode) =>
+                  void tauriClient.setIslandMode(mode).then(setIslandState)
+                }
+                onUpdateMedia={(media: MediaSessionInfo) =>
+                  void tauriClient.updateIslandMedia(media).then(setIslandState)
+                }
+                onMediaAction={(action) =>
+                  void tauriClient.controlMediaSession(action).then(setIslandState)
+                }
+                onSeekMedia={(pos) =>
+                  tauriClient
+                    .seekMediaSession(pos)
+                    .then((next) => {
+                      setIslandState(next);
+                      return true;
+                    })
+                    .catch(() => false)
+                }
+                onSelectSession={(sessionId) =>
+                  void tauriClient.selectMediaSession(sessionId).then(setIslandState)
+                }
+                onQuickPopoverOpenChange={handleQuickPopoverOpenChange}
+                onLayoutBoundsChange={handleLayoutBoundsChange}
+                onChangeLighting={(patch) => {
+                  setLighting((prev) => ({ ...prev, ...patch }));
+                  void tauriClient.getLiquidGlassWorkspace().then((ws) =>
+                    tauriClient.saveLiquidGlassWorkspace({
+                      ...ws,
+                      lighting: { ...ws.lighting, ...patch },
+                    })
+                  );
+                }}
+                onToggleAudioReactivity={(enabled) => {
+                  void tauriClient.getLiquidGlassWorkspace().then((ws) => {
+                    const nextWs: LiquidGlassWorkspace = {
+                      ...ws,
+                      lighting: { ...ws.lighting, audio_reactivity_enabled: enabled },
+                    };
+                    setLighting(nextWs.lighting);
+                    return tauriClient.saveLiquidGlassWorkspace(nextWs);
+                  });
+                }}
+                onSetVolume={(percent) =>
+                  void tauriClient.setSystemVolume(percent).then((telemetry) =>
+                    setIslandState((prev) => (prev ? { ...prev, telemetry } : prev))
+                  )
+                }
+                onToggleMute={(muted) =>
+                  void tauriClient.setSystemMute(muted).then((telemetry) =>
+                    setIslandState((prev) => (prev ? { ...prev, telemetry } : prev))
+                  )
+                }
+                onSetBrightness={(percent) =>
+                  void tauriClient.setSystemBrightness(percent).then((telemetry) =>
+                    setIslandState((prev) => (prev ? { ...prev, telemetry } : prev))
+                  )
+                }
+            onToggleThemeMode={() => {
+              void tauriClient.getCurrentAppearance().then((cur) => {
+                const nextMode = cur.app_mode === 'dark' ? 'light' : 'dark';
+                setDarkMode(nextMode === 'dark');
+                return tauriClient.updateAppearance({
+                  app_mode: nextMode,
+                  system_mode: nextMode,
+                  accent_color: cur.accent_color,
+                  transparency_enabled: cur.transparency_enabled,
+                  colorize_titlebars: cur.colorize_titlebars,
+                  colorize_taskbar: cur.colorize_taskbar,
+                });
               });
-            });
-          }}
-        />
-      </div>
+            }}
+              />
+            </div>
+          </motion.div>
+        </GlassEnvironmentProvider>
+        </AmbientColorProvider>
+      </LiquidGlassProvider>
     </GlobalMotionProvider>
+    </I18nProvider>
   );
 }

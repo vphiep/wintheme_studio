@@ -8,7 +8,7 @@ import {
   type SpringPresetName,
 } from '../animations/spring-presets';
 import { accessibleSpring } from '../animations/reduced-motion';
-import { DynamicIsland } from '../components/island/DynamicIsland';
+import { DynamicIsland } from '../components/dynamic-island/DynamicIsland';
 import {
   SpringButton,
   type SpringButtonState,
@@ -19,10 +19,12 @@ import { SpringPopover } from '../components/motion/SpringPopover';
 import { SpringToggle } from '../components/motion/SpringToggle';
 import { buildGlassSurfaceStyle } from '../design-system/materials';
 import { TYPOGRAPHY_TOKENS } from '../design-system/typography';
+import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type { DynamicIslandMode } from '../types/liquidGlass';
 
 export function AnimationPlaygroundPage() {
+  const { t } = useI18n();
   const { preset, customSpring, activeSpring, reducedMotion, setPreset, setCustomSpring } =
     useMotionEngine();
   const appearance = useAppStore((s) => s.appearance);
@@ -57,16 +59,19 @@ export function AnimationPlaygroundPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 style={TYPOGRAPHY_TOKENS['heading-large']} className="text-white">
-            Global Spring Motion Playground
+            {t('settings:animations.title')}
           </h1>
           <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-0.5 text-slate-400">
-            Tune stiffness, damping, and mass globally across Dynamic Island, Dock, Panels, Toggles, and Widgets.
+            {t('settings:animations.subtitle')}
           </p>
         </div>
 
         <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 font-tabular text-xs text-slate-300">
-          Active: <span className="font-semibold text-cyan-300 uppercase">{preset}</span> · k=
-          {activeSpring.stiffness} c={activeSpring.damping} m={activeSpring.mass}
+          {t('settings:animations.activeStatus')}{' '}
+          <span className="font-semibold text-cyan-300 uppercase">
+            {t(`settings:animations.presets.${preset}`, { defaultValue: preset })}
+          </span>{' '}
+          · k={activeSpring.stiffness} c={activeSpring.damping} m={activeSpring.mass}
         </div>
       </div>
 
@@ -75,7 +80,7 @@ export function AnimationPlaygroundPage() {
         <div className="flex items-center gap-2">
           <Sliders className="h-4 w-4 text-cyan-400" />
           <h2 style={TYPOGRAPHY_TOKENS['heading-medium']} className="text-white">
-            Spring Preset & Physics Tuner
+            {t('settings:animations.tunerTitle')}
           </h2>
         </div>
 
@@ -94,7 +99,7 @@ export function AnimationPlaygroundPage() {
                 }`}
               >
                 <p style={TYPOGRAPHY_TOKENS['body-medium']} className="font-semibold">
-                  {meta.label}
+                  {t(`settings:animations.presets.${meta.id}`, { defaultValue: meta.label })}
                 </p>
                 <p style={TYPOGRAPHY_TOKENS.caption} className="mt-0.5 font-tabular opacity-75">
                   k={p.stiffness} · c={p.damping} · m={p.mass}
@@ -107,7 +112,7 @@ export function AnimationPlaygroundPage() {
         <div className="grid grid-cols-1 gap-4 rounded-2xl border border-white/10 bg-black/25 p-4 md:grid-cols-3 font-tabular">
           <label className="space-y-1.5 text-xs">
             <div className="flex justify-between">
-              <span className="text-slate-300">Stiffness</span>
+              <span className="text-slate-300">{t('settings:animations.stiffness')}</span>
               <span className="text-cyan-300">{customSpring.stiffness}</span>
             </div>
             <input
@@ -126,7 +131,7 @@ export function AnimationPlaygroundPage() {
 
           <label className="space-y-1.5 text-xs">
             <div className="flex justify-between">
-              <span className="text-slate-300">Damping</span>
+              <span className="text-slate-300">{t('settings:animations.damping')}</span>
               <span className="text-cyan-300">{customSpring.damping}</span>
             </div>
             <input
@@ -145,7 +150,7 @@ export function AnimationPlaygroundPage() {
 
           <label className="space-y-1.5 text-xs">
             <div className="flex justify-between">
-              <span className="text-slate-300">Mass</span>
+              <span className="text-slate-300">{t('settings:animations.mass')}</span>
               <span className="text-cyan-300">{customSpring.mass.toFixed(2)}</span>
             </div>
             <input
@@ -169,20 +174,20 @@ export function AnimationPlaygroundPage() {
         <SpringPanel variant="thin" className="space-y-4 p-5">
           <div className="flex items-center justify-between">
             <h2 style={TYPOGRAPHY_TOKENS['heading-medium']} className="text-white">
-              1. Dynamic Island Elastic Expansion
+              {t('settings:animations.demoIsland')}
             </h2>
             <div className="flex gap-1.5">
               {(['compact', 'media', 'expanded'] as DynamicIslandMode[]).map((m) => (
                 <button
                   key={m}
                   onClick={() => setIslandDemoMode(m)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] capitalize ${
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] ${
                     islandDemoMode === m
                       ? 'border-cyan-400/60 bg-cyan-400/20 text-white'
                       : 'border-white/10 bg-white/5 text-slate-300'
                   }`}
                 >
-                  {m}
+                  {t(`dynamic-island:modes.${m}`)}
                 </button>
               ))}
             </div>
@@ -192,6 +197,7 @@ export function AnimationPlaygroundPage() {
             {islandState && (
               <DynamicIsland
                 state={{ ...islandState, mode: islandDemoMode }}
+                lighting={workspace?.lighting}
                 accentHex={accent}
                 onModeChange={setIslandDemoMode}
               />
@@ -201,21 +207,21 @@ export function AnimationPlaygroundPage() {
 
         <SpringPanel variant="thin" className="space-y-4 p-5">
           <h2 style={TYPOGRAPHY_TOKENS['heading-medium']} className="text-white">
-            2, 3 & 6. Floating Panel, Spring Button & Toggle
+            {t('settings:animations.demoControls')}
           </h2>
 
           <div className="relative flex flex-wrap items-center gap-3">
             <SpringButton variant="primary" accentHex={accent} state={btnState} onClick={handleButtonCycle}>
               <Sparkles className="h-3.5 w-3.5" />
               {btnState === 'loading'
-                ? 'Applying...'
+                ? t('settings:animations.applying')
                 : btnState === 'success'
-                ? 'Applied'
-                : 'Test Spring Action'}
+                ? t('settings:animations.applied')
+                : t('settings:animations.testAction')}
             </SpringButton>
 
             <SpringButton variant="glass" onClick={() => setPopoverOpen((v) => !v)}>
-              Toggle Floating Popover
+              {t('settings:animations.togglePopover')}
             </SpringButton>
 
             <SpringPopover
@@ -225,10 +231,10 @@ export function AnimationPlaygroundPage() {
               className="absolute left-0 top-12 w-72 p-4"
             >
               <p style={TYPOGRAPHY_TOKENS['body-medium']} className="font-semibold text-white">
-                Spring Liquid Popover
+                {t('settings:animations.popoverTitle')}
               </p>
               <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-1 text-slate-300">
-                Uses shared motion tokens and GPU-accelerated transform + opacity interpolation.
+                {t('settings:animations.popoverDesc')}
               </p>
             </SpringPopover>
           </div>
@@ -236,8 +242,8 @@ export function AnimationPlaygroundPage() {
           <SpringToggle
             checked={toggleChecked}
             onChange={setToggleChecked}
-            label="Liquid Glass Spring Switch"
-            description="Test immediate spring thumb response against live physics sliders."
+            label={t('settings:animations.switchLabel')}
+            description={t('settings:animations.switchDesc')}
             accentHex={accent}
           />
         </SpringPanel>
@@ -247,7 +253,7 @@ export function AnimationPlaygroundPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <SpringPanel variant="regular" className="space-y-4 p-5">
           <h2 style={TYPOGRAPHY_TOKENS['heading-medium']} className="text-white">
-            4. Dock Magnification Physics
+            {t('settings:animations.demoDock')}
           </h2>
           <div className="rounded-2xl border border-white/10 bg-black/30 py-8">
             {workspace && <SpringDock config={workspace.dock} accentHex={accent} />}
@@ -257,7 +263,7 @@ export function AnimationPlaygroundPage() {
         <SpringPanel variant="regular" className="space-y-3 p-5">
           <div className="flex items-center justify-between">
             <h2 style={TYPOGRAPHY_TOKENS['heading-medium']} className="text-white">
-              5. Draggable Widget (Snap-to-Grid)
+              {t('settings:animations.demoWidget')}
             </h2>
             <span style={TYPOGRAPHY_TOKENS.caption} className="font-tabular text-slate-400">
               x={snappedPos.x} · y={snappedPos.y}
@@ -287,10 +293,10 @@ export function AnimationPlaygroundPage() {
               className="absolute w-44 cursor-grab p-3.5 active:cursor-grabbing"
             >
               <p style={TYPOGRAPHY_TOKENS['micro-label']} className="text-cyan-300">
-                Snap Widget
+                {t('settings:animations.snapWidget')}
               </p>
               <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-1 text-slate-200">
-                Drag and release to snap cleanly to 24px guides.
+                {t('settings:animations.snapWidgetDesc')}
               </p>
             </motion.div>
           </div>

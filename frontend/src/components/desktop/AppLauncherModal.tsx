@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { AppWindow, Search, X } from 'lucide-react';
-import { buildGlassSurfaceStyle } from '../../design-system/materials';
+import { useMotionEngine } from '../../animations/motion-provider';
+import { windowVariants } from '../../animations/motion-variants';
+import { accessibleSpring } from '../../animations/reduced-motion';
+import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
+import { useI18n } from '../../localization';
 import type { InstalledAppShortcut } from '../../types/liquidGlass';
-import { getSpringTransition, modalVariants } from '../animations/motionPresets';
 
 interface AppLauncherModalProps {
   open: boolean;
@@ -20,8 +23,16 @@ export function AppLauncherModal({
   onLaunch,
   onClose,
 }: AppLauncherModalProps) {
-  const reducedMotion = Boolean(useReducedMotion());
+  const { t } = useI18n();
+  const { getSpring, reducedMotion } = useMotionEngine();
   const [query, setQuery] = useState('');
+  const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
+  const resolved = useResolvedGlassMaterial({
+    preset: 'thick',
+    borderRadius: 28,
+    tint: accentHex,
+    shadowIntensity: 0.62,
+  });
 
   useEffect(() => {
     if (!open) setQuery('');
@@ -44,27 +55,33 @@ export function AppLauncherModal({
           onClick={onClose}
         >
           <motion.div
-            variants={modalVariants}
-            initial="initial"
+            variants={windowVariants}
+            initial={reducedMotion ? false : 'initial'}
             animate="animate"
             exit="exit"
-            transition={getSpringTransition('snappy', reducedMotion)}
+            transition={spring}
             onClick={(e) => e.stopPropagation()}
-            style={buildGlassSurfaceStyle('thick', {
-              radius: 'xl',
-              elevated: true,
-              reflection: true,
-              adaptiveTintHex: accentHex,
-            })}
-            className="w-full max-w-2xl p-6 shadow-2xl"
+            style={{
+              ...resolved.containerStyle,
+              color: resolved.textColor,
+              willChange: 'transform, opacity',
+            }}
+            className="lg-surface relative w-full max-w-2xl overflow-hidden p-6 shadow-2xl"
           >
+            {resolved.renderSpecularLayer && (
+              <div aria-hidden className="lg-specular-layer" style={resolved.specularStyle} />
+            )}
+            {resolved.renderEdgeRing && (
+              <div aria-hidden className="lg-edge-ring" style={resolved.edgeRingStyle} />
+            )}
+            <div className="relative z-10">
             <div className="mb-4 flex items-center gap-3 rounded-2xl border border-white/15 bg-white/5 px-4 py-2.5">
               <Search className="h-4 w-4 opacity-70" />
               <input
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search Windows Start Menu applications..."
+                placeholder={t('common:desktop.launcherPlaceholder')}
                 className="flex-1 bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none"
               />
               <button onClick={onClose} className="rounded-lg p-1 hover:bg-white/10">
@@ -91,6 +108,7 @@ export function AppLauncherModal({
                   <span className="truncate font-medium">{app.name}</span>
                 </button>
               ))}
+            </div>
             </div>
           </motion.div>
         </motion.div>

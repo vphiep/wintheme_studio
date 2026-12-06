@@ -1,7 +1,12 @@
 pub mod audio;
 pub mod audio_viz;
+pub mod clipboard;
 pub mod displays;
 pub mod media_session;
+pub mod osd_watcher;
 pub mod registry;
+pub mod system_extras;
+pub mod system_status;
 pub mod telemetry;
+pub mod webview_power;
 pub mod win32;

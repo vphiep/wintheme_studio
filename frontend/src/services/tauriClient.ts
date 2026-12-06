@@ -8,6 +8,7 @@ import type {
   SystemDiagnostics,
 } from '../types/settings';
 import type {
+  BrowserMediaContext,
   DisplayBounds,
   DynamicIslandConfig,
   DynamicIslandMode,
@@ -226,6 +227,53 @@ let previewWorkspace: LiquidGlassWorkspace = {
     respect_fullscreen: true,
     audio_visualization_enabled: true,
     visualization_fps: 30,
+    system_hud_enabled: true,
+    hide_windows_osd: false,
+    appearance_mode: 'adaptive',
+    enable_hover_expansion: true,
+    hover_delay_ms: 240,
+    notification_duration_ms: 4500,
+    animation_speed: 1.0,
+    idle_width: 264,
+    idle_height: 40,
+    expanded_width: 476,
+    expanded_height: 316,
+    corner_radius: 26,
+    auto_activity_switching: true,
+    default_media_presentation: 'compact_pill',
+  },
+  lighting: {
+    preset: 'liquid-energy',
+    mode: 'orb',
+    palette_id: 'cyan-teal',
+    primary_color: '#38BDF8',
+    secondary_color: '#14B8A6',
+    accent_color: '#60A5FA',
+    audio_sensitivity: 1.0,
+    bass_sensitivity: 1.15,
+    mid_sensitivity: 1.0,
+    treble_sensitivity: 1.05,
+    noise_threshold: 0.015,
+    depth_3d: 0.75,
+    distortion: 0.55,
+    glow_intensity: 0.72,
+    particle_density: 0.7,
+    quality: 'high',
+    fps_limit: 60,
+    audio_reactivity_enabled: true,
+    beat_detection_enabled: true,
+    beat_threshold: 1.35,
+    attack_speed: 0.55,
+    release_speed: 0.22,
+    smoothing: 0.35,
+    color_mode: 'auto_adaptive',
+    ambient_sync_enabled: true,
+    adaptive_contrast_enabled: true,
+    custom_contrast_protection: true,
+    adaptive_palette_intensity: 0.85,
+    color_transition_ms: 900,
+    contrast_strength: 0.78,
+    highlight_intensity: 0.75,
   },
   dock: {
     enabled: true,
@@ -287,11 +335,40 @@ let previewIslandState: DynamicIslandState = {
   media: {
     has_session: true,
     is_playing: true,
+    is_paused: false,
+    active_session_id: 'SpotifyAB.SpotifyMusic#0',
+    source_app_id: 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify',
+    source_app_name: 'Spotify',
+    playback_type_hint: 'music',
+    can_play_pause: true,
+    can_seek: true,
+    can_skip_next: true,
+    can_skip_previous: true,
+    can_shuffle: true,
+    can_repeat: true,
+    shuffle_active: false,
+    repeat_mode: 'none',
     title: 'Midnight Glass',
     artist: 'Studio Ambient',
     album: 'Liquid Sessions',
     progress_seconds: 68,
     duration_seconds: 214,
+    position_seconds: 68,
+    duration_precise_seconds: 214,
+    playback_rate: 1.0,
+    sessions: [
+      {
+        session_id: 'SpotifyAB.SpotifyMusic#0',
+        source_app_id: 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify',
+        source_app_name: 'Spotify',
+        title: 'Midnight Glass',
+        artist: 'Studio Ambient',
+        album: 'Liquid Sessions',
+        is_playing: true,
+        playback_type_hint: 'music',
+        has_artwork: true,
+      },
+    ],
   },
   telemetry: {
     battery_percent: 92,
@@ -301,9 +378,12 @@ let previewIslandState: DynamicIslandState = {
     mic_active: false,
     network_connected: true,
     network_label: 'Wi-Fi 6E · Connected',
+    network_type: 'wifi',
     cpu_usage_percent: 14.2,
     memory_usage_percent: 48.0,
     reduced_motion: false,
+    brightness_percent: 80,
+    brightness_supported: true,
   },
 };
 
@@ -603,17 +683,44 @@ export const tauriClient = {
       'push_island_notification',
       { title, body, appName, severity },
       () => {
+        const nextNotif = {
+          id: `notif-${Date.now()}`,
+          title,
+          body,
+          app_name: appName,
+          severity,
+          timestamp: new Date().toISOString(),
+        };
+        const queue = [...(previewIslandState.notification_queue ?? [])];
+        if (previewIslandState.active_notification) {
+          queue.push(previewIslandState.active_notification);
+        }
         previewIslandState = {
           ...previewIslandState,
           mode: 'notification',
-          active_notification: {
-            id: `notif-${Date.now()}`,
-            title,
-            body,
-            app_name: appName,
-            severity,
-            timestamp: new Date().toISOString(),
-          },
+          active_notification: nextNotif,
+          notification_queue: queue.slice(-4),
+        };
+        return previewIslandState;
+      }
+    ),
+
+  dismissIslandNotification: (notificationId?: string | null) =>
+    call<DynamicIslandState>(
+      'dismiss_island_notification',
+      { notificationId: notificationId ?? null },
+      () => {
+        const queue = [...(previewIslandState.notification_queue ?? [])];
+        const nextActive = queue.pop();
+        previewIslandState = {
+          ...previewIslandState,
+          active_notification: nextActive,
+          notification_queue: queue,
+          mode: nextActive
+            ? 'notification'
+            : previewIslandState.media.has_session && previewIslandState.media.is_playing
+            ? 'media'
+            : 'compact',
         };
         return previewIslandState;
       }
@@ -621,6 +728,18 @@ export const tauriClient = {
 
   updateIslandMedia: (media: MediaSessionInfo) =>
     call<DynamicIslandState>('update_island_media', { media }, () => {
+      previewIslandState = { ...previewIslandState, media };
+      return previewIslandState;
+    }),
+
+  /** Real shuffle / repeat through the Windows media session (if the source app supports it). */
+  setMediaShuffleRepeat: (
+    action: 'shuffle_on' | 'shuffle_off' | 'repeat_none' | 'repeat_track' | 'repeat_list'
+  ) =>
+    call<DynamicIslandState>('control_media_session', { action }, () => {
+      const media = { ...previewIslandState.media };
+      if (action.startsWith('shuffle_')) media.shuffle_active = action === 'shuffle_on';
+      else media.repeat_mode = action.replace('repeat_', '') as 'none' | 'track' | 'list';
       previewIslandState = { ...previewIslandState, media };
       return previewIslandState;
     }),
@@ -634,6 +753,63 @@ export const tauriClient = {
         };
       }
       return previewIslandState;
+    }),
+
+  seekMediaSession: (positionSeconds: number) =>
+    call<DynamicIslandState>('seek_media_session', { positionSeconds }, () => {
+      const clamped = Math.max(
+        0,
+        Math.min(
+          previewIslandState.media.duration_precise_seconds ??
+            previewIslandState.media.duration_seconds,
+          positionSeconds
+        )
+      );
+      previewIslandState = {
+        ...previewIslandState,
+        media: {
+          ...previewIslandState.media,
+          position_seconds: clamped,
+          progress_seconds: Math.round(clamped),
+        },
+      };
+      return previewIslandState;
+    }),
+
+  setIslandQuickPopoverOpen: (open: boolean) =>
+    call<void>('set_island_quick_popover_open', { open }, () => undefined),
+
+  setIslandLayoutBounds: (width: number, height: number) =>
+    call<void>('set_island_layout_bounds', { width, height }, () => undefined),
+
+  selectMediaSession: (sessionId: string | null) =>
+    call<DynamicIslandState>('select_media_session', { sessionId }, () => {
+      previewIslandState = {
+        ...previewIslandState,
+        media: { ...previewIslandState.media, selected_session_id: sessionId },
+      };
+      return previewIslandState;
+    }),
+
+  reportBrowserMedia: (context: BrowserMediaContext | null) =>
+    call<DynamicIslandState>('report_browser_media', { context }, () => {
+      previewIslandState = {
+        ...previewIslandState,
+        media: { ...previewIslandState.media, browser_context: context },
+      };
+      return previewIslandState;
+    }),
+
+  openShelfItem: (path: string, reveal: boolean) =>
+    call<void>('open_shelf_item', { path, reveal }, () => undefined),
+
+  openStudioSection: (section: string, tab?: string) =>
+    call<void>('open_studio_section', { section, tab }, () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('wintheme:navigate', { detail: { section, tab } })
+        );
+      }
     }),
 
   listDisplayBounds: () =>
@@ -668,6 +844,15 @@ export const tauriClient = {
       return previewIslandState.telemetry;
     }),
 
+  setSystemBrightness: (percent: number) =>
+    call<SystemTelemetry>('set_system_brightness', { percent }, () => {
+      previewIslandState = {
+        ...previewIslandState,
+        telemetry: { ...previewIslandState.telemetry, brightness_percent: percent },
+      };
+      return previewIslandState.telemetry;
+    }),
+
   getLiveTelemetry: () =>
     call<SystemTelemetry>('get_live_telemetry', undefined, () => ({
       ...previewIslandState.telemetry,
@@ -676,7 +861,7 @@ export const tauriClient = {
   launchAppShortcut: (target: string) =>
     call<void>('launch_app_shortcut', { target }, () => undefined),
 
-  discoverInstalledApps: () =>
+    discoverInstalledApps: () =>
     call<InstalledAppShortcut[]>('discover_installed_apps', undefined, () => [
       { name: 'File Explorer', target: 'explorer.exe' },
       { name: 'Windows Terminal', target: 'wt.exe' },
@@ -684,4 +869,47 @@ export const tauriClient = {
       { name: 'Windows Settings', target: 'ms-settings:' },
       { name: 'Task Manager', target: 'taskmgr.exe' },
     ]),
+
+  setMicMute: (muted: boolean) =>
+    call<SystemTelemetry>('set_mic_mute', { muted }, () => {
+      previewIslandState = {
+        ...previewIslandState,
+        telemetry: { ...previewIslandState.telemetry, mic_active: !muted },
+      };
+      return previewIslandState.telemetry;
+    }),
+
+  lockWorkstation: () =>
+    call<void>('lock_workstation', undefined, () => undefined),
+
+  triggerScreenshot: () =>
+    call<void>('trigger_screenshot', undefined, () => undefined),
+
+  readClipboardText: () =>
+    call<string>('read_clipboard_text', undefined, () => ''),
+
+  writeClipboardText: (text: string) =>
+    call<void>('write_clipboard_text', { text }, () => undefined),
+
+  /** Current clipboard as text or a copied file list (native Win32 clipboard). */
+  readClipboardEntry: () =>
+    call<{ kind: 'text' | 'files'; text: string; files: string[] } | null>(
+      'read_clipboard_entry',
+      undefined,
+      () => null
+    ),
+
+  /** Full-screen warm-white "flashlight" window on the island's monitor. */
+  setScreenLight: (on: boolean) => call<boolean>('set_screen_light', { on }, () => on),
+
+  /** Friendly names of the default Windows playback / recording devices. */
+  getAudioDevices: () =>
+    call<{ output: string | null; input: string | null }>('get_audio_devices', undefined, () => ({
+      output: 'Speakers (Realtek Audio)',
+      input: 'Microphone Array (Realtek Audio)',
+    })),
+
+  /** Lower-case executable names of running processes (for dock running indicators). */
+  getRunningProcesses: () =>
+    call<string[]>('get_running_processes', undefined, () => ['explorer.exe']),
 };

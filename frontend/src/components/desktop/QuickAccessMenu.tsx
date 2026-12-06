@@ -19,8 +19,9 @@ import {
   staggerContainerVariants,
 } from '../../animations/motion-variants';
 import { accessibleSpring } from '../../animations/reduced-motion';
-import { buildGlassSurfaceStyle } from '../../design-system/materials';
+import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
+import { useI18n } from '../../localization';
 import type { NavSection } from '../../types/settings';
 
 export type QuickMenuAction =
@@ -35,27 +36,41 @@ interface QuickAccessMenuProps {
 
 const MENU_ITEMS: Array<{
   id: string;
-  label: string;
+  labelKey: string;
   icon: typeof LayoutDashboard;
   action: QuickMenuAction;
   danger?: boolean;
 }> = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, action: { kind: 'navigate', section: 'dashboard' } },
-  { id: 'desktop', label: 'Desktop customization', icon: AppWindow, action: { kind: 'navigate', section: 'liquid-glass' } },
-  { id: 'themes', label: 'Theme library', icon: Layers, action: { kind: 'navigate', section: 'themes' } },
-  { id: 'widgets', label: 'Widget management', icon: LayoutGrid, action: { kind: 'navigate', section: 'liquid-glass' } },
-  { id: 'island', label: 'Dynamic Island settings', icon: Sparkles, action: { kind: 'navigate', section: 'dynamic-island' } },
-  { id: 'animations', label: 'Animation settings', icon: Sliders, action: { kind: 'navigate', section: 'animations' } },
-  { id: 'perf', label: 'Performance monitor', icon: Activity, action: { kind: 'navigate', section: 'liquid-glass' } },
-  { id: 'settings', label: 'General settings', icon: Settings, action: { kind: 'navigate', section: 'settings' } },
-  { id: 'restart', label: 'Restart desktop', icon: RefreshCw, action: { kind: 'restart-desktop' } },
-  { id: 'exit', label: 'Exit', icon: LogOut, action: { kind: 'exit-desktop' }, danger: true },
+  { id: 'dashboard', labelKey: 'common:desktop.menuItems.dashboard', icon: LayoutDashboard, action: { kind: 'navigate', section: 'dashboard' } },
+  { id: 'desktop', labelKey: 'common:desktop.menuItems.desktop', icon: AppWindow, action: { kind: 'navigate', section: 'liquid-glass' } },
+  { id: 'themes', labelKey: 'common:desktop.menuItems.themes', icon: Layers, action: { kind: 'navigate', section: 'themes' } },
+  { id: 'widgets', labelKey: 'common:desktop.menuItems.widgets', icon: LayoutGrid, action: { kind: 'navigate', section: 'liquid-glass' } },
+  { id: 'island', labelKey: 'common:desktop.menuItems.island', icon: Sparkles, action: { kind: 'navigate', section: 'dynamic-island' } },
+  { id: 'animations', labelKey: 'common:desktop.menuItems.animations', icon: Sliders, action: { kind: 'navigate', section: 'animations' } },
+  { id: 'perf', labelKey: 'common:desktop.menuItems.perf', icon: Activity, action: { kind: 'navigate', section: 'liquid-glass' } },
+  { id: 'settings', labelKey: 'common:desktop.menuItems.settings', icon: Settings, action: { kind: 'navigate', section: 'settings' } },
+  { id: 'restart', labelKey: 'common:desktop.menuItems.restartDesktop', icon: RefreshCw, action: { kind: 'restart-desktop' } },
+  { id: 'exit', labelKey: 'common:desktop.menuItems.exit', icon: LogOut, action: { kind: 'exit-desktop' }, danger: true },
 ];
 
 export function QuickAccessMenu({ accentHex = '#00E5FF', onAction }: QuickAccessMenuProps) {
+  const { t } = useI18n();
   const { getSpring, reducedMotion } = useMotionEngine();
   const [open, setOpen] = useState(false);
   const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
+
+  const triggerGlass = useResolvedGlassMaterial({
+    preset: 'regular',
+    borderRadius: 12,
+    tint: accentHex,
+    shadowIntensity: open ? 0.5 : 0.28,
+  });
+  const menuGlass = useResolvedGlassMaterial({
+    preset: 'thick',
+    borderRadius: 22,
+    tint: accentHex,
+    shadowIntensity: 0.55,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -71,23 +86,20 @@ export function QuickAccessMenu({ accentHex = '#00E5FF', onAction }: QuickAccess
       {/* Persistent Top-Left WinTheme Studio Quick Icon */}
       <motion.button
         onClick={() => setOpen((v) => !v)}
-        aria-label="WinTheme Studio Quick Menu"
+        aria-label={t('common:desktop.quickMenuTitle')}
         aria-expanded={open}
         whileHover={reducedMotion ? undefined : { scale: 1.06 }}
         whileTap={reducedMotion ? undefined : { scale: 0.94 }}
         transition={spring}
         style={{
-          ...buildGlassSurfaceStyle('regular', {
-            radius: 'md',
-            elevated: open,
-            reflection: true,
-            adaptiveTintHex: accentHex,
-          }),
-          borderRadius: '12px',
+          ...triggerGlass.containerStyle,
           willChange: 'transform',
         }}
-        className="relative flex h-9 w-9 items-center justify-center shadow-lg outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
+        className="lg-surface relative flex h-9 w-9 items-center justify-center overflow-hidden shadow-lg outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70"
       >
+        {triggerGlass.renderEdgeRing && (
+          <span aria-hidden className="lg-edge-ring" style={triggerGlass.edgeRingStyle} />
+        )}
         {/* Original WinTheme Studio Geometric Liquid-Prism Logo */}
         <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none">
           <rect
@@ -123,27 +135,29 @@ export function QuickAccessMenu({ accentHex = '#00E5FF', onAction }: QuickAccess
             <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
             <motion.div
               variants={popoverVariants}
-              initial="initial"
+              initial={reducedMotion ? false : 'initial'}
               animate="animate"
               exit="exit"
               transition={spring}
               style={{
-                ...buildGlassSurfaceStyle('thick', {
-                  radius: 'lg',
-                  elevated: true,
-                  reflection: true,
-                  adaptiveTintHex: accentHex,
-                }),
+                ...menuGlass.containerStyle,
                 willChange: 'transform, opacity',
               }}
-              className="absolute left-0 top-11 z-40 w-60 p-2 shadow-2xl"
+              className="lg-surface absolute left-0 top-11 z-40 w-60 overflow-hidden p-2 shadow-2xl"
             >
+              {menuGlass.renderSpecularLayer && (
+                <div aria-hidden className="lg-specular-layer" style={menuGlass.specularStyle} />
+              )}
+              {menuGlass.renderEdgeRing && (
+                <div aria-hidden className="lg-edge-ring" style={menuGlass.edgeRingStyle} />
+              )}
+              <div className="relative z-10">
               <div className="mb-1.5 flex items-center justify-between border-b border-white/10 px-2.5 pb-2">
                 <span style={TYPOGRAPHY_TOKENS['micro-label']} className="text-slate-300">
-                  WinTheme Studio
+                  {t('common:appName')}
                 </span>
                 <span style={TYPOGRAPHY_TOKENS.caption} className="text-slate-400">
-                  Quick Menu
+                  {t('common:desktop.quickMenu')}
                 </span>
               </div>
 
@@ -177,11 +191,12 @@ export function QuickAccessMenu({ accentHex = '#00E5FF', onAction }: QuickAccess
                         className="h-3.5 w-3.5 shrink-0"
                         style={{ color: item.danger ? undefined : accentHex }}
                       />
-                      <span>{item.label}</span>
+                      <span>{t(item.labelKey)}</span>
                     </motion.button>
                   );
                 })}
               </motion.div>
+              </div>
             </motion.div>
           </>
         )}

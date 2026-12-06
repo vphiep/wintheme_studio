@@ -1,4 +1,5 @@
 import { Folder, Search, Settings, Shield, Terminal } from 'lucide-react';
+import { useI18n } from '../localization';
 import type { CurrentAppearanceSnapshot } from '../types/settings';
 
 interface LiveThemePreviewProps {
@@ -7,6 +8,7 @@ interface LiveThemePreviewProps {
 }
 
 export function LiveThemePreview({ appearance, compact = false }: LiveThemePreviewProps) {
+  const { t } = useI18n();
   const isDark = appearance.app_mode === 'dark';
   const glassOpacity = appearance.transparency_enabled ? (isDark ? '0.68' : '0.76') : '0.96';
   const surfaceBg = isDark
@@ -57,14 +59,18 @@ export function LiveThemePreview({ appearance, compact = false }: LiveThemePrevi
               : 'transparent',
           }}
         >
-          <span className="font-medium">Explorer — Home</span>
+          <span className="font-medium">{t('settings:preview.explorerTitle')}</span>
           <div className="flex items-center gap-1.5 opacity-60">
             <span className="h-1.5 w-1.5 rounded-full bg-current" />
             <span className="h-1.5 w-1.5 rounded-full bg-current" />
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2 p-3">
-          {['Documents', 'Pictures', 'Projects'].map((folder) => (
+          {[
+            t('settings:preview.documents'),
+            t('settings:preview.pictures'),
+            t('settings:preview.projects'),
+          ].map((folder) => (
             <div
               key={folder}
               className="flex flex-col items-start gap-1 rounded-lg border p-2"
@@ -72,7 +78,7 @@ export function LiveThemePreview({ appearance, compact = false }: LiveThemePrevi
             >
               <Folder className="h-3.5 w-3.5" style={{ color: appearance.accent_color }} />
               <span className="text-[10px] font-medium">{folder}</span>
-              <span className={`text-[8px] ${mutedCol}`}>Quick access</span>
+              <span className={`text-[8px] ${mutedCol}`}>{t('settings:preview.quickAccess')}</span>
             </div>
           ))}
         </div>
@@ -92,7 +98,7 @@ export function LiveThemePreview({ appearance, compact = false }: LiveThemePrevi
           style={{ borderColor: borderCol }}
         >
           <Search className={`h-2.5 w-2.5 ${mutedCol}`} />
-          <span className={mutedCol}>Search apps...</span>
+          <span className={mutedCol}>{t('settings:preview.searchApps')}</span>
         </div>
         <div className="grid grid-cols-4 gap-1.5">
           {[Terminal, Folder, Settings, Shield].map((Icon, idx) => (
@@ -113,7 +119,7 @@ export function LiveThemePreview({ appearance, compact = false }: LiveThemePrevi
         </div>
         {appearance.start_menu.show_recommendations && !compact && (
           <div className={`mt-2 border-t pt-1.5 text-[8px] ${mutedCol}`} style={{ borderColor: borderCol }}>
-            Recommended • Recent files
+            {t('settings:preview.recommended')}
           </div>
         )}
       </div>
@@ -140,7 +146,7 @@ export function LiveThemePreview({ appearance, compact = false }: LiveThemePrevi
             >
               <Search className="h-2.5 w-2.5 opacity-70" />
               {appearance.taskbar.search_mode === 'search_box' && (
-                <span className="ml-1 opacity-60">Search</span>
+                <span className="ml-1 opacity-60">{t('settings:preview.search')}</span>
               )}
             </div>
           )}

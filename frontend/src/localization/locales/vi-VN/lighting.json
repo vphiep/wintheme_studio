@@ -1,0 +1,122 @@
+{
+  "studioTitle": "Động cơ Màu Môi trường Động (Ambient Color)",
+  "studioSubtitle": "Dùng chung cho Xem trước & Dynamic Island ngoài Desktop với bộ nhớ đệm bảng màu và chuyển sắc {{duration}}ms.",
+  "resetAmbient": "Đặt lại Ambient",
+  "enableAmbient": "Bật Màu Môi trường Động",
+  "enableAmbientDesc": "Phủ ánh sáng mờ Gaussian tách từ bìa nhạc phía sau nút điều khiển.",
+  "autoExtract": "Tự động Tách màu từ Ảnh bìa",
+  "autoExtractDesc": "Phân cụm màu chủ đạo từ bìa nhạc an toàn CORS với giảm mẫu thông minh.",
+  "ambientModeLabel": "Chế độ Ánh sáng Ambient",
+  "extractedSwatches": "Bảng màu đã tách",
+  "colorCount": "{{count}} màu",
+  "manualPrimary": "Màu Chính",
+  "manualSecondary": "Màu Phụ",
+  "manualAccent": "Màu Nhấn",
+  "renderQuality": "Chất lượng Kết xuất Ambient",
+  "sliders": {
+    "ambientIntensity": "Cường độ Ánh sáng",
+    "blurRadius": "Độ mờ Nền",
+    "gradientIntensity": "Cường độ Dải màu",
+    "saturation": "Độ bão hòa Màu",
+    "transitionDuration": "Thời gian Chuyển màu",
+    "audioReactiveIntensity": "Độ nhạy Nhạc"
+  },
+  "modes": {
+    "youtube-ambient": {
+      "label": "YouTube Ambient",
+      "short": "YouTube",
+      "desc": "Ánh sáng nền dịu nhẹ kèm tăng độ sáng tinh tế và mờ rộng."
+    },
+    "apple-music-ambient": {
+      "label": "Apple Music Ambient",
+      "short": "Apple Music",
+      "desc": "Sắc màu bìa nhạc đậm nét với chuyển sắc mượt mà 1100ms."
+    },
+    "liquid-glass-ambient": {
+      "label": "Liquid Glass Ambient",
+      "short": "Liquid Glass",
+      "desc": "Cân bằng độ trong kính, giữ rõ viền phản chiếu và độ đọc."
+    },
+    "minimal-ambient": {
+      "label": "Minimal Ambient",
+      "short": "Tối giản",
+      "desc": "Sắc mờ siêu nhẹ giúp tập trung trên mọi hình nền."
+    },
+    "custom": {
+      "label": "Tùy chỉnh",
+      "short": "Tùy chỉnh",
+      "desc": "Tinh chỉnh thông số thủ công hoặc tự động tách màu."
+    }
+  },
+  "colorSource": {
+    "title": "Nguồn màu",
+    "artwork": "Ảnh bìa",
+    "customPalette": "Tự chọn",
+    "automatic": "Tự động"
+  },
+  "quality": {
+    "low": "Thấp",
+    "balanced": "Cân bằng",
+    "high": "Cao",
+    "ultra": "Siêu cao"
+  },
+  "quickSettings": {
+    "title": "Studio Ánh sáng",
+    "tooltip": "Cài đặt nhanh Studio Ánh sáng",
+    "audioReactive": "Nhạy theo Nhạc",
+    "openFullStudio": "Mở Studio Ánh sáng đầy đủ",
+    "reset": "Khôi phục mặc định",
+    "tabs": {
+      "system": "Hệ thống",
+      "lighting": "Ánh sáng",
+      "visualizer": "Hiệu ứng"
+    }
+  },
+  "presets": {
+    "title": "Preset Studio Ánh sáng",
+    "visualizerTitle": "Chế độ Visualizer 3D",
+    "paletteTitle": "Bảng màu & Màu tùy chỉnh",
+    "wasapiTitle": "Phân tích Âm thanh WASAPI & Độ nhạy",
+    "enableReactivity": "Bật Phản ứng Âm thanh Thời gian thực",
+    "enableReactivityDesc": "Thu FFT loopback WASAPI cục bộ (không lưu âm thanh).",
+    "geometryTitle": "Hình khối 3D, Chiều sâu & Chất lượng"
+  },
+  "visualizerModes": {
+    "orb": "Quả cầu",
+    "wave": "Sóng",
+    "spectrum": "Phổ âm",
+    "particles": "Hạt",
+    "aurora": "Khói màu",
+    "duo": "2 khối tròn",
+    "silk_wave": "Sóng lượn 3D"
+  },
+  "adaptiveColor": {
+    "title": "Đồng bộ Màu Động & Bảo vệ Tương phản",
+    "syncAmbient": "Đồng bộ theo Ambient Color",
+    "syncAmbientDesc": "Tự động cập nhật bảng màu Visualizer mỗi khi nền hoặc ảnh bìa Dynamic Island thay đổi.",
+    "adaptiveContrast": "Tự động Cân bằng Tương phản",
+    "adaptiveContrastDesc": "Giữ hiệu ứng nổi bật rõ nét trên cả nền tối, nền rực màu lẫn nền sáng ban ngày.",
+    "customContrast": "Bảo vệ Tương phản Tối thiểu (Chế độ Tùy chỉnh)",
+    "customContrastDesc": "Tự tinh chỉnh độ sáng hoặc viền tách nền nếu màu tùy chỉnh bị chìm vào nền.",
+    "colorModeLabel": "Chế độ Màu Visualizer",
+    "paletteIntensity": "Cường độ Thích ứng Màu",
+    "transitionMs": "Thời gian Chuyển màu",
+    "contrastStrength": "Mức Độ Tương phản",
+    "highlightIntensity": "Cường độ Highlight Phản xạ",
+    "colorModes": {
+      "auto_adaptive": "Tự động Thích ứng",
+      "ambient_match": "Theo Ảnh bìa",
+      "complementary": "Màu Đối lập",
+      "high_contrast": "Tương phản Cao",
+      "custom": "Tùy chỉnh"
+    }
+  },
+  "audioDynamics": {
+    "beatDetection": "Nhận diện Nhịp Beat & Transient",
+    "beatDetectionDesc": "Kích hoạt xung nhịp đồng bộ với ngưỡng thích ứng và chống nhiễu lúc im lặng.",
+    "beatThreshold": "Ngưỡng Bắt Beat",
+    "attackSpeed": "Tốc độ Bật (Attack)",
+    "releaseSpeed": "Tốc độ Hạ (Release)",
+    "smoothing": "Độ mượt Tín hiệu"
+  }
+}

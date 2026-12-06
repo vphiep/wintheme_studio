@@ -1,0 +1,500 @@
+import { useState } from 'react';
+import {
+  AlarmClock,
+  BatteryCharging,
+  Camera,
+  ChevronLeft,
+  Crop,
+  Flashlight,
+  Lock,
+  Minus,
+  Moon,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Timer as TimerIcon,
+} from 'lucide-react';
+import { useI18n } from '../../../localization';
+import { tauriClient } from '../../../services/tauriClient';
+import type { DynamicIslandState } from '../../../types/liquidGlass';
+import { NotchIconNavBar, type NotchHubPage } from './NotchIconNavBar';
+import {
+  computeSleepDurationMinutes,
+  formatMinutesAsClock,
+  formatStopwatchMs,
+  formatTimerMs,
+  useNotchUtilities,
+} from './useNotchUtilities';
+
+export type UtilitiesSubMode = 'hub' | 'sleep' | 'stopwatch';
+
+interface NotchUtilitiesViewProps {
+  state: DynamicIslandState;
+  clockText: string;
+  accentHex: string;
+  activePage: NotchHubPage;
+  initialSubMode?: UtilitiesSubMode;
+  onSelectPage: (page: NotchHubPage) => void;
+  onOpenQuickSettings?: () => void;
+  onCollapse?: () => void;
+  onActivity: () => void;
+}
+
+/**
+ * Combines Image 1 (Clock, Alarm, Battery, Countdown Timer, Stopwatch, Flashlight, Screenshot, Camera, Lock),
+ * Image 2 (Circular Sleep / Wake Alarm Dial), and Image 3 (Live Centisecond Stopwatch).
+ */
+export function NotchUtilitiesView({
+  state,
+  clockText,
+  accentHex,
+  activePage,
+  initialSubMode = 'hub',
+  onSelectPage,
+  onOpenQuickSettings,
+  onCollapse,
+  onActivity,
+}: NotchUtilitiesViewProps) {
+  const { locale, t } = useI18n();
+  const [subMode, setSubMode] = useState<UtilitiesSubMode>(initialSubMode);
+
+  const utils = useNotchUtilities();
+
+  const today = new Date();
+  const fullDateLabel = new Intl.DateTimeFormat(locale, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(today);
+
+  const sleepMins = computeSleepDurationMinutes(
+    utils.sleep.bedtimeMinutes,
+    utils.sleep.wakeMinutes
+  );
+  const sleepHours = Math.floor(sleepMins / 60);
+  const sleepRemMins = sleepMins % 60;
+
+  // Time until wake alarm from real local clock
+  const nowMinutes = today.getHours() * 60 + today.getMinutes();
+  let untilWake = utils.sleep.wakeMinutes - nowMinutes;
+  if (untilWake <= 0) untilWake += 1440;
+  const untilH = Math.floor(untilWake / 60);
+  const untilM = untilWake % 60;
+
+  // =========================================================================
+  // IMAGE 2: SLEEP / BEDTIME ALARM DIAL
+  // =========================================================================
+  if (subMode === 'sleep') {
+    const startAngle = ((utils.sleep.bedtimeMinutes % 720) / 720) * 360 - 90;
+    const sweepAngle = Math.min(340, Math.max(40, (sleepMins / 720) * 360));
+    const endAngle = startAngle + sweepAngle;
+
+    const polar = (deg: number, r = 36) => {
+      const rad = (deg * Math.PI) / 180;
+      return { x: 50 + r * Math.cos(rad), y: 50 + r * Math.sin(rad) };
+    };
+    const pStart = polar(startAngle);
+    const pEnd = polar(endAngle);
+    const largeArc = sweepAngle > 180 ? 1 : 0;
+    const arcD = `M ${pStart.x.toFixed(1)} ${pStart.y.toFixed(1)} A 36 36 0 ${largeArc} 1 ${pEnd.x.toFixed(1)} ${pEnd.y.toFixed(1)}`;
+
+    return (
+      <div
+        className="flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
+        onClick={(e) => {
+          e.stopPropagation();
+          onActivity();
+        }}
+      >
+        
+
+        <div className="flex flex-1 items-center gap-4 py-1">
+          {/* Interactive Sleep Clock Arc Dial */}
+          <div className="relative flex h-[112px] w-[112px] shrink-0 items-center justify-center">
+            <svg viewBox="0 0 100 100" className="h-full w-full">
+              <defs>
+                <linearGradient id="sleepArcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#818CF8" />
+                  <stop offset="100%" stopColor="#F59E0B" />
+                </linearGradient>
+              </defs>
+              <circle
+                cx="50"
+                cy="50"
+                r="36"
+                fill="rgba(255,255,255,0.03)"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="10"
+              />
+              {/* Subtle clock ticks */}
+              {Array.from({ length: 12 }).map((_, i) => {
+                const a = (i / 12) * Math.PI * 2;
+                const x1 = 50 + 25 * Math.cos(a);
+                const y1 = 50 + 25 * Math.sin(a);
+                const x2 = 50 + 28 * Math.cos(a);
+                const y2 = 50 + 28 * Math.sin(a);
+                return (
+                  <line
+                    key={i}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke="rgba(255,255,255,0.28)"
+                    strokeWidth={i % 3 === 0 ? 1.6 : 0.9}
+                  />
+                );
+              })}
+              <path
+                d={arcD}
+                fill="none"
+                stroke="url(#sleepArcGrad)"
+                strokeWidth="10"
+                strokeLinecap="round"
+              />
+              <circle cx={pStart.x} cy={pStart.y} r="5.5" fill="#818CF8" />
+              <circle cx={pEnd.x} cy={pEnd.y} r="5.5" fill="#F59E0B" />
+            </svg>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="font-tabular text-[13px] font-bold leading-none">
+                {sleepHours}:{String(sleepRemMins).padStart(2, '0')}
+              </span>
+              <span className="mt-0.5 text-[8.5px] opacity-60">
+                {t('dynamic-island:utilities.ofSleep')}
+              </span>
+            </div>
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] opacity-65">
+                {t('dynamic-island:utilities.wakeUpTomorrow')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSubMode('hub')}
+                className="inline-flex items-center gap-0.5 rounded-full bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+              >
+                <ChevronLeft className="h-3 w-3" />
+                {t('common:actions.back')}
+              </button>
+            </div>
+            <p className="font-tabular text-[32px] font-bold leading-none tracking-tight">
+              {formatMinutesAsClock(utils.sleep.wakeMinutes)}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
+                <Moon className="h-3 w-3 text-indigo-400" />
+                {t('dynamic-island:utilities.sleepDuration', {
+                  hours: sleepHours,
+                  mins: sleepRemMins,
+                })}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    utils.setSleep((s) => ({ ...s, wakeMinutes: (s.wakeMinutes + 1425) % 1440 }))
+                  }
+                  className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+                >
+                  -15m
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    utils.setSleep((s) => ({ ...s, wakeMinutes: (s.wakeMinutes + 15) % 1440 }))
+                  }
+                  className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+                >
+                  +15m
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <NotchIconNavBar
+          variant="dock"
+          activePage={activePage}
+          onSelectPage={onSelectPage}
+          onOpenQuickSettings={onOpenQuickSettings}
+          onCollapse={onCollapse}
+          onActivity={onActivity}
+          accentHex={accentHex}
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // IMAGE 3: LIVE CENTISECOND STOPWATCH
+  // =========================================================================
+  if (subMode === 'stopwatch') {
+    return (
+      <div
+        className="flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
+        onClick={(e) => {
+          e.stopPropagation();
+          onActivity();
+        }}
+      >
+        
+
+        <div className="flex flex-1 items-center justify-between gap-3 py-1">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSubMode('hub')}
+              title={t('common:actions.back')}
+              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-500/20 text-amber-400 transition hover:bg-amber-500/30"
+            >
+              <TimerIcon className="h-6 w-6" />
+            </button>
+            <div>
+              <p className="text-[11px] opacity-65">
+                {t('dynamic-island:utilities.stopwatch')} ·{' '}
+                {utils.stopwatchRunning
+                  ? t('dynamic-island:utilities.running')
+                  : t('dynamic-island:utilities.paused')}
+              </p>
+              <p className="font-tabular text-[32px] font-bold leading-none text-amber-400">
+                {formatStopwatchMs(utils.stopwatchMs)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onActivity();
+                utils.resetStopwatch();
+              }}
+              aria-label={t('common:actions.reset')}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-white/14 transition hover:bg-white/24"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onActivity();
+                utils.toggleStopwatch();
+              }}
+              aria-label={
+                utils.stopwatchRunning ? t('media:controls.pause') : t('media:controls.play')
+              }
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-500 text-slate-950 shadow-lg transition hover:bg-amber-400"
+            >
+              {utils.stopwatchRunning ? (
+                <Pause className="h-5 w-5 fill-current" />
+              ) : (
+                <Play className="h-5 w-5 translate-x-[1px] fill-current" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <NotchIconNavBar
+          variant="dock"
+          activePage={activePage}
+          onSelectPage={onSelectPage}
+          onOpenQuickSettings={onOpenQuickSettings}
+          onCollapse={onCollapse}
+          onActivity={onActivity}
+          accentHex={accentHex}
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // IMAGE 1: UTILITIES HUB (CLOCK, ALARM, BATTERY, TIMER, ACTIONS, LOCK)
+  // =========================================================================
+  return (
+    <div
+      className="flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
+      onClick={(e) => {
+        e.stopPropagation();
+        onActivity();
+      }}
+    >
+      
+
+      <div className="flex flex-1 flex-col justify-between gap-2 py-0.5">
+        {/* Top Row: Large Clock + Date + Sleep Alarm Status | Battery */}
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="font-tabular text-[28px] font-bold leading-none tracking-tight">
+              {clockText}
+            </p>
+            <p className="mt-1 text-[11px] capitalize opacity-75">{fullDateLabel}</p>
+            <button
+              type="button"
+              onClick={() => {
+                onActivity();
+                setSubMode('sleep');
+              }}
+              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-400 hover:underline"
+            >
+              <AlarmClock className="h-3 w-3" />
+              {formatMinutesAsClock(utils.sleep.wakeMinutes)} ·{' '}
+              {t('dynamic-island:utilities.inHoursMins', {
+                hours: untilH,
+                mins: untilM,
+              })}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 font-tabular text-[11px] font-semibold">
+            <BatteryCharging className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{state.telemetry.battery_percent ?? 80}%</span>
+          </div>
+        </div>
+
+        {/* Countdown Timer Row */}
+        <div className="flex items-center justify-between gap-2 rounded-full bg-white/10 p-1">
+          <button
+            type="button"
+            onClick={() => {
+              onActivity();
+              utils.stepTimerPreset(-1);
+            }}
+            aria-label="Decrease timer"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+
+          <span className="font-tabular text-[13px] font-semibold">
+            {utils.timerRunning || utils.timerRemainingMs !== utils.timerPresetMin * 60_000
+              ? formatTimerMs(utils.timerRemainingMs)
+              : `${utils.timerPresetMin} min`}
+          </span>
+
+          <div className="flex items-center gap-1.5">
+            {utils.timerRemainingMs !== utils.timerPresetMin * 60_000 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onActivity();
+                  utils.resetTimer();
+                }}
+                aria-label={t('common:actions.reset')}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onActivity();
+                utils.stepTimerPreset(1);
+              }}
+              aria-label="Increase timer"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onActivity();
+                utils.toggleTimer();
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-amber-500 px-3.5 text-[11px] font-bold text-slate-950 shadow transition hover:bg-amber-400"
+            >
+              {utils.timerRunning ? (
+                <Pause className="h-3 w-3 fill-current" />
+              ) : (
+                <Play className="h-3 w-3 fill-current" />
+              )}
+              {t('dynamic-island:utilities.timer')}
+            </button>
+          </div>
+        </div>
+
+        {/* 2x2 Utility Quick Action Grid */}
+        <div className="grid grid-cols-2 gap-1.5 text-[11px] font-medium">
+          <button
+            type="button"
+            onClick={() => {
+              onActivity();
+              setSubMode('stopwatch');
+            }}
+            className="flex items-center justify-center gap-2 rounded-full bg-white/10 py-2 transition hover:bg-white/18"
+          >
+            <TimerIcon className="h-3.5 w-3.5" />
+            <span>{t('dynamic-island:utilities.stopwatch')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onActivity();
+              utils.setFlashlightOn((v) => !v);
+            }}
+            className={`flex items-center justify-center gap-2 rounded-full py-2 transition ${
+              utils.flashlightOn
+                ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/50'
+                : 'bg-white/10 hover:bg-white/18'
+            }`}
+          >
+            <Flashlight className="h-3.5 w-3.5" />
+            <span>{t('dynamic-island:utilities.flashlight')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onActivity();
+              void tauriClient.triggerScreenshot();
+            }}
+            className="flex items-center justify-center gap-2 rounded-full bg-white/10 py-2 transition hover:bg-white/18"
+          >
+            <Crop className="h-3.5 w-3.5" />
+            <span>{t('dynamic-island:utilities.screenshot')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onActivity();
+              void tauriClient.launchAppShortcut('microsoft.windows.camera:');
+            }}
+            className="flex items-center justify-center gap-2 rounded-full bg-white/10 py-2 transition hover:bg-white/18"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span>{t('dynamic-island:utilities.camera')}</span>
+          </button>
+        </div>
+
+        {/* Full-Width Lock Screen Action */}
+        <button
+          type="button"
+          onClick={() => {
+            onActivity();
+            void tauriClient.lockWorkstation();
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-full bg-white/10 py-2 text-[11px] font-semibold transition hover:bg-rose-500/25"
+        >
+          <Lock className="h-3.5 w-3.5" />
+          <span>{t('dynamic-island:utilities.lock')}</span>
+        </button>
+      </div>
+
+      <NotchIconNavBar
+        variant="dock"
+        activePage={activePage}
+        onSelectPage={onSelectPage}
+        onOpenQuickSettings={onOpenQuickSettings}
+        onCollapse={onCollapse}
+        onActivity={onActivity}
+        accentHex={accentHex}
+      />
+    </div>
+  );
+}

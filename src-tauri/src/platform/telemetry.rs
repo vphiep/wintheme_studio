@@ -93,18 +93,26 @@ impl TelemetryPlatform {
         }
 
         let (volume_percent, muted) = AudioPlatform::get_master_audio().unwrap_or((64, false));
+        let (brightness_percent, brightness_supported) = AudioPlatform::get_brightness_cached();
+
+        let network = crate::platform::system_status::network_status();
 
         SystemTelemetry {
             battery_percent,
             on_ac_power,
             volume_percent,
             muted,
-            mic_active: false,
-            network_connected: true,
-            network_label: "Connected".into(),
+            // mic_active = microphone switched on (not muted); mic_in_use = an app is capturing.
+            mic_active: !AudioPlatform::get_mic_muted().unwrap_or(true),
+            mic_in_use: crate::platform::system_status::microphone_in_use(),
+            network_connected: network.connected,
+            network_label: network.label,
+            network_type: network.kind,
             cpu_usage_percent: Self::sample_cpu_percent(),
             memory_usage_percent: Self::sample_memory_percent(),
             reduced_motion: animations_enabled == 0,
+            brightness_percent,
+            brightness_supported,
         }
     }
 

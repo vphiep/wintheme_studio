@@ -1,12 +1,14 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
+use crate::events::emit_workspace_updated;
 use crate::models::liquid_glass::{
-    DynamicIslandConfig, DynamicIslandMode, DynamicIslandState, LiquidGlassWorkspace,
-    MediaSessionInfo,
+    BrowserMediaContext, DynamicIslandConfig, DynamicIslandMode, DynamicIslandState,
+    LiquidGlassWorkspace, MediaSessionInfo,
 };
 use crate::platform::displays::{DisplayBounds, DisplayPlatform};
 use crate::platform::media_session::MediaSessionPlatform;
+use crate::windows::island_window::IslandWindowManager;
 use crate::AppState;
 
 #[tauri::command]
@@ -18,10 +20,15 @@ pub async fn get_liquid_glass_workspace(
 
 #[tauri::command]
 pub async fn save_liquid_glass_workspace(
+    app: AppHandle,
     state: State<'_, AppState>,
     workspace: LiquidGlassWorkspace,
 ) -> AppResult<LiquidGlassWorkspace> {
     state.db.save_liquid_glass_workspace(&workspace)?;
+    state
+        .audio_viz
+        .configure_lighting(&workspace.lighting, workspace.island.audio_visualization_enabled);
+    emit_workspace_updated(&app, &workspace);
     Ok(workspace)
 }
 
@@ -48,6 +55,9 @@ pub async fn update_island_config(
     state
         .audio_viz
         .configure(config.audio_visualization_enabled, config.visualization_fps);
+    state
+        .osd
+        .configure(config.system_hud_enabled, config.hide_windows_osd);
     state.island.update_config(&app, &state.db, config)
 }
 
@@ -77,6 +87,15 @@ pub async fn push_island_notification(
 }
 
 #[tauri::command]
+pub async fn dismiss_island_notification(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    notification_id: Option<String>,
+) -> AppResult<DynamicIslandState> {
+    state.island.dismiss_notification(&app, notification_id)
+}
+
+#[tauri::command]
 pub async fn update_island_media(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -86,6 +105,97 @@ pub async fn update_island_media(
 }
 
 #[tauri::command]
+pub async fn seek_media_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    position_seconds: f64,
+) -> AppResult<DynamicIslandState> {
+    let Some(confirmed) = MediaSessionPlatform::seek_playback(position_seconds) else {
+        return Err(AppError::WindowsApi(
+            "Active Windows media session did not confirm timeline seek.".into(),
+        ));
+    };
+    state.island.confirm_seek(&app, confirmed)
+}
+
+#[tauri::command]
+pub async fn set_island_quick_popover_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    open: bool,
+) -> AppResult<()> {
+    let snap = state.island.snapshot()?;
+    IslandWindowManager::set_quick_popover_open(&app, &snap.config, snap.mode, open)
+}
+
+#[tauri::command]
+pub async fn set_island_layout_bounds(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    width: f64,
+    height: f64,
+) -> AppResult<()> {
+    let snap = state.island.snapshot()?;
+    IslandWindowManager::set_overlay_layout_bounds(&app, &snap.config, snap.mode, width, height)
+}
+
+#[tauri::command]
+pub async fn select_media_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> AppResult<DynamicIslandState> {
+    state.island.select_session(&app, session_id)
+}
+
+#[tauri::command]
+pub async fn report_browser_media(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    context: Option<BrowserMediaContext>,
+) -> AppResult<DynamicIslandState> {
+    state.island.update_browser_context(&app, context)
+}
+
+#[tauri::command]
+pub async fn open_studio_section(
+    app: AppHandle,
+    section: String,
+    tab: Option<String>,
+) -> AppResult<()> {
+    let reused = crate::show_or_recreate_main_window_at(&app, Some(&section), tab.as_deref());
+    if reused {
+        let _ = app.emit("studio:navigate", section);
+        if let Some(t) = tab {
+            let _ = app.emit("studio:island-tab", t);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn list_display_bounds() -> AppResult<Vec<DisplayBounds>> {
     Ok(DisplayPlatform::enumerate_display_bounds())
+}
+
+/// Opens (or reveals in Explorer) a file dropped on the island's file shelf.
+/// Executables and scripts are always revealed instead of launched.
+#[tauri::command]
+pub async fn open_shelf_item(path: String, reveal: bool) -> AppResult<()> {
+    let p = std::path::PathBuf::from(&path);
+    if !p.is_absolute() || !p.exists() {
+        return Err(crate::errors::AppError::WindowsApi(format!(
+            "Shelf item no longer exists: {path}"
+        )));
+    }
+    const RISKY: [&str; 12] = [
+        "exe", "bat", "cmd", "com", "ps1", "vbs", "js", "msi", "scr", "lnk", "reg", "hta",
+    ];
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let reveal = reveal || RISKY.contains(&ext.as_str());
+    crate::platform::win32::Win32Platform::shell_open_path(&p, reveal)
 }

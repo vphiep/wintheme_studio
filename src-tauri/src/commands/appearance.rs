@@ -1,7 +1,8 @@
 use serde::Deserialize;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::errors::AppResult;
+use crate::events::emit_appearance_updated;
 use crate::models::settings::CurrentAppearanceSnapshot;
 use crate::models::theme::ThemeMode;
 use crate::platform::win32::Win32Platform;
@@ -25,6 +26,7 @@ pub async fn get_current_appearance() -> AppResult<CurrentAppearanceSnapshot> {
 
 #[tauri::command]
 pub async fn update_appearance(
+    app: AppHandle,
     state: State<'_, AppState>,
     payload: UpdateAppearancePayload,
 ) -> AppResult<CurrentAppearanceSnapshot> {
@@ -47,5 +49,7 @@ pub async fn update_appearance(
         ),
         Some(&backup.id),
     )?;
-    Win32Platform::read_current_appearance()
+    let snapshot = Win32Platform::read_current_appearance()?;
+    emit_appearance_updated(&app, &snapshot);
+    Ok(snapshot)
 }

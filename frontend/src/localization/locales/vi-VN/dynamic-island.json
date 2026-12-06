@@ -1,0 +1,210 @@
+{
+  "pageTitle": "Dynamic Island & Studio Ánh sáng",
+  "pageSubtitle": "Dynamic Island chuẩn Liquid Glass tích hợp Ambient Color Engine, Three.js shader, Windows GSMTC và WASAPI FFT.",
+  "tabs": {
+    "stage": "Sân khấu Island",
+    "lighting": "Studio Ánh sáng"
+  },
+  "overlay": {
+    "open": "Bật Island Nổi Desktop",
+    "close": "Tắt Island Nổi Desktop"
+  },
+  "stage": {
+    "title": "Sân khấu Tương tác Trực tiếp",
+    "backdropLabel": "Thử nghiệm Khúc xạ Nền & Sáng/Tối:"
+  },
+  "modes": {
+    "compact": "Thu gọn",
+    "media": "Trình phát nhạc",
+    "expanded": "Mở rộng",
+    "interactive": "Tương tác",
+    "notification": "Thông báo",
+    "system_status": "Trạng thái Hệ thống"
+  },
+  "backdrops": {
+    "cyan-flow": "Dòng chảy Cyan",
+    "obsidian": "Đêm Obsidian",
+    "sunset": "Hoàng hôn Prism",
+    "daylight": "Ban ngày Sáng"
+  },
+  "placement": {
+    "title": "Vị trí & Chất liệu",
+    "targetDisplay": "Màn hình hiển thị",
+    "displayLabel": "Màn hình {{index}} ({{width}}×{{height}})",
+    "primary": "Chính",
+    "anchor": "Căn lề ngang",
+    "anchors": {
+      "left": "Trái",
+      "center": "Giữa",
+      "right": "Phải"
+    },
+    "material": "Chất liệu Kính",
+    "topOffset": "Cách mép trên (px)"
+  },
+  "expanded": {
+    "micOn": "Mic Bật",
+    "micActive": "Mic đang bật",
+    "micMuted": "Mic đã tắt",
+    "muted": "Tắt tiếng",
+    "controlTitle": "Điều khiển Liquid Glass",
+    "collapse": "Thu gọn Dynamic Island",
+    "statusShort": "Trạng thái",
+    "collapseShort": "Thu gọn",
+    "mediaShort": "Nhạc",
+    "hubTabs": {
+      "media": "Media",
+      "lighting": "Ánh sáng",
+      "quick": "Nhanh",
+      "system": "Hệ thống",
+      "shelf": "Kệ file",
+      "calendar": "Lịch"
+    },
+    "powerAc": "Sạc",
+    "powerBattery": "Pin",
+    "cpuRam": "CPU {{cpu}}% · RAM {{ram}}%"
+  },
+  "notifications": {
+    "defaultTitle": "Đã lưu Giao diện",
+    "defaultBody": "Cấu hình đã được sao lưu an toàn.",
+    "testTitle": "Liquid Glass Sẵn sàng",
+    "testBody": "Dynamic Island đã đồng bộ trên toàn desktop.",
+    "sendTest": "Gửi Thông báo Thử",
+    "pushTitle": "Thử nghiệm Thông báo",
+    "snooze10": "Hoãn 10 phút",
+    "done": "Xong",
+    "reminderMeta": "Nhắc nhở"
+  },
+  "notch": {
+    "volume": "Âm lượng",
+    "brightness": "Độ sáng",
+    "muted": "Tắt",
+    "hudTitle": "HUD âm lượng & độ sáng trên Island",
+    "hudDesc": "Hiện HUD kiểu MediaMate trên Island khi âm lượng hoặc độ sáng thay đổi.",
+    "hideOsd": "Ẩn OSD âm lượng của Windows (thử nghiệm)",
+    "hideOsdDesc": "Ẩn OSD kiểu cũ của Windows. Flyout mới của Windows 11 không cho ứng dụng ẩn.",
+    "shelfDrop": "Thả file để giữ trên kệ",
+    "shelfEmpty": "Kéo thả file vào Island để giữ tạm ở đây.",
+    "shelfCount": "{{count}} file",
+    "shelfClear": "Xóa tất cả",
+    "shelfReveal": "Mở thư mục chứa",
+    "shelfRemove": "Gỡ khỏi kệ"
+  },
+  "appearance": {
+    "title": "Chế độ Hiển thị",
+    "subtitle": "Chuyển đổi mượt mà giữa MacBook Notch tối giản, iPhone Dynamic Island sống động, hoặc Thích ứng thông minh.",
+    "modes": {
+      "notch": "MacBook Notch",
+      "notchDesc": "Tai thỏ gọn sát mép trên màn hình, giữ desktop yên tĩnh khi làm việc.",
+      "dynamic_island": "iPhone Dynamic Island",
+      "dynamic_islandDesc": "Viên thuốc Liquid Glass nổi đàn hồi sinh học với đầy đủ điều khiển trực tiếp.",
+      "adaptive": "Tự động Thích ứng",
+      "adaptiveDesc": "Gọn như Notch khi nghỉ; tự biến hình thành Dynamic Island nổi khi phát nhạc hoặc có thông báo."
+    }
+  },
+  "behavior": {
+    "title": "Tương tác & Kích thước",
+    "hoverExpansion": "Mở rộng khi Di chuột",
+    "hoverExpansionDesc": "Hiện đồng hồ, pin, mạng hoặc trình phát thu gọn khi đưa trỏ chuột qua.",
+    "autoActivitySwitching": "Tự động Chuyển Hoạt động",
+    "autoActivitySwitchingDesc": "Tự đổi bố cục theo nhạc, phim, livestream và thông báo đến.",
+    "hoverDelay": "Độ trễ Di chuột (ms)",
+    "notificationDuration": "Thời lượng Thông báo (ms)",
+    "animationSpeed": "Tốc độ Chuyển động",
+    "defaultMediaPresentation": "Kiểu Phát nhạc Mặc định",
+    "presentations": {
+      "compact_pill": "Viên thuốc Thu gọn",
+      "compact_bar": "Trình phát Gọn",
+      "lyrics_card": "Thẻ Lời bài hát",
+      "radial_studio": "Studio Sóng tròn",
+      "vinyl_deck": "Đĩa than ngang",
+      "artwork_hero": "Ảnh bìa Toàn cảnh"
+    },
+    "geometryTitle": "Tùy chỉnh Kích thước",
+    "idleWidth": "Rộng lúc nghỉ",
+    "idleHeight": "Cao lúc nghỉ",
+    "expandedWidth": "Rộng mở rộng",
+    "expandedHeight": "Cao mở rộng",
+    "cornerRadius": "Bo góc"
+  },
+  "notchHub": {
+    "widgetsTitle": "Tiện ích",
+    "editCityHint": "Nhấn để đổi thành phố",
+    "partlyCloudy": "Ít mây",
+    "thisWeek": "Tuần này",
+    "tasksToday_one": "{{count}} việc hôm nay",
+    "tasksToday_other": "{{count}} việc hôm nay",
+    "nextTask": "Tiếp theo: {{title}}, {{time}}",
+    "week": "Tuần",
+    "month": "Tháng",
+    "taskDoneToday": "Hoàn thành hôm nay",
+    "addTask": "Thêm việc",
+    "editTask": "Sửa",
+    "taskPlaceholder": "Nhập tên công việc..."
+  },
+  "utilities": {
+    "title": "Tiện ích",
+    "todo": "Việc cần làm",
+    "clipboard": "Bộ nhớ tạm",
+    "audioCheck": "Kiểm tra Âm thanh",
+    "timer": "Hẹn giờ",
+    "stopwatch": "Bấm giờ",
+    "flashlight": "Đèn pin",
+    "flashlightOff": "Tắt đèn pin màn hình",
+    "screenshot": "Chụp ảnh",
+    "camera": "Camera",
+    "lock": "Khóa",
+    "running": "đang chạy",
+    "paused": "tạm dừng",
+    "wakeUpTomorrow": "Báo thức · ngày mai",
+    "ofSleep": "giấc ngủ",
+    "sleepDuration": "Ngủ — {{hours}} giờ {{mins}} phút",
+    "inHoursMins": "sau {{hours}} giờ {{mins}} phút",
+    "timerFinishedTitle": "Hết giờ hẹn",
+    "timerFinishedBody": "Đồng hồ đếm ngược đã hoàn thành.",
+    "clickToTalk": "Nhấn để nói",
+    "test": "Thử",
+    "checkCamera": "Thử camera",
+    "openCameraApp": "Mở ứng dụng Camera",
+    "cameraUnavailable": "Không thể mở webcam trong cửa sổ này",
+    "bentoToDo": "Việc cần làm",
+    "thisPc": "Máy tính này",
+    "bedtimeTitle": "Đến giờ đi ngủ",
+    "bedtimeBody": "Đã tới giờ ngủ bạn đặt. Cất máy và nghỉ ngơi nhé.",
+    "wakeTitle": "Báo thức",
+    "wakeBody": "Chào buổi sáng! Đã đến giờ thức dậy.",
+    "screenLightHint": "Nhấn chuột hoặc Esc để tắt · Lăn chuột để chỉnh độ ấm",
+    "micInUse": "Có ứng dụng đang dùng micro",
+    "micIdle": "Không có ứng dụng nào dùng micro",
+    "micTestFailed": "Không mở được micro",
+    "noOutputDevice": "Không có loa",
+    "noInputDevice": "Không có micro"
+  },
+  "clipboard": {
+    "filters": {
+      "all": "Tất cả",
+      "text": "Văn bản",
+      "link": "Liên kết",
+      "image": "Hình ảnh",
+      "file": "Tệp tin",
+      "snippet": "Đoạn mã"
+    },
+    "clear": "Xóa",
+    "syncNow": "Đồng bộ bộ nhớ tạm",
+    "empty": "Lịch sử bộ nhớ tạm đang trống"
+  },
+  "weather": {
+    "clear": "Trời quang",
+    "partlyCloudy": "Ít mây",
+    "cloudy": "Nhiều mây",
+    "fog": "Sương mù",
+    "drizzle": "Mưa phùn",
+    "rain": "Mưa",
+    "snow": "Tuyết",
+    "storm": "Dông",
+    "notFound": "Không tìm thấy thành phố",
+    "offline": "Không tải được thời tiết",
+    "loading": "Đang tải…",
+    "setCity": "Nhấn để đặt thành phố",
+    "acPower": "Điện lưới"
+  }
+}

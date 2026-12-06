@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::errors::{AppError, AppResult};
@@ -6,19 +8,48 @@ use crate::platform::displays::DisplayPlatform;
 use crate::platform::win32::Win32Platform;
 
 pub const DYNAMIC_ISLAND_LABEL: &str = "dynamic-island";
+const OVERLAY_PAD_X: f64 = 40.0;
+const OVERLAY_PAD_TOP: f64 = 16.0;
+const OVERLAY_PAD_BOTTOM: f64 = 36.0;
+const OVERLAY_POPOVER_EXTRA_H: f64 = 540.0;
+const OVERLAY_POPOVER_MIN_W: f64 = 400.0;
+/// Upper bound of the rendered Quick Lighting popover height (content ≈ 460px + headroom for
+/// longer translations / DPI rounding).
+const OVERLAY_POPOVER_MAX_H: f64 = 540.0;
+/// On tall cards (>280px) the popover is anchored `top-11` (44px) inside the card.
+const OVERLAY_POPOVER_TALL_TOP: f64 = 44.0;
+const OVERLAY_POPOVER_GAP: f64 = 10.0;
+const OVERLAY_POPOVER_BOTTOM_MARGIN: f64 = 16.0;
+
+static QUICK_POPOVER_OPEN: AtomicBool = AtomicBool::new(false);
+static LAYOUT_OVERRIDE_W: AtomicU32 = AtomicU32::new(0);
+static LAYOUT_OVERRIDE_H: AtomicU32 = AtomicU32::new(0);
+static LAST_WINDOW_RECT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 
 pub struct IslandWindowManager;
 
 impl IslandWindowManager {
-    pub fn dimensions_for_mode(mode: DynamicIslandMode) -> (f64, f64) {
+    pub fn dimensions_for_mode(mode: DynamicIslandMode) -> (f64, f64, f64) {
         match mode {
-            DynamicIslandMode::Compact => (230.0, 44.0),
-            DynamicIslandMode::SystemStatus => (360.0, 62.0),
-            DynamicIslandMode::Notification => (390.0, 92.0),
-            DynamicIslandMode::Media => (400.0, 154.0),
-            DynamicIslandMode::Interactive => (420.0, 176.0),
-            DynamicIslandMode::Expanded => (440.0, 224.0),
+            DynamicIslandMode::Compact => (264.0, 42.0, 21.0),
+            DynamicIslandMode::SystemStatus => (368.0, 56.0, 28.0),
+            DynamicIslandMode::Notification => (404.0, 92.0, 30.0),
+            DynamicIslandMode::Media => (444.0, 194.0, 32.0),
+            DynamicIslandMode::Interactive => (424.0, 188.0, 32.0),
+            DynamicIslandMode::Expanded => (476.0, 316.0, 32.0),
         }
+    }
+
+    fn resolved_content_size(mode: DynamicIslandMode) -> (f64, f64) {
+        let (base_w, base_h, _) = Self::dimensions_for_mode(mode);
+        // Compact also follows the frontend-reported bounds: with a music session it renders the
+        // wider colour-pill (360x52) instead of the 264x42 status pill.
+        let ow = LAYOUT_OVERRIDE_W.load(Ordering::Relaxed) as f64;
+        let oh = LAYOUT_OVERRIDE_H.load(Ordering::Relaxed) as f64;
+        (
+            if ow > 100.0 { ow } else { base_w },
+            if oh > 30.0 { oh } else { base_h },
+        )
     }
 
     pub fn compute_position(config: &DynamicIslandConfig, width: f64) -> (f64, f64) {
@@ -41,19 +72,93 @@ impl IslandWindowManager {
         (x, y)
     }
 
+    pub fn compute_logical_monitor_rect(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+    ) -> (f64, f64, f64, f64) {
+        if let Ok(monitors) = app.available_monitors() {
+            if let Some(m) = monitors.get(config.monitor_index).or_else(|| monitors.first()) {
+                let scale = m.scale_factor().max(0.5);
+                let area = m.work_area();
+                return (
+                    area.position.x as f64 / scale,
+                    area.position.y as f64 / scale,
+                    area.size.width as f64 / scale,
+                    area.size.height as f64 / scale,
+                );
+            }
+        }
+        let displays = DisplayPlatform::enumerate_display_bounds();
+        match displays.get(config.monitor_index).or_else(|| displays.first()) {
+            Some(d) => (d.x as f64, d.y as f64, d.width as f64, d.height as f64),
+            None => (0.0, 0.0, 1920.0, 1040.0),
+        }
+    }
+
+    fn compute_window_rect(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+        mode: DynamicIslandMode,
+    ) -> (f64, f64, f64, f64) {
+        let (mx, my, mw, mh) = Self::compute_logical_monitor_rect(app, config);
+        let (content_w, content_h) = Self::resolved_content_size(mode);
+        let popover_open = QUICK_POPOVER_OPEN.load(Ordering::Relaxed);
+
+        // When popover opens on tall vertical Hero / Hub cards (>280px), Quick Settings overlays cleanly within card height
+        // instead of pushing past bottom of smaller screens.
+        let extra_popover_h = if popover_open && content_h <= 280.0 {
+            OVERLAY_POPOVER_EXTRA_H
+        } else if popover_open {
+            48.0
+        } else {
+            0.0
+        };
+
+        let effective_w = if popover_open {
+            content_w.max(OVERLAY_POPOVER_MIN_W)
+        } else {
+            content_w
+        };
+
+        let win_w = (effective_w + OVERLAY_PAD_X * 2.0).min(mw);
+        let mut desired_h = content_h + OVERLAY_PAD_TOP + OVERLAY_PAD_BOTTOM + extra_popover_h;
+        if popover_open {
+            // Make sure the whole popover fits, wherever it is anchored.
+            let popover_top = if content_h <= 280.0 {
+                OVERLAY_PAD_TOP + content_h + OVERLAY_POPOVER_GAP
+            } else {
+                OVERLAY_PAD_TOP + OVERLAY_POPOVER_TALL_TOP
+            };
+            desired_h = desired_h
+                .max(popover_top + OVERLAY_POPOVER_MAX_H + OVERLAY_POPOVER_BOTTOM_MARGIN);
+        }
+        let win_h = desired_h.min((mh - 8.0).max(200.0));
+
+        // Pin `win_y` cleanly at the top edge of the monitor work area (`my`) and reserve `top_offset_px`
+        // inside the webview padding so transitioning seamlessly between flush MacBook Notch and
+        // floating Dynamic Island moves strictly in GPU Framer Motion without OS window jumps.
+        let top_reserve = (config.top_offset_px.max(4) as f64) + OVERLAY_PAD_TOP;
+        let win_h = (win_h + top_reserve).min((mh - 4.0).max(200.0));
+
+        let x = match config.anchor {
+            IslandHorizontalAnchor::Left => mx + 24.0,
+            IslandHorizontalAnchor::Center => mx + (mw - effective_w) / 2.0,
+            IslandHorizontalAnchor::Right => mx + mw - effective_w - 24.0,
+        };
+        let win_x = (x - OVERLAY_PAD_X).max(mx).min(mx + mw - win_w);
+        let win_y = my;
+        (win_x, win_y, win_w, win_h)
+    }
+
     pub fn open_or_update(
         app: &AppHandle,
         config: &DynamicIslandConfig,
         mode: DynamicIslandMode,
     ) -> AppResult<()> {
-        let (width, height) = Self::dimensions_for_mode(mode);
-        // Reserve generous transparent canvas so spring expansions don't clip mid-frame
-        let canvas_w = width.max(460.0);
-        let canvas_h = height.max(250.0);
-        let (x, y) = Self::compute_position(config, canvas_w);
+        let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
 
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
-            Self::reposition_window(&existing, x, y, canvas_w, canvas_h)?;
+            Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
             let _ = existing.show();
             return Ok(());
         }
@@ -71,8 +176,8 @@ impl IslandWindowManager {
         .resizable(false)
         .shadow(false)
         .focused(false)
-        .inner_size(canvas_w, canvas_h)
-        .position(x, y)
+        .inner_size(win_w, win_h)
+        .position(win_x, win_y)
         .build()
         .map_err(|e| AppError::WindowsApi(format!("Failed to spawn Dynamic Island window: {e}")))?;
 
@@ -85,12 +190,48 @@ impl IslandWindowManager {
     }
 
     pub fn close_if_open(app: &AppHandle) -> AppResult<()> {
+        QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
+        LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
+        LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
+        if let Ok(mut last) = LAST_WINDOW_RECT.lock() {
+            *last = None;
+        }
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             existing
                 .close()
                 .map_err(|e| AppError::WindowsApi(format!("Failed to close Dynamic Island: {e}")))?;
         }
         Ok(())
+    }
+
+    pub fn set_quick_popover_open(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+        mode: DynamicIslandMode,
+        open: bool,
+    ) -> AppResult<()> {
+        QUICK_POPOVER_OPEN.store(open, Ordering::Relaxed);
+        let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+            return Ok(());
+        };
+        let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
+        Self::reposition_window(&existing, win_x, win_y, win_w, win_h)
+    }
+
+    pub fn set_overlay_layout_bounds(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+        mode: DynamicIslandMode,
+        width: f64,
+        height: f64,
+    ) -> AppResult<()> {
+        LAYOUT_OVERRIDE_W.store(width.max(0.0).round() as u32, Ordering::Relaxed);
+        LAYOUT_OVERRIDE_H.store(height.max(0.0).round() as u32, Ordering::Relaxed);
+        let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+            return Ok(());
+        };
+        let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
+        Self::reposition_window(&existing, win_x, win_y, win_w, win_h)
     }
 
     fn reposition_window(
@@ -100,6 +241,19 @@ impl IslandWindowManager {
         width: f64,
         height: f64,
     ) -> AppResult<()> {
+        let key = (
+            x.round() as i32,
+            y.round() as i32,
+            width.round() as i32,
+            height.round() as i32,
+        );
+        if let Ok(mut guard) = LAST_WINDOW_RECT.lock() {
+            if *guard == Some(key) {
+                return Ok(());
+            }
+            *guard = Some(key);
+        }
+
         win.set_size(LogicalSize::new(width, height))
             .map_err(|e| AppError::WindowsApi(e.to_string()))?;
         win.set_position(LogicalPosition::new(x, y))
@@ -113,9 +267,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn island_dimensions_expand_monotonically() {
-        let (cw, ch) = IslandWindowManager::dimensions_for_mode(DynamicIslandMode::Compact);
-        let (ew, eh) = IslandWindowManager::dimensions_for_mode(DynamicIslandMode::Expanded);
+    fn island_dimensions_and_popover_headroom_are_sufficient() {
+        let (cw, ch, _) = IslandWindowManager::dimensions_for_mode(DynamicIslandMode::Compact);
+        let (ew, eh, _) = IslandWindowManager::dimensions_for_mode(DynamicIslandMode::Expanded);
         assert!(ew > cw && eh > ch);
+        assert!(OVERLAY_POPOVER_EXTRA_H >= 420.0);
+        assert!(OVERLAY_POPOVER_MIN_W >= 400.0);
     }
 }

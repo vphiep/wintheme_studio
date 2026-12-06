@@ -1,0 +1,80 @@
+{
+  "noActiveMedia": "Không có nhạc đang phát",
+  "windowsMediaSession": "Phiên Media Windows",
+  "standby": "Chờ phát",
+  "liveStream": "TRỰC TIẾP",
+  "liveEdge": "Phát trực tiếp",
+  "playingStatus": "Đang phát trực tiếp",
+  "pausedStatus": "Đã tạm dừng",
+  "brightness": "Độ sáng",
+  "volume": "Âm lượng",
+  "sessions": "Nguồn Media",
+  "allSessionsAuto": "Tự động (Đang phát)",
+  "typeLabel": "Loại nội dung",
+  "types": {
+    "music": "Âm nhạc",
+    "video": "Video / Phim",
+    "livestream": "Phát trực tiếp",
+    "unknown": "Media"
+  },
+  "typeAuto": "Tự nhận diện",
+  "overrideHint": "Ghi đè phân loại",
+  "controls": {
+    "play": "Phát",
+    "pause": "Tạm dừng",
+    "previous": "Bài trước",
+    "next": "Bài tiếp theo",
+    "seekBack10": "Tua lùi 10 giây",
+    "seekForward10": "Tua tới 10 giây",
+    "favorite": "Yêu thích",
+    "collapse": "Thu gọn Dynamic Island",
+    "seekSlider": "Thanh tiến trình phát nhạc",
+    "lightingQuickSettings": "Cài đặt nhanh Studio Ánh sáng",
+    "openHub": "Mở Island Hub",
+    "switchToHero": "Chế độ Bìa nhạc Lớn",
+    "switchToBar": "Chế độ Thanh Gọn",
+    "switchView": "Đổi kiểu hiển thị",
+    "nextView": "Đổi kiểu → {{name}}",
+    "shuffle": "Trộn bài",
+    "repeat_none": "Lặp lại: tắt",
+    "repeat_list": "Lặp lại danh sách",
+    "repeat_track": "Lặp lại 1 bài",
+    "notSupported": "Ứng dụng phát nhạc không hỗ trợ điều khiển này"
+  },
+  "sampleTracks": {
+    "header": "Thử nghiệm Tách màu & Nhận diện Media",
+    "clearSession": "Xóa phiên thử",
+    "sunsetTitle": "Solaris Horizon",
+    "sunsetArtist": "Midnight Telemetry",
+    "emeraldTitle": "Emerald Tide",
+    "emeraldArtist": "Arctic Glass",
+    "nebulaTitle": "Velvet Violet",
+    "nebulaArtist": "Chrome Harmonics",
+    "sampleVideo": "Thử Video",
+    "sampleLive": "Thử Livestream",
+    "sampleUnknown": "Thử Media Không rõ"
+  },
+  "views": {
+    "compact_bar": "Thanh gọn",
+    "lyrics_card": "Thẻ lời bài hát",
+    "radial_studio": "Studio Sóng tròn",
+    "artwork_hero": "Bìa nhạc lớn",
+    "vinyl_deck": "Đĩa than"
+  },
+  "studioTabs": {
+    "panel": "Bảng điều khiển",
+    "media": "Đa phương tiện",
+    "performance": "Hiệu năng",
+    "weather": "Thời tiết",
+    "unknownAlbum": "Chưa rõ album"
+  },
+  "lyrics": {
+    "button": "Lời bài hát",
+    "loading": "Đang tìm lời bài hát…",
+    "missing": "Không tìm thấy lời cho bài này",
+    "error": "Không kết nối được LRCLIB",
+    "instrumental": "Nhạc không lời",
+    "source": "Lời đồng bộ · LRCLIB",
+    "plainOnly": "Lời chưa đồng bộ · LRCLIB"
+  }
+}

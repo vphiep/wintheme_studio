@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   Activity,
   AppWindow,
@@ -11,9 +11,12 @@ import {
   Settings,
   Terminal,
 } from 'lucide-react';
-import { buildGlassSurfaceStyle } from '../../design-system/materials';
+import { useMotionEngine } from '../../animations/motion-provider';
+import { accessibleSpring } from '../../animations/reduced-motion';
+import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
+import { useI18n } from '../../localization';
 import type { DockConfig, DockShortcutItem } from '../../types/liquidGlass';
-import { getSpringTransition } from '../animations/motionPresets';
+import { useRunningApps } from './useRunningApps';
 
 interface GlassDockProps {
   config: DockConfig;
@@ -49,42 +52,56 @@ export function GlassDock({
   onLaunchShortcut,
   onOpenLauncher,
 }: GlassDockProps) {
-  const reducedMotion = Boolean(useReducedMotion());
+  const { t } = useI18n();
+  const { getSpring, reducedMotion } = useMotionEngine();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [activeIds, setActiveIds] = useState<Record<string, boolean>>({ explorer: true, terminal: true });
+  const [launchedIds, setLaunchedIds] = useState<Record<string, boolean>>({});
 
-  const dockStyle = buildGlassSurfaceStyle(config.material, {
-    radius: 'xl',
-    elevated: true,
-    reflection: true,
-    adaptiveTintHex: accentHex,
+  const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
+  const dockGlass = useResolvedGlassMaterial({
+    preset: config.material,
+    borderRadius: 28,
+    tint: accentHex,
+    shadowIntensity: 0.52,
+  });
+  const tooltipGlass = useResolvedGlassMaterial({
+    preset: 'dark',
+    borderRadius: 10,
+    shadowIntensity: 0.38,
   });
 
   const shortcuts = config.shortcuts ?? [];
+  const runningIds = useRunningApps(shortcuts);
 
   return (
     <div className="flex justify-center">
       <div
         style={{
-          ...dockStyle,
+          ...dockGlass.containerStyle,
           gap: `${config.icon_spacing}px`,
         }}
-        className="flex items-end px-4 py-2.5"
+        className="lg-surface relative flex items-end overflow-visible px-4 py-2.5"
       >
+        {dockGlass.renderSpecularLayer && (
+          <div aria-hidden className="lg-specular-layer" style={dockGlass.specularStyle} />
+        )}
+        {dockGlass.renderEdgeRing && (
+          <div aria-hidden className="lg-edge-ring" style={dockGlass.edgeRingStyle} />
+        )}
         {onOpenLauncher && (
-          <div className="relative flex flex-col items-center border-r border-white/15 pr-3">
+          <div className="relative z-10 flex flex-col items-center border-r border-white/15 pr-3">
             <motion.button
               onClick={onOpenLauncher}
               whileHover={reducedMotion ? undefined : { scale: 1.12, y: -3 }}
               whileTap={reducedMotion ? undefined : { scale: 0.92 }}
-              transition={getSpringTransition('snappy', reducedMotion)}
+              transition={spring}
               style={{
                 width: config.icon_size,
                 height: config.icon_size,
                 background: `linear-gradient(155deg, ${accentHex}44, rgba(255,255,255,0.08))`,
               }}
               className="flex items-center justify-center rounded-2xl border border-white/20 shadow-lg"
-              title="App Launcher"
+              title={t('common:desktop.appLauncher')}
             >
               <Grid className="h-5 w-5 text-white" />
             </motion.button>
@@ -105,9 +122,15 @@ export function GlassDock({
               : 1;
 
           return (
-            <div key={app.id} className="relative flex flex-col items-center">
+            <div key={app.id} className="relative z-10 flex flex-col items-center">
               {hoveredIdx === idx && (
-                <div className="pointer-events-none absolute -top-8 whitespace-nowrap rounded-lg border border-white/15 bg-black/80 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
+                <div
+                  style={{
+                    ...tooltipGlass.containerStyle,
+                    color: tooltipGlass.textColor,
+                  }}
+                  className="pointer-events-none absolute -top-8 whitespace-nowrap px-2 py-0.5 text-[10px] font-medium"
+                >
                   {app.label}
                 </div>
               )}
@@ -115,7 +138,12 @@ export function GlassDock({
                 onHoverStart={() => setHoveredIdx(idx)}
                 onHoverEnd={() => setHoveredIdx(null)}
                 onClick={() => {
-                  setActiveIds((prev) => ({ ...prev, [app.id]: true }));
+                  // Brief optimistic dot until the next process poll confirms it.
+                  setLaunchedIds((prev) => ({ ...prev, [app.id]: true }));
+                  window.setTimeout(
+                    () => setLaunchedIds((prev) => ({ ...prev, [app.id]: false })),
+                    6000
+                  );
                   onLaunchShortcut?.(app);
                 }}
                 animate={{
@@ -123,7 +151,7 @@ export function GlassDock({
                   y: scale > 1 ? -(scale - 1) * 14 : 0,
                 }}
                 whileTap={reducedMotion ? undefined : { scale: 0.92 }}
-                transition={getSpringTransition('snappy', reducedMotion)}
+                transition={spring}
                 style={{
                   width: config.icon_size,
                   height: config.icon_size,
@@ -138,7 +166,7 @@ export function GlassDock({
                 className="mt-1 h-1 w-1 rounded-full transition-opacity"
                 style={{
                   backgroundColor: accentHex,
-                  opacity: activeIds[app.id] ? 1 : 0,
+                  opacity: runningIds[app.id] || launchedIds[app.id] ? 1 : 0,
                 }}
               />
             </div>

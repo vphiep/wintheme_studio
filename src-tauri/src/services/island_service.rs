@@ -10,13 +10,55 @@ use crate::models::liquid_glass::{
     DynamicIslandConfig, DynamicIslandMode, DynamicIslandState, IslandNotification,
     LiquidGlassWorkspace, MediaSessionInfo,
 };
-use crate::platform::media_session::MediaSessionPlatform;
+use crate::platform::media_session::{set_browser_media_context, set_selected_session_id, MediaSessionPlatform};
+use crate::models::liquid_glass::BrowserMediaContext;
 use crate::platform::telemetry::TelemetryPlatform;
 use crate::storage::database::Database;
 use crate::windows::island_window::IslandWindowManager;
 
 pub struct IslandService {
     state: Mutex<DynamicIslandState>,
+}
+
+fn apply_push_notification(guard: &mut DynamicIslandState, notification: IslandNotification) {
+    if let Some(prev) = guard.active_notification.take() {
+        if guard.notification_queue.len() >= 4 {
+            guard.notification_queue.remove(0);
+        }
+        guard.notification_queue.push(prev);
+    }
+    guard.active_notification = Some(notification);
+    guard.mode = DynamicIslandMode::Notification;
+}
+
+fn apply_dismiss_notification(guard: &mut DynamicIslandState, notification_id: Option<String>) {
+    match notification_id {
+        Some(id) => {
+            if guard
+                .active_notification
+                .as_ref()
+                .map(|n| n.id == id)
+                .unwrap_or(false)
+            {
+                guard.active_notification = guard.notification_queue.pop();
+            } else {
+                guard.notification_queue.retain(|n| n.id != id);
+            }
+        }
+        None => {
+            guard.active_notification = guard.notification_queue.pop();
+        }
+    }
+    if guard.active_notification.is_none() && guard.mode == DynamicIslandMode::Notification {
+        guard.mode = if guard.media.has_session
+            && guard.media.is_playing
+            && guard.config.auto_activity_switching
+        {
+            DynamicIslandMode::Media
+        } else {
+            DynamicIslandMode::Compact
+        };
+    }
 }
 
 impl IslandService {
@@ -49,13 +91,42 @@ impl IslandService {
         let gsmtc = MediaSessionPlatform::read_active_session();
         let changed = {
             let mut guard = self.lock_state()?;
-            if gsmtc.has_session && guard.media != gsmtc {
-                guard.media = gsmtc;
-                if guard.media.is_playing && guard.mode == DynamicIslandMode::Compact {
-                    guard.mode = DynamicIslandMode::Media;
+            if gsmtc.has_session {
+                let metadata_changed = !guard.media.has_session
+                    || guard.media.track_id != gsmtc.track_id
+                    || guard.media.is_playing != gsmtc.is_playing
+                    || guard.media.playback_type_hint != gsmtc.playback_type_hint
+                    || guard.media.shuffle_active != gsmtc.shuffle_active
+                    || guard.media.repeat_mode != gsmtc.repeat_mode
+                    || guard.media.can_shuffle != gsmtc.can_shuffle
+                    || guard.media.can_repeat != gsmtc.can_repeat
+                    || guard.media.sessions != gsmtc.sessions
+                    || guard.media.browser_context != gsmtc.browser_context
+                    || (guard.media.playback_rate - gsmtc.playback_rate).abs() > 0.01
+                    || (guard.media.duration_precise_seconds - gsmtc.duration_precise_seconds).abs() > 0.5;
+
+                // Estimate where the frontend timeline expects playback to be right now.
+                let elapsed_s = ((gsmtc.timestamp_ms - guard.media.timestamp_ms).max(0.0)) / 1000.0;
+                let predicted_pos = if guard.media.is_playing {
+                    guard.media.position_seconds + elapsed_s * guard.media.playback_rate
+                } else {
+                    guard.media.position_seconds
+                };
+                let timeline_drifted = (predicted_pos - gsmtc.position_seconds).abs() >= 0.45;
+
+                if metadata_changed || timeline_drifted {
+                    guard.media = gsmtc;
+                    if guard.media.is_playing
+                        && guard.config.auto_activity_switching
+                        && guard.mode == DynamicIslandMode::Compact
+                    {
+                        guard.mode = DynamicIslandMode::Media;
+                    }
+                    Some(guard.clone())
+                } else {
+                    None
                 }
-                Some(guard.clone())
-            } else if !gsmtc.has_session && guard.media.has_session {
+            } else if guard.media.has_session {
                 guard.media = MediaSessionInfo::default();
                 if guard.mode == DynamicIslandMode::Media {
                     guard.mode = DynamicIslandMode::Compact;
@@ -66,9 +137,24 @@ impl IslandService {
             }
         };
         if let Some(next) = changed {
+            if next.config.overlay_window_open {
+                let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
+            }
             emit_island_state(app, &next);
         }
         Ok(())
+    }
+
+    pub fn confirm_seek(&self, app: &AppHandle, confirmed_pos_s: f64) -> AppResult<DynamicIslandState> {
+        let next = {
+            let mut guard = self.lock_state()?;
+            guard.media.position_seconds = confirmed_pos_s;
+            guard.media.progress_seconds = confirmed_pos_s.round().max(0.0) as u32;
+            guard.media.timestamp_ms = crate::platform::media_session::monotonic_now_ms();
+            guard.clone()
+        };
+        emit_island_state(app, &next);
+        Ok(next)
     }
 
     pub fn set_mode(&self, app: &AppHandle, mode: DynamicIslandMode) -> AppResult<DynamicIslandState> {
@@ -130,12 +216,28 @@ impl IslandService {
         };
         let next = {
             let mut guard = self.lock_state()?;
-            guard.active_notification = Some(notification);
-            guard.mode = DynamicIslandMode::Notification;
+            apply_push_notification(&mut guard, notification);
             guard.clone()
         };
         if next.config.overlay_window_open {
             IslandWindowManager::open_or_update(app, &next.config, next.mode)?;
+        }
+        emit_island_state(app, &next);
+        Ok(next)
+    }
+
+    pub fn dismiss_notification(
+        &self,
+        app: &AppHandle,
+        notification_id: Option<String>,
+    ) -> AppResult<DynamicIslandState> {
+        let next = {
+            let mut guard = self.lock_state()?;
+            apply_dismiss_notification(&mut guard, notification_id);
+            guard.clone()
+        };
+        if next.config.overlay_window_open {
+            let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
         }
         emit_island_state(app, &next);
         Ok(next)
@@ -154,7 +256,88 @@ impl IslandService {
             }
             guard.clone()
         };
+        if next.config.overlay_window_open {
+            let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
+        }
         emit_island_state(app, &next);
         Ok(next)
+    }
+
+    pub fn select_session(
+        &self,
+        app: &AppHandle,
+        session_id: Option<String>,
+    ) -> AppResult<DynamicIslandState> {
+        set_selected_session_id(session_id);
+        let gsmtc = MediaSessionPlatform::read_active_session();
+        let next = {
+            let mut guard = self.lock_state()?;
+            guard.telemetry = TelemetryPlatform::sample_telemetry();
+            if gsmtc.has_session {
+                guard.media = gsmtc;
+            }
+            guard.clone()
+        };
+        emit_island_state(app, &next);
+        Ok(next)
+    }
+
+    pub fn update_browser_context(
+        &self,
+        app: &AppHandle,
+        ctx: Option<BrowserMediaContext>,
+    ) -> AppResult<DynamicIslandState> {
+        set_browser_media_context(ctx);
+        let gsmtc = MediaSessionPlatform::read_active_session();
+        let next = {
+            let mut guard = self.lock_state()?;
+            if gsmtc.has_session {
+                guard.media = gsmtc;
+            } else {
+                guard.media.browser_context = None;
+            }
+            guard.clone()
+        };
+        emit_island_state(app, &next);
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_notif(id: &str) -> IslandNotification {
+        IslandNotification {
+            id: id.to_string(),
+            title: format!("Title {id}"),
+            body: "Body".to_string(),
+            app_name: "WinTheme".to_string(),
+            severity: "info".to_string(),
+            timestamp: "2026-12-06T12:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn notification_queue_pushes_promotes_and_restores_mode() {
+        let mut state = DynamicIslandState::default();
+        state.media.has_session = true;
+        state.media.is_playing = true;
+        state.config.auto_activity_switching = true;
+
+        apply_push_notification(&mut state, sample_notif("n1"));
+        apply_push_notification(&mut state, sample_notif("n2"));
+        assert_eq!(state.mode, DynamicIslandMode::Notification);
+        assert_eq!(state.active_notification.as_ref().unwrap().id, "n2");
+        assert_eq!(state.notification_queue.len(), 1);
+        assert_eq!(state.notification_queue[0].id, "n1");
+
+        apply_dismiss_notification(&mut state, Some("n2".to_string()));
+        assert_eq!(state.active_notification.as_ref().unwrap().id, "n1");
+        assert!(state.notification_queue.is_empty());
+
+        apply_dismiss_notification(&mut state, Some("n1".to_string()));
+        assert!(state.active_notification.is_none());
+        assert_eq!(state.mode, DynamicIslandMode::Media);
     }
 }

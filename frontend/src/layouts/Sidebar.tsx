@@ -9,33 +9,37 @@ import {
   PanelBottom,
   Settings,
   Shapes,
+  Sliders,
   Sparkles,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { NavSection } from '../types/settings';
+import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 
 interface NavItem {
   id: NavSection;
-  label: string;
+  labelKey: string;
   icon: ComponentType<{ className?: string }>;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'liquid-glass', label: 'Liquid Glass', icon: Droplets },
-  { id: 'dynamic-island', label: 'Dynamic Island', icon: Sparkles },
-  { id: 'animations', label: 'Motion Engine', icon: Activity },
-  { id: 'themes', label: 'Themes', icon: Layers },
-  { id: 'taskbar', label: 'Taskbar', icon: PanelBottom },
-  { id: 'start-menu', label: 'Start Menu', icon: Grid2x2 },
-  { id: 'appearance', label: 'Windows Appearance', icon: AppWindow },
-  { id: 'wallpapers', label: 'Wallpapers', icon: Image },
-  { id: 'icons', label: 'Icons', icon: Shapes },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'dashboard', labelKey: 'common:nav.dashboard', icon: LayoutDashboard },
+  { id: 'liquid-glass', labelKey: 'common:nav.liquidGlass', icon: Droplets },
+  { id: 'glass-playground', labelKey: 'common:nav.glassPlayground', icon: Sliders },
+  { id: 'dynamic-island', labelKey: 'common:nav.dynamicIsland', icon: Sparkles },
+  { id: 'animations', labelKey: 'common:nav.animations', icon: Activity },
+  { id: 'themes', labelKey: 'common:nav.themes', icon: Layers },
+  { id: 'taskbar', labelKey: 'common:nav.taskbar', icon: PanelBottom },
+  { id: 'start-menu', labelKey: 'common:nav.startMenu', icon: Grid2x2 },
+  { id: 'appearance', labelKey: 'common:nav.appearance', icon: AppWindow },
+  { id: 'wallpapers', labelKey: 'common:nav.wallpapers', icon: Image },
+  { id: 'icons', labelKey: 'common:nav.icons', icon: Shapes },
+  { id: 'settings', labelKey: 'common:nav.settings', icon: Settings },
 ];
 
 export function Sidebar() {
+  const { t } = useI18n();
   const activeNav = useAppStore((s) => s.activeNav);
   const setActiveNav = useAppStore((s) => s.setActiveNav);
   const diagnostics = useAppStore((s) => s.diagnostics);
@@ -61,7 +65,7 @@ export function Sidebar() {
                   active ? 'text-cyanaccent-400' : 'text-slate-400 group-hover:text-slate-200'
                 }`}
               />
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </button>
           );
         })}
@@ -72,8 +76,10 @@ export function Sidebar() {
           {diagnostics?.windows.os_name ?? 'Windows 11'} {diagnostics?.windows.display_version ?? ''}
         </p>
         <p className="mt-0.5 font-mono text-[10px] text-slate-400">
-          Build {diagnostics?.windows.build_number ?? '—'} ·{' '}
-          {diagnostics?.has_baseline_backup ? 'Baseline Saved' : 'Ready'}
+          {t('common:sidebar.windowsBuild', { build: diagnostics?.windows.build_number ?? '—' })}
+        </p>
+        <p className="mt-0.5 text-[10px] text-slate-500">
+          {t('common:sidebar.safeScope')}
         </p>
       </div>
     </aside>
