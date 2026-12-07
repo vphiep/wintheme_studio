@@ -28,10 +28,13 @@ const TaskbarPage = lazy(() => import('./pages/TaskbarPage').then((m) => ({ defa
 const ThemesPage = lazy(() => import('./pages/ThemesPage').then((m) => ({ default: m.ThemesPage })));
 const WallpapersPage = lazy(() => import('./pages/WallpapersPage').then((m) => ({ default: m.WallpapersPage })));
 
+const LAST_NAV_KEY = 'wintheme.studio.lastNav.v1';
+
 export function App() {
   useSystemBootstrap();
   const activeNav = useAppStore((s) => s.activeNav);
   const setActiveNav = useAppStore((s) => s.setActiveNav);
+  const setRequestedIslandTab = useAppStore((s) => s.setRequestedIslandTab);
   const loading = useAppStore((s) => s.loading);
   const islandState = useAppStore((s) => s.islandState);
   const workspace = useAppStore((s) => s.workspace);
@@ -44,25 +47,50 @@ export function App() {
     };
     window.addEventListener('wintheme:navigate', onBrowserNav);
 
-    // A recreated main window receives its target section via the URL (see lib.rs).
-    const initialSection = new URLSearchParams(window.location.search).get('section');
-    if (initialSection) setActiveNav(initialSection as NavSection);
+    // A recreated main window receives its target section via the URL (see lifecycle.rs).
+    // `restore=1` means the window was released to the tray and is coming back: reopen the
+    // page the user was on.
+    const params = new URLSearchParams(window.location.search);
+    const initialSection = params.get('section');
+    if (initialSection) {
+      setActiveNav(initialSection as NavSection);
+    } else if (params.get('restore') === '1') {
+      const last = window.localStorage.getItem(LAST_NAV_KEY);
+      if (last) setActiveNav(last as NavSection);
+    }
 
     if (!isTauriRuntime()) {
       return () => window.removeEventListener('wintheme:navigate', onBrowserNav);
     }
 
     let unlisten: (() => void) | undefined;
+    let unlistenTab: (() => void) | undefined;
     void listen<NavSection>('studio:navigate', (ev) => {
       setActiveNav(ev.payload);
     }).then((fn) => {
       unlisten = fn;
     });
+    void listen<'stage' | 'lighting'>('studio:island-tab', (ev) => {
+      if (ev.payload === 'lighting' || ev.payload === 'stage') {
+        setRequestedIslandTab(ev.payload);
+      }
+    }).then((fn) => {
+      unlistenTab = fn;
+    });
     return () => {
       window.removeEventListener('wintheme:navigate', onBrowserNav);
       unlisten?.();
+      unlistenTab?.();
     };
-  }, [setActiveNav]);
+  }, [setActiveNav, setRequestedIslandTab]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAST_NAV_KEY, activeNav);
+    } catch {
+      // ignore
+    }
+  }, [activeNav]);
 
   const renderPage = () => {
     switch (activeNav) {

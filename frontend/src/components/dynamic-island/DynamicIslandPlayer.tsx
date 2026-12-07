@@ -1016,7 +1016,9 @@ export function DynamicIslandPlayer({
                   {displayTitle}
                 </MarqueeText>
                 <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-0.5 truncate opacity-75">
-                  {sourceAppLabel}
+                  {state.media.artist && state.media.artist !== sourceAppLabel
+                    ? `${state.media.artist} · ${sourceAppLabel}`
+                    : sourceAppLabel}
                 </p>
               </div>
               {renderQuickActionStrip()}
@@ -1096,7 +1098,9 @@ export function DynamicIslandPlayer({
                   {displayTitle}
                 </MarqueeText>
                 <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-0.5 truncate opacity-75">
-                  {sourceAppLabel}
+                  {state.media.artist && state.media.artist !== sourceAppLabel
+                    ? `${state.media.artist} · ${sourceAppLabel}`
+                    : sourceAppLabel}
                 </p>
               </div>
               {renderQuickActionStrip()}
@@ -1205,7 +1209,11 @@ export function DynamicIslandPlayer({
                 {displayTitle}
               </MarqueeText>
               <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-0.5 truncate opacity-75">
-                {state.media.has_session ? sourceAppLabel : displayArtist}
+                {state.media.has_session
+                  ? state.media.artist && state.media.artist !== sourceAppLabel
+                    ? `${state.media.artist} · ${sourceAppLabel}`
+                    : sourceAppLabel
+                  : displayArtist}
               </p>
             </div>
             {renderQuickActionStrip()}

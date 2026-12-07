@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Archive, Globe, History, RotateCcw, Shield } from 'lucide-react';
+import { Archive, Globe, History, MonitorCog, RotateCcw, Shield } from 'lucide-react';
 import { GlassCard } from '../components/GlassCard';
 import { StatusBadge } from '../components/StatusBadge';
 import { useI18n, type SupportedLocale } from '../localization';
@@ -89,6 +89,63 @@ export function SettingsPage() {
             );
           })}
         </div>
+      </GlassCard>
+
+      {/* Startup & System Tray */}
+      <GlassCard className="space-y-4 p-5">
+        <div className="flex items-center gap-2">
+          <MonitorCog className="h-4 w-4 text-cyanaccent-400" />
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              {t('settings:trayStartup.title')}
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {t('settings:trayStartup.subtitle')}
+            </p>
+          </div>
+        </div>
+
+        {preferences && (
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            {(
+              [
+                [
+                  'start_with_windows',
+                  t('settings:trayStartup.startWithWindows'),
+                  t('settings:trayStartup.startWithWindowsDesc'),
+                ],
+                [
+                  'start_minimized',
+                  t('settings:trayStartup.startMinimized'),
+                  t('settings:trayStartup.startMinimizedDesc'),
+                ],
+                ['minimize_to_tray', t('settings:trayStartup.minimizeToTray'), undefined],
+                ['close_to_tray', t('settings:trayStartup.closeToTray'), undefined],
+                ['show_tray_icon', t('settings:trayStartup.showTrayIcon'), undefined],
+              ] as const
+            ).map(([key, labelText, descText]) => (
+              <label
+                key={key}
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-obsidian-950/60 px-3.5 py-2.5 text-xs transition hover:border-white/20"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-200">{labelText}</p>
+                  {descText && (
+                    <p className="mt-0.5 text-[10.5px] text-slate-400">{descText}</p>
+                  )}
+                </div>
+                <input
+                  type="checkbox"
+                  checked={preferences[key]}
+                  onChange={(e) =>
+                    void savePreferences({ ...preferences, [key]: e.target.checked })
+                  }
+                  className="h-4 w-4 shrink-0 accent-cyanaccent-500"
+                />
+              </label>
+            ))}
+          </div>
+        )}
       </GlassCard>
 
       {/* Preferences + Third-Party Tools */}

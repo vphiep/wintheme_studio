@@ -113,12 +113,31 @@ pub struct AuditLogEntry {
     pub created_at: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppPreferences {
+    #[serde(default = "default_true")]
     pub auto_backup_before_apply: bool,
+    #[serde(default = "default_true")]
     pub confirm_risky_operations: bool,
+    #[serde(default = "default_true")]
     pub live_preview_enabled: bool,
+    #[serde(default = "default_true")]
     pub third_party_warnings_enabled: bool,
+    #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default)]
+    pub start_minimized: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub show_tray_icon: bool,
 }
 
 impl Default for AppPreferences {
@@ -128,6 +147,33 @@ impl Default for AppPreferences {
             confirm_risky_operations: true,
             live_preview_enabled: true,
             third_party_warnings_enabled: true,
+            start_with_windows: false,
+            start_minimized: false,
+            minimize_to_tray: true,
+            close_to_tray: true,
+            show_tray_icon: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_deserializes_legacy_json_with_tray_defaults() {
+        let legacy = r#"{
+            "auto_backup_before_apply": false,
+            "confirm_risky_operations": true,
+            "live_preview_enabled": true,
+            "third_party_warnings_enabled": false
+        }"#;
+        let parsed: AppPreferences = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.auto_backup_before_apply);
+        assert!(!parsed.start_with_windows);
+        assert!(!parsed.start_minimized);
+        assert!(parsed.minimize_to_tray);
+        assert!(parsed.close_to_tray);
+        assert!(parsed.show_tray_icon);
     }
 }

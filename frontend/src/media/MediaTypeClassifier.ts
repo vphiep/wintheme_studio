@@ -177,10 +177,10 @@ export function classifyMediaSession(
   }
 
   if (media.playback_type_hint === 'music') {
-    scores.music += 0.32;
+    scores.music += 0.44;
     reasons.music.push('SMTC PlaybackType reports music');
   } else if (media.playback_type_hint === 'video') {
-    scores.video += 0.34;
+    scores.video += 0.48;
     reasons.video.push('SMTC PlaybackType reports video');
   }
 
@@ -193,8 +193,18 @@ export function classifyMediaSession(
     reasons.music.push('Artist metadata present');
   }
 
-  if (duration >= 30 && duration <= 1200 && canSeek && !browser?.has_video_element) {
-    scores.music += 0.12;
+  if (
+    media.playback_type_hint === 'video' &&
+    duration > 0 &&
+    Number.isFinite(duration) &&
+    canSeek
+  ) {
+    scores.video += 0.14;
+    reasons.video.push('Finite seekable SMTC video timeline');
+  }
+
+  if (duration >= 30 && duration <= 1200 && canSeek && !browser?.has_video_element && media.playback_type_hint !== 'video') {
+    scores.music += 0.14;
     reasons.music.push('Finite song-length seekable duration');
   }
 

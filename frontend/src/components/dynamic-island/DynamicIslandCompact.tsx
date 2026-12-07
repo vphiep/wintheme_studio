@@ -41,37 +41,35 @@ export function DynamicIslandCompact({
   const { t } = useI18n();
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
 
-  if (isCompactMusicPill(state, contentType)) {
-    const tint = ambient.enabled ? ambient.palette.primary : lightingPrimary;
-    const artist = state.media.artist || state.media.source_app_name;
-    const control = (
-      action: 'previous' | 'toggle' | 'next',
-      label: string,
-      node: ReactNode
-    ) => (
-      <button
-        type="button"
-        aria-label={label}
-        onClick={(e) => {
-          e.stopPropagation();
-          onMediaAction?.(action);
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        className="rounded-full p-1 opacity-90 transition hover:bg-white/15 hover:opacity-100 active:scale-90"
-      >
-        {node}
-      </button>
-    );
+  const isNotch = silhouette === 'notch';
+  const hasSession = state.media.has_session;
+  const tint = ambient.enabled ? ambient.palette.primary : lightingPrimary;
 
-    const isNotch = silhouette === 'notch';
+  const renderCompactControl = (
+    action: 'previous' | 'toggle' | 'next',
+    label: string,
+    node: ReactNode
+  ) => (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={(e) => {
+        e.stopPropagation();
+        onMediaAction?.(action);
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="rounded-full p-1 opacity-90 transition hover:bg-white/15 hover:opacity-100 active:scale-90"
+    >
+      {node}
+    </button>
+  );
+
+  if (isCompactMusicPill(state, contentType)) {
+    const artist = state.media.artist || state.media.source_app_name;
     const iconSize = isNotch ? 'h-3.5 w-3.5' : 'h-4 w-4';
     return (
-      <div
-        className={`relative flex h-full cursor-pointer items-center ${
-          isNotch ? 'gap-2.5 pl-2.5 pr-3' : 'gap-2.5 pl-2 pr-3'
-        }`}
-      >
+      <div className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3">
         <VinylArtwork media={state.media} tint={tint} sizePx={isNotch ? 36 : 40} />
         <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center gap-[5px]">
           <MarqueeText
@@ -89,12 +87,12 @@ export function DynamicIslandCompact({
         {onMediaAction && (
           <div className="relative z-10 flex shrink-0 items-center gap-0.5">
             {!isNotch &&
-              control(
+              renderCompactControl(
                 'previous',
                 t('media:controls.previous'),
                 <SkipBack className="h-4 w-4 fill-current" />
               )}
-            {control(
+            {renderCompactControl(
               'toggle',
               state.media.is_playing ? t('media:controls.pause') : t('media:controls.play'),
               state.media.is_playing ? (
@@ -103,13 +101,110 @@ export function DynamicIslandCompact({
                 <Play className={`${iconSize} translate-x-[1px] fill-current`} />
               )
             )}
-            {control(
+            {renderCompactControl(
               'next',
               t('media:controls.next'),
               <SkipForward className={`${iconSize} fill-current`} />
             )}
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (hasSession) {
+    const iconSize = isNotch ? 'h-3.5 w-3.5' : 'h-4 w-4';
+    const subtitle = [state.media.artist, state.media.source_app_name]
+      .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+      .join(' · ');
+    const isLive = contentType === 'livestream';
+
+    return (
+      <div className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3">
+        {/* Thumbnail (16:9 poster for Video/YouTube, crisp rounded square for other active media) */}
+        <div
+          className={`relative z-10 shrink-0 overflow-hidden shadow-sm ring-1 ring-white/20 ${
+            contentType === 'video'
+              ? isNotch
+                ? 'h-8 w-12 rounded-[8px]'
+                : 'h-9 w-14 rounded-[10px]'
+              : isNotch
+              ? 'h-8 w-8 rounded-[9px]'
+              : 'h-9 w-9 rounded-[10px]'
+          }`}
+        >
+          {state.media.artwork_data_url ? (
+            <img
+              src={state.media.artwork_data_url}
+              alt={state.media.title}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div
+              className="flex h-full w-full items-center justify-center"
+              style={{ background: `${tint}44` }}
+            >
+              <Film className="h-4 w-4 text-white/80" />
+            </div>
+          )}
+        </div>
+
+        {/* Full-width scrolling Title • Channel/Source + Live Timeline */}
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center gap-[5px]">
+          <MarqueeText
+            title={subtitle ? `${state.media.title} • ${subtitle}` : state.media.title}
+            speed={24}
+            className={`min-w-0 leading-tight ${
+              isNotch ? 'text-[12px] font-semibold' : 'text-[13px] font-bold'
+            }`}
+          >
+            {state.media.title}
+            {subtitle ? <span className="font-medium text-white/60">{` • ${subtitle}`}</span> : null}
+          </MarqueeText>
+          {isLive ? (
+            <div className="flex items-center gap-1.5 text-[9.5px] font-semibold tracking-wide text-rose-300">
+              <span
+                className={`h-1.5 w-1.5 rounded-full bg-rose-400 ${
+                  state.media.is_playing ? 'animate-pulse' : ''
+                }`}
+              />
+              <span>{t('media:liveStream')}</span>
+            </div>
+          ) : (
+            <CompactTimeline media={state.media} tint={tint} />
+          )}
+        </div>
+
+        {/* Transport & Type Badge */}
+        <div className="relative z-10 flex shrink-0 items-center gap-0.5">
+          {contentType === 'video' && (
+            <span className="mr-0.5 hidden items-center rounded-full bg-white/10 p-1 text-sky-300 sm:inline-flex">
+              <Film className="h-3 w-3" />
+            </span>
+          )}
+          {!isNotch &&
+            !isLive &&
+            renderCompactControl(
+              'previous',
+              t('media:controls.previous'),
+              <SkipBack className="h-4 w-4 fill-current" />
+            )}
+          {renderCompactControl(
+            'toggle',
+            state.media.is_playing ? t('media:controls.pause') : t('media:controls.play'),
+            state.media.is_playing ? (
+              <Pause className={`${iconSize} fill-current`} />
+            ) : (
+              <Play className={`${iconSize} translate-x-[1px] fill-current`} />
+            )
+          )}
+          {!isLive &&
+            renderCompactControl(
+              'next',
+              t('media:controls.next'),
+              <SkipForward className={`${iconSize} fill-current`} />
+            )}
+        </div>
       </div>
     );
   }
@@ -135,8 +230,8 @@ export function DynamicIslandCompact({
     vizEnabled;
 
   return (
-    <div className="flex h-full cursor-pointer items-center justify-between px-3.5">
-      <div className="flex min-w-0 items-center gap-2.5">
+    <div className="flex h-full cursor-pointer items-center justify-between gap-2.5 px-3.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {state.media.artwork_data_url && state.media.has_session ? (
           <img
             src={state.media.artwork_data_url}
@@ -162,7 +257,7 @@ export function DynamicIslandCompact({
         <MarqueeText
           as="span"
           style={TYPOGRAPHY_TOKENS['body-small']}
-          className="max-w-[146px] font-medium font-tabular"
+          className="min-w-0 flex-1 font-medium font-tabular"
         >
           {state.media.has_session ? state.media.title : clockText}
         </MarqueeText>

@@ -211,6 +211,11 @@ let previewPrefs: AppPreferences = {
   confirm_risky_operations: true,
   live_preview_enabled: true,
   third_party_warnings_enabled: true,
+  start_with_windows: false,
+  start_minimized: false,
+  minimize_to_tray: true,
+  close_to_tray: true,
+  show_tray_icon: true,
 };
 
 let previewWorkspace: LiquidGlassWorkspace = {
@@ -912,4 +917,10 @@ export const tauriClient = {
   /** Lower-case executable names of running processes (for dock running indicators). */
   getRunningProcesses: () =>
     call<string[]>('get_running_processes', undefined, () => ['explorer.exe']),
+
+  setTrayLanguage: (locale: string) =>
+    call<void>('set_tray_language', { locale }, () => undefined),
+
+  takePendingTrayQuickSettings: () =>
+    call<boolean>('take_pending_tray_quick_settings', undefined, () => false),
 };

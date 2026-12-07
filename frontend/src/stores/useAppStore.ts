@@ -50,8 +50,10 @@ interface AppStoreState {
   displays: DisplayBounds[];
   desktopShellOpen: boolean;
   liquidGlassTheme: LiquidGlassThemeConfig;
+  requestedIslandTab: 'stage' | 'lighting' | null;
 
   setActiveNav: (nav: NavSection) => void;
+  setRequestedIslandTab: (tab: 'stage' | 'lighting' | null) => void;
   clearError: () => void;
   clearToast: () => void;
   clearPendingPlan: () => void;
@@ -149,8 +151,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   displays: [],
   desktopShellOpen: false,
   liquidGlassTheme: loadStoredLiquidGlassTheme(),
+  requestedIslandTab: null,
 
   setActiveNav: (activeNav) => set({ activeNav }),
+  setRequestedIslandTab: (requestedIslandTab) => set({ requestedIslandTab }),
   clearError: () => set({ errorBanner: null }),
   clearToast: () => set({ toastMessage: null }),
   clearPendingPlan: () => set({ pendingPlan: null }),

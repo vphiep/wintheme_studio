@@ -18,6 +18,17 @@
     "livePreview": "Bật xem trước trực tiếp trên Windows 11",
     "thirdPartyWarnings": "Cảnh báo xung đột hook Windhawk / TranslucentTB"
   },
+  "trayStartup": {
+    "title": "Khởi động & Khay Hệ thống",
+    "subtitle": "Giữ Dynamic Island hoạt động nền cùng biểu tượng điều khiển trên Khay Hệ thống Windows.",
+    "startWithWindows": "Khởi động cùng Windows",
+    "startWithWindowsDesc": "Đăng ký tự khởi động theo người dùng hiện tại (không cần quyền Quản trị viên).",
+    "startMinimized": "Thu nhỏ khi khởi động",
+    "startMinimizedDesc": "Khởi động ẩn dưới nền không mở cửa sổ chính, vẫn giữ Dynamic Island chạy.",
+    "minimizeToTray": "Thu nhỏ vào Khay Hệ thống",
+    "closeToTray": "Đóng cửa sổ để ẩn vào Khay Hệ thống",
+    "showTrayIcon": "Hiển thị biểu tượng Khay Hệ thống"
+  },
   "tools": {
     "title": "Kiểm tra Công cụ Bên thứ ba",
     "detected": "ĐÃ PHÁT HIỆN",

@@ -1,8 +1,9 @@
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::errors::AppResult;
 use crate::models::settings::{AppPreferences, AuditLogEntry, SystemDiagnostics};
 use crate::platform::win32::Win32Platform;
+use crate::services::app_state_manager::ApplicationStateManager;
 use crate::AppState;
 
 #[tauri::command]
@@ -28,14 +29,31 @@ pub async fn list_audit_logs(state: State<'_, AppState>) -> AppResult<Vec<AuditL
 
 #[tauri::command]
 pub async fn get_preferences(state: State<'_, AppState>) -> AppResult<AppPreferences> {
-    state.db.get_preferences()
+    ApplicationStateManager::get_synced_preferences(&state)
 }
 
 #[tauri::command]
 pub async fn save_preferences(
+    app: AppHandle,
     state: State<'_, AppState>,
     preferences: AppPreferences,
 ) -> AppResult<AppPreferences> {
-    state.db.save_preferences(&preferences)?;
-    Ok(preferences)
+    ApplicationStateManager::apply_preferences(&app, &state, preferences)
+}
+
+#[tauri::command]
+pub async fn set_tray_language(locale: String) -> AppResult<()> {
+    ApplicationStateManager::set_ui_language(&locale);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn take_pending_tray_quick_settings() -> AppResult<bool> {
+    Ok(ApplicationStateManager::take_pending_quick_settings())
+}
+
+#[tauri::command]
+pub async fn exit_application(app: AppHandle) -> AppResult<()> {
+    ApplicationStateManager::exit_application(&app);
+    Ok(())
 }

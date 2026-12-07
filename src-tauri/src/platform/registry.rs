@@ -172,40 +172,37 @@ impl RegistryPlatform {
     }
 
     #[cfg(target_os = "windows")]
-    pub fn read_hklm_string(subkey: &str, value_name: &str) -> AppResult<Option<String>> {
+    fn read_root_string(
+        root: windows::Win32::System::Registry::HKEY,
+        root_label: &str,
+        subkey: &str,
+        value_name: &str,
+    ) -> AppResult<Option<String>> {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WIN32_ERROR};
         use windows::Win32::System::Registry::{
-            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
-            REG_VALUE_TYPE,
+            RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, KEY_READ, REG_VALUE_TYPE,
         };
 
         let subkey_w: Vec<u16> = OsStr::new(subkey).encode_wide().chain(Some(0)).collect();
         let val_w: Vec<u16> = OsStr::new(value_name).encode_wide().chain(Some(0)).collect();
         let mut hkey = HKEY::default();
 
-        let open_res = unsafe {
-            RegOpenKeyExW(
-                HKEY_LOCAL_MACHINE,
-                PCWSTR(subkey_w.as_ptr()),
-                Some(0),
-                KEY_READ,
-                &mut hkey,
-            )
-        };
+        let open_res =
+            unsafe { RegOpenKeyExW(root, PCWSTR(subkey_w.as_ptr()), Some(0), KEY_READ, &mut hkey) };
         if open_res != WIN32_ERROR(0) {
             if open_res == ERROR_FILE_NOT_FOUND {
                 return Ok(None);
             }
             return Err(AppError::Registry(format!(
-                "Failed to open HKLM\\{subkey}: error {:?}",
+                "Failed to open {root_label}\\{subkey}: error {:?}",
                 open_res
             )));
         }
 
-        let mut buf = vec![0u8; 512];
+        let mut buf = vec![0u8; 1024];
         let mut buf_size = buf.len() as u32;
         let mut reg_type = REG_VALUE_TYPE::default();
         let query_res = unsafe {
@@ -233,9 +230,166 @@ impl RegistryPlatform {
         Ok(Some(String::from_utf16_lossy(&u16_slice)))
     }
 
+    #[cfg(target_os = "windows")]
+    pub fn read_hklm_string(subkey: &str, value_name: &str) -> AppResult<Option<String>> {
+        Self::read_root_string(
+            windows::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+            "HKLM",
+            subkey,
+            value_name,
+        )
+    }
+
     #[cfg(not(target_os = "windows"))]
     pub fn read_hklm_string(_subkey: &str, _value_name: &str) -> AppResult<Option<String>> {
         Ok(None)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn read_hkcu_string(subkey: &str, value_name: &str) -> AppResult<Option<String>> {
+        Self::read_root_string(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            "HKCU",
+            subkey,
+            value_name,
+        )
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn read_hkcu_string(_subkey: &str, _value_name: &str) -> AppResult<Option<String>> {
+        Ok(None)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn write_hkcu_string(subkey: &str, value_name: &str, value: &str) -> AppResult<()> {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, WIN32_ERROR};
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+            REG_OPTION_NON_VOLATILE, REG_SZ,
+        };
+
+        ensure_hkcu_allowlisted(subkey, value_name)?;
+
+        let subkey_w: Vec<u16> = OsStr::new(subkey).encode_wide().chain(Some(0)).collect();
+        let val_w: Vec<u16> = OsStr::new(value_name).encode_wide().chain(Some(0)).collect();
+        let data_w: Vec<u16> = OsStr::new(value).encode_wide().chain(Some(0)).collect();
+        let bytes: Vec<u8> = data_w.iter().flat_map(|c| c.to_le_bytes()).collect();
+
+        let mut hkey = HKEY::default();
+        let create_res = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey_w.as_ptr()),
+                Some(0),
+                None,
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                None,
+                &mut hkey,
+                None,
+            )
+        };
+        if create_res == ERROR_ACCESS_DENIED {
+            return Err(AppError::PermissionDenied(format!(
+                "Windows denied write access to HKCU\\{subkey}\\{value_name}"
+            )));
+        }
+        if create_res != WIN32_ERROR(0) {
+            return Err(AppError::Registry(format!(
+                "Failed to open/create HKCU\\{subkey}: error {:?}",
+                create_res
+            )));
+        }
+
+        let set_res = unsafe {
+            RegSetValueExW(
+                hkey,
+                PCWSTR(val_w.as_ptr()),
+                Some(0),
+                REG_SZ,
+                Some(&bytes),
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+
+        if set_res == ERROR_ACCESS_DENIED {
+            return Err(AppError::PermissionDenied(format!(
+                "Windows denied write access to HKCU\\{subkey}\\{value_name}"
+            )));
+        }
+        if set_res != WIN32_ERROR(0) {
+            return Err(AppError::Registry(format!(
+                "Failed to write HKCU\\{subkey}\\{value_name}: error {:?}",
+                set_res
+            )));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn write_hkcu_string(subkey: &str, value_name: &str, _value: &str) -> AppResult<()> {
+        ensure_hkcu_allowlisted(subkey, value_name)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn delete_hkcu_value(subkey: &str, value_name: &str) -> AppResult<()> {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, WIN32_ERROR};
+        use windows::Win32::System::Registry::{
+            RegCloseKey, RegDeleteValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        };
+
+        ensure_hkcu_allowlisted(subkey, value_name)?;
+
+        let subkey_w: Vec<u16> = OsStr::new(subkey).encode_wide().chain(Some(0)).collect();
+        let val_w: Vec<u16> = OsStr::new(value_name).encode_wide().chain(Some(0)).collect();
+        let mut hkey = HKEY::default();
+        let open_res = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                PCWSTR(subkey_w.as_ptr()),
+                Some(0),
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+        };
+        if open_res == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        if open_res != WIN32_ERROR(0) {
+            return Err(AppError::Registry(format!(
+                "Failed to open HKCU\\{subkey}: error {:?}",
+                open_res
+            )));
+        }
+        let del_res = unsafe { RegDeleteValueW(hkey, PCWSTR(val_w.as_ptr())) };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        if del_res == ERROR_FILE_NOT_FOUND || del_res == WIN32_ERROR(0) {
+            return Ok(());
+        }
+        if del_res == ERROR_ACCESS_DENIED {
+            return Err(AppError::PermissionDenied(format!(
+                "Windows denied delete access to HKCU\\{subkey}\\{value_name}"
+            )));
+        }
+        Err(AppError::Registry(format!(
+            "Failed to delete HKCU\\{subkey}\\{value_name}: error {:?}",
+            del_res
+        )))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn delete_hkcu_value(subkey: &str, value_name: &str) -> AppResult<()> {
+        ensure_hkcu_allowlisted(subkey, value_name)
     }
 }
 

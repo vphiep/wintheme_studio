@@ -81,6 +81,14 @@ export function DynamicIslandPage() {
   const [activeTab, setActiveTab] = useState<'stage' | 'lighting'>(() =>
     new URLSearchParams(window.location.search).get('tab') === 'lighting' ? 'lighting' : 'stage'
   );
+  const requestedIslandTab = useAppStore((s) => s.requestedIslandTab);
+  const setRequestedIslandTab = useAppStore((s) => s.setRequestedIslandTab);
+  useEffect(() => {
+    if (requestedIslandTab) {
+      setActiveTab(requestedIslandTab);
+      setRequestedIslandTab(null);
+    }
+  }, [requestedIslandTab, setRequestedIslandTab]);
   const [notifTitle, setNotifTitle] = useState(() => t('dynamic-island:notifications.testTitle'));
   const [notifBody, setNotifBody] = useState(() => t('dynamic-island:notifications.testBody'));
   const [backdropId, setBackdropId] = useState<string>('cyan-flow');

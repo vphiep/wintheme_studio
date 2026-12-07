@@ -13,6 +13,7 @@ import {
   useI18nStore,
 } from './I18nStore';
 import type { SupportedLocale, TranslationParams } from './I18nTypes';
+import { tauriClient } from '../../services/tauriClient';
 
 export interface I18nContextValue {
   locale: SupportedLocale;
@@ -34,6 +35,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale;
+    void tauriClient.setTrayLanguage(locale);
   }, [locale]);
 
   useEffect(() => {

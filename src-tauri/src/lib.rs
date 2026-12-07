@@ -10,17 +10,20 @@ pub mod windows;
 
 use std::path::PathBuf;
 use std::time::Duration;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent};
 
 use crate::platform::audio_viz::AudioVisualizerService;
 use crate::platform::osd_watcher::OsdWatcher;
 use crate::platform::win32::Win32Platform;
+use crate::services::app_state_manager::ApplicationStateManager;
 use crate::services::backup_service::BackupService;
 use crate::services::island_service::IslandService;
 use crate::services::theme_service::ThemeService;
 use crate::storage::database::Database;
 use crate::storage::filesystem::AppPaths;
 use crate::windows::island_window::IslandWindowManager;
+use crate::windows::lifecycle::WindowLifecycleManager;
+use crate::windows::tray_manager::SystemTrayManager;
 
 pub struct AppState {
     pub db: Database,
@@ -52,70 +55,13 @@ fn resolve_builtin_themes_dir(app: &tauri::App) -> PathBuf {
     PathBuf::from("..").join("themes")
 }
 
-fn sanitize_query_value(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(64)
-        .collect()
-}
-
-pub(crate) fn show_or_recreate_main_window(app: &tauri::AppHandle) {
-    show_or_recreate_main_window_at(app, None, None);
-}
-
-/// Shows the Studio window, recreating it if it was closed (the main window is destroyed on
-/// close to release its WebView2 renderer). Returns `true` if an existing window was reused —
-/// in that case the caller should emit navigation events; a recreated window receives
-/// `section` / `tab` through its URL instead, since it is not listening yet.
-pub(crate) fn show_or_recreate_main_window_at(
-    app: &tauri::AppHandle,
-    section: Option<&str>,
-    tab: Option<&str>,
-) -> bool {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = window.hwnd() {
-            Win32Platform::restore_and_focus_hwnd(hwnd.0 as isize);
-        }
-        return true;
-    }
-
-    let mut query = Vec::new();
-    if let Some(section) = section.map(sanitize_query_value).filter(|s| !s.is_empty()) {
-        query.push(format!("section={section}"));
-    }
-    if let Some(tab) = tab.map(sanitize_query_value).filter(|s| !s.is_empty()) {
-        query.push(format!("tab={tab}"));
-    }
-    let url = if query.is_empty() {
-        "index.html".to_string()
-    } else {
-        format!("index.html?{}", query.join("&"))
-    };
-
-    if let Ok(window) = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(url.into()))
-        .title("WinTheme Studio")
-        .inner_size(1340.0, 860.0)
-        .min_inner_size(1080.0, 700.0)
-        .resizable(true)
-        .decorations(false)
-        .transparent(false)
-        .center()
-        .build()
-    {
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = window.hwnd() {
-            Win32Platform::apply_window_backdrop(hwnd.0 as isize);
-            Win32Platform::restore_and_focus_hwnd(hwnd.0 as isize);
-        }
-        let _ = window.set_focus();
-    }
-    false
-}
+// A release binary built without `tauri/custom-protocol` loads the Vite *dev server*
+// (React development mode + HMR, unbundled modules) instead of `frontend/dist`, which roughly
+// doubles WebView2 memory and breaks when the dev server isn't running. Refuse to build it.
+#[cfg(all(dev, not(debug_assertions)))]
+compile_error!(
+    "Release build without the bundled frontend. Use `cargo tauri build` or `cargo build --release --features tauri/custom-protocol`."
+);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -127,11 +73,11 @@ pub fn run() {
         .with_env_filter("wintheme_studio=info")
         .init();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(move |app| {
             let wake_handle = app.handle().clone();
             single_instance.spawn_wake_listener(move || {
-                show_or_recreate_main_window(&wake_handle);
+                WindowLifecycleManager::restore_main_window(&wake_handle);
             });
             app.manage(single_instance);
             let builtin_dir = resolve_builtin_themes_dir(app);
@@ -149,6 +95,7 @@ pub fn run() {
                 tracing::warn!("Theme library sync failed: {}", err);
             }
 
+            let prefs = db.get_preferences().unwrap_or_default();
             let workspace = db.get_liquid_glass_workspace()?;
             let island = IslandService::new(workspace.island.clone());
             let audio_viz = AudioVisualizerService::start(
@@ -200,17 +147,18 @@ pub fn run() {
                 audio_viz,
                 osd,
             });
+
+            ApplicationStateManager::initialize(app.handle(), &prefs);
             Ok(())
         })
-        // Closing the Studio window destroys it (instead of hiding it) so its WebView2 renderer
-        // process and JS heap are released while only the Dynamic Island / Desktop Shell stay
-        // open. The app keeps running as long as an overlay window exists, and
-        // `show_or_recreate_main_window` rebuilds the Studio window on demand.
         .invoke_handler(tauri::generate_handler![
             commands::system::get_system_diagnostics,
             commands::system::list_audit_logs,
             commands::system::get_preferences,
             commands::system::save_preferences,
+            commands::system::set_tray_language,
+            commands::system::take_pending_tray_quick_settings,
+            commands::system::exit_application,
             commands::theme::list_themes,
             commands::theme::preview_theme,
             commands::theme::apply_theme,
@@ -263,22 +211,22 @@ pub fn run() {
             commands::desktop::get_running_processes,
         ])
         .on_window_event(|window, event| {
-            if window.label() != "main" {
-                return;
-            }
-            use tauri::{Manager, WindowEvent};
-            match event {
-                // Minimised Studio: stop painting and trim renderer memory; wake on restore.
-                WindowEvent::Resized(_) | WindowEvent::Focused(true) => {
-                    if let Some(main) = window.app_handle().get_webview_window("main") {
-                        let minimized = window.is_minimized().unwrap_or(false);
-                        crate::platform::webview_power::set_main_dormant(&main, minimized);
-                    }
-                }
-                WindowEvent::Destroyed => crate::platform::webview_power::reset_main_dormant_flag(),
-                _ => {}
-            }
+            WindowLifecycleManager::handle_main_window_event(window, event);
         })
-        .run(tauri::generate_context!())
-        .expect("error while running WinTheme Studio");
+        .build(tauri::generate_context!())
+        .expect("error while building WinTheme Studio");
+
+    app.run(|_app_handle, event| {
+        // The Studio window is destroyed (not hidden) when sent to the tray; with no overlay open
+        // that closes the last window, which must not quit a tray app.
+        if let RunEvent::ExitRequested { code: None, api, .. } = &event {
+            if WindowLifecycleManager::should_keep_running_without_windows() {
+                api.prevent_exit();
+            }
+        }
+        if matches!(event, RunEvent::Exit) {
+            WindowLifecycleManager::mark_exiting();
+            SystemTrayManager::shutdown();
+        }
+    });
 }

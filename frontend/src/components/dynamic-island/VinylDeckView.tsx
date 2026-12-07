@@ -26,6 +26,7 @@ import { useShuffleRepeat } from '../../media/useShuffleRepeat';
 import type { DynamicIslandState } from '../../types/liquidGlass';
 import { deepTone } from './pillTone';
 import { MarqueeText } from './MarqueeText';
+import { NOTCH_EAR_PX } from './notch/notchGeometry';
 
 interface VinylDeckViewProps {
   state: DynamicIslandState;
@@ -108,30 +109,43 @@ export function VinylDeckView({
   const sourceLabel =
     media.source_app_name || media.browser_context?.host || t('media:windowsMediaSession');
 
+  const fullBleedInset =
+    silhouette === 'notch'
+      ? { left: -NOTCH_EAR_PX, right: -NOTCH_EAR_PX, top: 0, bottom: 0 }
+      : { left: 0, right: 0, top: 0, bottom: 0 };
+
   return (
     <div
-      className="relative h-full w-full select-none overflow-hidden text-white"
+      className={`relative h-full w-full select-none text-white ${
+        silhouette === 'notch' ? 'overflow-visible' : 'overflow-hidden'
+      }`}
       onClick={(e) => {
         stop(e);
         setSessionMenuOpen(false);
         onActivity();
       }}
     >
-      {/* Backdrop: blurred artwork (rasterised once, never animated) under a deep tinted veil */}
+      {/* Full-bleed blurred artwork + tinted scrim extending cleanly into both Notch curved ears */}
       {media.artwork_data_url && (
-        <img
-          src={media.artwork_data_url}
-          alt=""
+        <div
           aria-hidden
-          draggable={false}
-          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-70"
-          style={{ filter: 'blur(28px) saturate(140%)' }}
-        />
+          className="pointer-events-none absolute overflow-hidden"
+          style={fullBleedInset}
+        >
+          <img
+            src={media.artwork_data_url}
+            alt=""
+            draggable={false}
+            className="h-full w-full scale-125 object-cover opacity-70"
+            style={{ filter: 'blur(28px) saturate(140%)' }}
+          />
+        </div>
       )}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 opacity-[0.82]"
+        className="pointer-events-none absolute opacity-[0.80]"
         style={{
+          ...fullBleedInset,
           background: `linear-gradient(100deg, rgb(3,6,14) 0%, ${deepTone(accent, 0.24)} 48%, rgb(4,8,18) 100%)`,
         }}
       />

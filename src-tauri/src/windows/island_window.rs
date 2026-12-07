@@ -29,6 +29,10 @@ static LAST_WINDOW_RECT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 pub struct IslandWindowManager;
 
 impl IslandWindowManager {
+    pub fn is_open(app: &AppHandle) -> bool {
+        app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some()
+    }
+
     pub fn dimensions_for_mode(mode: DynamicIslandMode) -> (f64, f64, f64) {
         match mode {
             DynamicIslandMode::Compact => (264.0, 42.0, 21.0),

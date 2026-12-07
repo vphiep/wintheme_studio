@@ -227,6 +227,8 @@ export function DynamicIslandGlass({
   const clipContainerRef = useRef<HTMLDivElement | null>(null);
   const edgeSvgRef = useRef<SVGSVGElement | null>(null);
   const edgePathRef = useRef<SVGPathElement | null>(null);
+  const shadowSvgRef = useRef<SVGSVGElement | null>(null);
+  const shadowPathRef = useRef<SVGPathElement | null>(null);
   const isNotchRef = useRef(isNotchSilhouette);
   isNotchRef.current = isNotchSilhouette;
 
@@ -252,6 +254,10 @@ export function DynamicIslandGlass({
       if (edgeSvgRef.current && edgePathRef.current) {
         edgeSvgRef.current.setAttribute('viewBox', `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`);
         edgePathRef.current.setAttribute('d', edgePath);
+      }
+      if (shadowSvgRef.current && shadowPathRef.current) {
+        shadowSvgRef.current.setAttribute('viewBox', `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`);
+        shadowPathRef.current.setAttribute('d', fillPath);
       }
     } else {
       clipEl.style.clipPath = '';
@@ -318,10 +324,14 @@ export function DynamicIslandGlass({
     ? 'inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 -1px 0 rgba(15, 23, 42, 0.05)'
     : 'inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.04)';
 
-  // LAYER 4: Soft unclipped ambient shadow matching full silhouette
-  const dropShadowCss = isLight
-    ? 'drop-shadow(0 12px 24px rgba(15, 23, 42, 0.16))'
-    : 'drop-shadow(0 14px 26px rgba(0, 0, 0, 0.44))';
+  // LAYER 4: Soft unclipped ambient shadow matching full silhouette.
+  // Notch: a separate, *static* blurred copy of the notch path sits under the glass. A CSS
+  // `filter: drop-shadow()` on the container would have to re-render the whole subtree
+  // (including the animating WebGL visualizer) into an offscreen surface and re-blur it every
+  // frame, which drove the GPU process to 600-800 MB.
+  const notchShadow = isLight
+    ? { color: 'rgba(15, 23, 42, 0.16)', dy: 12, blur: 12 }
+    : { color: 'rgba(0, 0, 0, 0.44)', dy: 14, blur: 13 };
   const boxShadowCss = isLight
     ? '0 14px 32px -8px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(15, 23, 42, 0.08)'
     : '0 16px 36px -8px rgba(0, 0, 0, 0.42), 0 4px 12px -2px rgba(0, 0, 0, 0.22)';
@@ -341,17 +351,41 @@ export function DynamicIslandGlass({
       style={{
         width: targetOuterW,
         height,
-        ...(isNotchSilhouette ? { filter: dropShadowCss } : { boxShadow: boxShadowCss }),
+        ...(isNotchSilhouette ? null : { boxShadow: boxShadowCss }),
         borderRadius: isNotchSilhouette ? 0 : radius,
         willChange: 'width, height, transform',
       }}
       className="relative select-none"
     >
+      {isNotchSilhouette && (
+        <svg
+          ref={shadowSvgRef}
+          aria-hidden
+          viewBox={`0 0 ${targetOuterW} ${height}`}
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+          style={{
+            transform: `translateY(${notchShadow.dy}px)`,
+            filter: `blur(${notchShadow.blur}px)`,
+          }}
+        >
+          <path
+            ref={shadowPathRef}
+            d={buildNotchPaths(width, height, radius, NOTCH_EAR_PX).fillPath}
+            fill={notchShadow.color}
+          />
+        </svg>
+      )}
+
       {/* Unified Continuous Liquid Glass Surface (Main Body + Left/Right Curved Edges as ONE element) */}
       <div
         ref={clipContainerRef}
         style={{
           ...resolved.containerStyle,
+          // The overlay window is transparent: WebView2 cannot see the desktop behind it, so a
+          // backdrop blur here only re-blurs our own (mostly empty) pixels every frame while the
+          // visualizer animates. The tinted glass fill still gives the frosted look.
+          ...(isDesktopOverlay ? { backdropFilter: 'none', WebkitBackdropFilter: 'none' } : null),
           width: '100%',
           height: '100%',
           borderRadius: isNotchSilhouette ? 0 : radius,

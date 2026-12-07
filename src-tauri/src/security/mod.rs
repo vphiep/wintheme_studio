@@ -83,6 +83,10 @@ pub const ALLOWED_HKCU_WRITES: &[(&str, &str)] = &[
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel",
         "{5399E694-6CE5-4D6C-8FCE-1D8870FDCCA0}",
     ),
+    (
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        "WinTheme Studio",
+    ),
 ];
 
 const FORBIDDEN_EXTENSIONS: &[&str] = &[
@@ -159,6 +163,11 @@ mod tests {
 
     #[test]
     fn blocks_non_allowlisted_registry_writes() {
+        ensure_hkcu_allowlisted(
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            "WinTheme Studio",
+        )
+        .unwrap();
         let err = ensure_hkcu_allowlisted(
             r"Software\Microsoft\Windows\CurrentVersion\Run",
             "AutorunPayload",

@@ -28,7 +28,7 @@ export function GlassReflection({
         opacity: active ? 0.14 + mid * 0.12 : hovered ? 0.16 : 0.09,
       }}
       transition={{ duration: reducedMotion ? 0.08 : 0.32, ease: 'easeOut' }}
-      className="pointer-events-none absolute inset-0 z-0"
+      className="pointer-events-none absolute -inset-x-[14%] inset-y-0 z-0"
       style={{
         borderRadius: 'inherit',
         background:

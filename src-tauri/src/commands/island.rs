@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use crate::errors::{AppError, AppResult};
 use crate::events::emit_workspace_updated;
@@ -163,13 +163,11 @@ pub async fn open_studio_section(
     section: String,
     tab: Option<String>,
 ) -> AppResult<()> {
-    let reused = crate::show_or_recreate_main_window_at(&app, Some(&section), tab.as_deref());
-    if reused {
-        let _ = app.emit("studio:navigate", section);
-        if let Some(t) = tab {
-            let _ = app.emit("studio:island-tab", t);
-        }
-    }
+    crate::windows::lifecycle::WindowLifecycleManager::show_or_recreate_main_window_at(
+        &app,
+        Some(&section),
+        tab.as_deref(),
+    );
     Ok(())
 }
 

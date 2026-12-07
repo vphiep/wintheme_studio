@@ -200,3 +200,20 @@ test('MediaTypeClassifier honors manual overrides and builds stable override key
   assert.equal(overridden.type, 'music');
   assert.equal(overridden.isManualOverride, true);
 });
+
+test('MediaTypeClassifier detects YouTube/browser video from SMTC PlaybackType=video with finite seekable duration', () => {
+  const youtubeSmtc = classifyMediaSession(
+    baseMedia({
+      source_app_id: 'chrome.exe',
+      source_app_name: 'Google Chrome',
+      playback_type_hint: 'video',
+      title: 'Địa Ngục Trần Gian (Thaz...) - Official MV',
+      artist: 'Music Channel',
+      album: '',
+      can_seek: true,
+      duration_seconds: 265,
+      duration_precise_seconds: 265,
+    })
+  );
+  assert.equal(youtubeSmtc.type, 'video');
+});

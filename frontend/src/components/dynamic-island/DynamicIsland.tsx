@@ -160,6 +160,7 @@ interface DynamicIslandProps {
   onSilhouetteChange?: (silhouette: ResolvedVisualSilhouette) => void;
   onDismissNotification?: (notificationId?: string | null) => void;
   onOpenFullLightingStudio?: () => void;
+  openQuickSettingsNonce?: number;
 }
 
 /**
@@ -199,6 +200,7 @@ function DynamicIslandView({
   onSilhouetteChange,
   onDismissNotification,
   onOpenFullLightingStudio,
+  openQuickSettingsNonce,
 }: DynamicIslandProps) {
   const { reducedMotion } = useMotionEngine();
   const { formatTime, locale, t } = useI18n();
@@ -216,6 +218,12 @@ function DynamicIslandView({
   const [pressed, setPressed] = useState(false);
   const { liked, toggleLiked } = useLikedTrack(state.media);
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  useEffect(() => {
+    if (openQuickSettingsNonce && openQuickSettingsNonce > 0) {
+      setQuickSettingsOpen(true);
+      dispatchMachine({ type: 'OPEN_QUICK_SETTINGS' });
+    }
+  }, [openQuickSettingsNonce]);
   const [musicViewMode, setMusicViewMode] = useState<MusicViewMode>(() => {
     const saved = window.localStorage.getItem(MUSIC_VIEW_STORAGE_KEY) as MusicViewMode | null;
     if (saved && MUSIC_VIEW_ORDER.includes(saved)) return saved;
@@ -380,10 +388,10 @@ function DynamicIslandView({
     }
     if (state.mode === 'compact') {
       if (silhouette === 'notch') {
-        if (state.media.has_session && classification.type === 'music') {
-          // Vinyl pill: spinning disc + title + timeline + transport.
+        if (state.media.has_session) {
+          // Compact active media pill in Notch: artwork/poster + scrolling title/artist + timeline + transport.
           return {
-            width: hoverExpandedVisual ? 400 : Math.max(368, idleW),
+            width: hoverExpandedVisual ? 408 : Math.max(376, idleW),
             height: 52,
             radius: 22,
           };
@@ -401,7 +409,7 @@ function DynamicIslandView({
               radius: 17,
             };
       }
-      if (state.media.has_session && classification.type === 'music') {
+      if (state.media.has_session) {
         return { width: 384, height: 56, radius: Math.min(configuredRadius, 28) };
       }
       return hoverExpandedVisual

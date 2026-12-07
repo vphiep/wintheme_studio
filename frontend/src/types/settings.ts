@@ -97,4 +97,9 @@ export interface AppPreferences {
   confirm_risky_operations: boolean;
   live_preview_enabled: boolean;
   third_party_warnings_enabled: boolean;
+  start_with_windows: boolean;
+  start_minimized: boolean;
+  minimize_to_tray: boolean;
+  close_to_tray: boolean;
+  show_tray_icon: boolean;
 }

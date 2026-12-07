@@ -18,6 +18,17 @@
     "livePreview": "Enable live Windows 11 desktop preview",
     "thirdPartyWarnings": "Warn on conflicting Windhawk / TranslucentTB hooks"
   },
+  "trayStartup": {
+    "title": "Startup & System Tray",
+    "subtitle": "Keep Dynamic Island active in the background with native Windows notification-area controls.",
+    "startWithWindows": "Start with Windows",
+    "startWithWindowsDesc": "Register per-user startup entry in Windows without requiring administrator privileges.",
+    "startMinimized": "Start minimized",
+    "startMinimizedDesc": "Start silently in the background without opening the main WinTheme Studio window.",
+    "minimizeToTray": "Minimize to System Tray",
+    "closeToTray": "Close to System Tray",
+    "showTrayIcon": "Show System Tray icon"
+  },
   "tools": {
     "title": "Third-Party Integration Probe",
     "detected": "DETECTED",

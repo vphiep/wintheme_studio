@@ -26,6 +26,7 @@ export function DynamicIslandOverlay() {
   const [darkMode, setDarkMode] = useState(true);
   const [accentHex, setAccentHex] = useState('#38BDF8');
   const [silhouette, setSilhouette] = useState<'notch' | 'dynamic_island'>('dynamic_island');
+  const [quickSettingsNonce, setQuickSettingsNonce] = useState(0);
   const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const lastPopoverRef = useRef<boolean | null>(null);
 
@@ -59,10 +60,14 @@ export function DynamicIslandOverlay() {
       setDarkMode(a.app_mode === 'dark');
       if (a.accent_color) setAccentHex(a.accent_color);
     });
+    void tauriClient.takePendingTrayQuickSettings().then((pending) => {
+      if (pending) setQuickSettingsNonce((n) => n + 1);
+    });
 
     let unlistenState: (() => void) | undefined;
     let unlistenWorkspace: (() => void) | undefined;
     let unlistenAppearance: (() => void) | undefined;
+    let unlistenTrayQuick: (() => void) | undefined;
 
     void listen<DynamicIslandState>('island:state-changed', (event) => {
       setIslandState(event.payload);
@@ -87,6 +92,13 @@ export function DynamicIslandOverlay() {
       unlistenAppearance = fn;
     });
 
+    void listen('tray:open-quick-settings', () => {
+      void tauriClient.takePendingTrayQuickSettings();
+      setQuickSettingsNonce((n) => n + 1);
+    }).then((fn) => {
+      unlistenTrayQuick = fn;
+    });
+
     const onStorage = (ev: StorageEvent) => {
       if (ev.key === 'wintheme.workspace.v1' && ev.newValue) {
         try {
@@ -103,6 +115,7 @@ export function DynamicIslandOverlay() {
       unlistenState?.();
       unlistenWorkspace?.();
       unlistenAppearance?.();
+      unlistenTrayQuick?.();
       window.removeEventListener('storage', onStorage);
     };
   }, []);
@@ -138,6 +151,7 @@ export function DynamicIslandOverlay() {
                 lighting={lighting}
                 accentHex={accentHex}
                 darkMode={darkMode}
+                openQuickSettingsNonce={quickSettingsNonce}
                 tone={darkMode ? 'dark' : 'light'}
                 isDesktopOverlay
                 dismissOnOutsideClick

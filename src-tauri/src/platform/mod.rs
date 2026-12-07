@@ -5,6 +5,7 @@ pub mod displays;
 pub mod media_session;
 pub mod osd_watcher;
 pub mod registry;
+pub mod startup;
 pub mod system_extras;
 pub mod system_status;
 pub mod telemetry;
