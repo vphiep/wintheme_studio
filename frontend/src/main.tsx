@@ -26,12 +26,6 @@ const Root =
           default: m.ScreenLightRoot,
         }))
       )
-    : windowMode === 'desktop-shell'
-    ? lazy(() =>
-        import('./components/desktop/DesktopShellRoot').then((m) => ({
-          default: m.DesktopShellRoot,
-        }))
-      )
     : lazy(() => import('./App').then((m) => ({ default: m.App })));
 
 createRoot(document.getElementById('root')!).render(

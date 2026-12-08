@@ -1,198 +1,296 @@
-import { useEffect, useState } from 'react';
-import { Save } from 'lucide-react';
-import { GlassCard } from '../components/GlassCard';
-import { LiveThemePreview } from '../components/LiveThemePreview';
-import { StatusBadge } from '../components/StatusBadge';
+import { RotateCcw } from 'lucide-react';
+import { useLiquidGlass } from '../design-system/liquid-glass';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
-import type { ThemeMode } from '../types/theme';
+import type { GlassMaterialVariant, IslandAppearanceMode } from '../types/liquidGlass';
+import {
+  StudioButton,
+  StudioPageHeader,
+  StudioRow,
+  StudioSection,
+  StudioSelect,
+  StudioSlider,
+  StudioToggle,
+} from '../components/studio/StudioPrimitives';
+import { IslandGlassMaterialPanel } from '../components/dynamic-island/IslandGlassMaterialPanel';
+import { EntranceAnimationPanel } from '../components/dynamic-island/EntranceAnimationPanel';
 
-const ACCENT_PRESETS = ['#00E5FF', '#60A5FA', '#38BDF8', '#A78BFA', '#10B981', '#F43F5E', '#0078D4'];
+const APPEARANCE_MODES: IslandAppearanceMode[] = ['notch', 'dynamic_island', 'adaptive'];
+const MATERIAL_VARIANTS: Array<{ value: GlassMaterialVariant; label: string }> = [
+  { value: 'regular', label: 'Regular Glass' },
+  { value: 'thin', label: 'Thin Glass' },
+  { value: 'ultra-thin', label: 'Ultra Thin Glass' },
+  { value: 'thick', label: 'Thick Glass' },
+  { value: 'dark', label: 'Dark Glass' },
+  { value: 'light', label: 'Light Glass' },
+];
 
 export function AppearancePage() {
   const { t } = useI18n();
+  const islandState = useAppStore((s) => s.islandState);
+  const workspace = useAppStore((s) => s.workspace);
   const appearance = useAppStore((s) => s.appearance);
-  const updateAppearance = useAppStore((s) => s.updateAppearance);
+  const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
+  const setThemeMode = useAppStore((s) => s.setThemeMode);
+  const { theme: glassTheme, setTheme: setGlassTheme, resetTheme: resetGlassTheme } = useLiquidGlass();
 
-  const [appMode, setAppMode] = useState<ThemeMode>(appearance?.app_mode ?? 'dark');
-  const [systemMode, setSystemMode] = useState<ThemeMode>(appearance?.system_mode ?? 'dark');
-  const [accent, setAccent] = useState(appearance?.accent_color ?? '#00E5FF');
-  const [transparency, setTransparency] = useState(appearance?.transparency_enabled ?? true);
-  const [colorTitlebars, setColorTitlebars] = useState(appearance?.colorize_titlebars ?? false);
-  const [colorTaskbar, setColorTaskbar] = useState(appearance?.colorize_taskbar ?? false);
+  if (!islandState) return null;
+  const cfg = islandState.config;
+  const darkMode = (appearance?.app_mode ?? 'dark') === 'dark';
 
-  useEffect(() => {
-    if (!appearance) return;
-    setAppMode(appearance.app_mode);
-    setSystemMode(appearance.system_mode);
-    setAccent(appearance.accent_color);
-    setTransparency(appearance.transparency_enabled);
-    setColorTitlebars(appearance.colorize_titlebars);
-    setColorTaskbar(appearance.colorize_taskbar);
-  }, [appearance]);
-
-  const previewState = appearance
-    ? {
-        ...appearance,
-        app_mode: appMode,
-        system_mode: systemMode,
-        accent_color: accent,
-        transparency_enabled: transparency,
-        colorize_titlebars: colorTitlebars,
-        colorize_taskbar: colorTaskbar,
-      }
-    : null;
+  const resetDimensions = () => {
+    void updateIslandConfig({
+      ...cfg,
+      idle_width: 264,
+      idle_height: 40,
+      expanded_width: 476,
+      expanded_height: 316,
+      corner_radius: 26,
+      top_offset_px: 12,
+      animation_speed: 1.0,
+    });
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">
-            {t('settings:appearance.title')}
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-400">
-            {t('settings:appearance.subtitle')}
-          </p>
-        </div>
+      <StudioPageHeader
+        title={t('studio:appearance.title')}
+        description={t('studio:appearance.subtitle')}
+      />
 
-        <button
-          onClick={() =>
-            void updateAppearance({
-              app_mode: appMode,
-              system_mode: systemMode,
-              accent_color: accent,
-              transparency_enabled: transparency,
-              colorize_titlebars: colorTitlebars,
-              colorize_taskbar: colorTaskbar,
-            })
+      {/* Notch / Dynamic Island Appearance Mode */}
+      <StudioSection
+        title={t('dynamic-island:appearance.title')}
+        description={t('dynamic-island:appearance.subtitle')}
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {APPEARANCE_MODES.map((modeOption) => {
+            const active = (cfg.appearance_mode ?? 'adaptive') === modeOption;
+            return (
+              <button
+                key={modeOption}
+                type="button"
+                onClick={() =>
+                  void updateIslandConfig({ ...cfg, appearance_mode: modeOption })
+                }
+                className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition ${
+                  active
+                    ? 'border-white bg-[var(--surface-2)] text-white'
+                    : 'border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between">
+                  <span className="text-xs font-semibold text-white">
+                    {t(`dynamic-island:appearance.modes.${modeOption}`)}
+                  </span>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      active ? 'bg-white' : 'bg-[var(--surface-3)]'
+                    }`}
+                  />
+                </div>
+                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {t(`dynamic-island:appearance.modes.${modeOption}Desc`)}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </StudioSection>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Theme & Runtime Glass Settings */}
+        <StudioSection
+          title={t('studio:appearance.materialSection')}
+          description={t('studio:appearance.materialSectionDesc')}
+          right={
+            <StudioButton size="sm" variant="ghost" onClick={resetGlassTheme}>
+              <RotateCcw className="h-3 w-3" />
+              {t('common:actions.reset')}
+            </StudioButton>
           }
-          className="inline-flex items-center gap-2 rounded-lg bg-cyanaccent-500 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-cyanaccent-400"
         >
-          <Save className="h-3.5 w-3.5" />
-          {t('settings:appearance.apply')}
-        </button>
+          <div className="space-y-4">
+            <StudioToggle
+              checked={cfg.enabled}
+              onChange={(checked) =>
+                void updateIslandConfig({
+                  ...cfg,
+                  enabled: checked,
+                  overlay_window_open: checked ? cfg.overlay_window_open : false,
+                })
+              }
+              label={t('studio:appearance.enableRuntime')}
+              description={t('studio:appearance.enableRuntimeDesc')}
+            />
+
+            <StudioRow
+              label={t('studio:appearance.windowsTheme')}
+              description={t('studio:appearance.windowsThemeDesc')}
+              control={
+                <div className="flex rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => void setThemeMode('dark')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      darkMode ? 'bg-[var(--active-bg)] text-white' : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {t('common:desktop.darkMode')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void setThemeMode('light')}
+                    className={`rounded-md px-2.5 py-1 font-medium transition ${
+                      !darkMode ? 'bg-[var(--active-bg)] text-white' : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {t('common:desktop.lightMode')}
+                  </button>
+                </div>
+              }
+            />
+
+            <StudioRow
+              label={t('dynamic-island:placement.material')}
+              control={
+                <div className="w-44">
+                  <StudioSelect
+                    value={cfg.material}
+                    onChange={(e) =>
+                      void updateIslandConfig({
+                        ...cfg,
+                        material: e.target.value as GlassMaterialVariant,
+                      })
+                    }
+                  >
+                    {MATERIAL_VARIANTS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </StudioSelect>
+                </div>
+              }
+            />
+
+            <StudioRow
+              label={t('settings:liquidGlass.qualityLabel')}
+              control={
+                <div className="w-44">
+                  <StudioSelect
+                    value={glassTheme.performanceQuality}
+                    onChange={(e) =>
+                      setGlassTheme({
+                        performanceQuality: e.target.value as typeof glassTheme.performanceQuality,
+                      })
+                    }
+                  >
+                    <option value="low">{t('lighting:quality.low')}</option>
+                    <option value="balanced">{t('lighting:quality.balanced')}</option>
+                    <option value="high">{t('lighting:quality.high')}</option>
+                    <option value="ultra">{t('lighting:quality.ultra')}</option>
+                  </StudioSelect>
+                </div>
+              }
+            />
+
+            <StudioSlider
+              label={t('settings:liquidGlass.opacity')}
+              valueLabel={`${Math.round(glassTheme.materialIntensity * 100)}%`}
+              min={0.5}
+              max={1.6}
+              step={0.05}
+              value={glassTheme.materialIntensity}
+              onChange={(v) => setGlassTheme({ materialIntensity: v })}
+            />
+          </div>
+        </StudioSection>
+
+        {/* Dimensions & Animation Speed */}
+        <StudioSection
+          title={t('dynamic-island:behavior.geometryTitle')}
+          description={t('studio:appearance.geometryDesc')}
+          right={
+            <StudioButton size="sm" variant="ghost" onClick={resetDimensions}>
+              <RotateCcw className="h-3 w-3" />
+              {t('common:actions.reset')}
+            </StudioButton>
+          }
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <StudioSlider
+              label={t('dynamic-island:behavior.idleWidth')}
+              valueLabel={`${cfg.idle_width ?? 264} px`}
+              min={180}
+              max={360}
+              step={4}
+              value={cfg.idle_width ?? 264}
+              onChange={(v) => void updateIslandConfig({ ...cfg, idle_width: v })}
+            />
+            <StudioSlider
+              label={t('dynamic-island:behavior.idleHeight')}
+              valueLabel={`${cfg.idle_height ?? 42} px`}
+              min={32}
+              max={58}
+              step={2}
+              value={cfg.idle_height ?? 42}
+              onChange={(v) => void updateIslandConfig({ ...cfg, idle_height: v })}
+            />
+            <StudioSlider
+              label={t('dynamic-island:behavior.expandedWidth')}
+              valueLabel={`${cfg.expanded_width ?? 476} px`}
+              min={380}
+              max={560}
+              step={4}
+              value={cfg.expanded_width ?? 476}
+              onChange={(v) => void updateIslandConfig({ ...cfg, expanded_width: v })}
+            />
+            <StudioSlider
+              label={t('dynamic-island:behavior.expandedHeight')}
+              valueLabel={`${cfg.expanded_height ?? 316} px`}
+              min={240}
+              max={400}
+              step={4}
+              value={cfg.expanded_height ?? 316}
+              onChange={(v) => void updateIslandConfig({ ...cfg, expanded_height: v })}
+            />
+            <StudioSlider
+              label={t('dynamic-island:behavior.cornerRadius')}
+              valueLabel={`${cfg.corner_radius ?? 26} px`}
+              min={16}
+              max={40}
+              step={2}
+              value={cfg.corner_radius ?? 26}
+              onChange={(v) => void updateIslandConfig({ ...cfg, corner_radius: v })}
+            />
+            <StudioSlider
+              label={t('dynamic-island:behavior.animationSpeed')}
+              valueLabel={`${(cfg.animation_speed ?? 1).toFixed(2)}×`}
+              min={0.5}
+              max={2.0}
+              step={0.05}
+              value={cfg.animation_speed ?? 1}
+              onChange={(v) => void updateIslandConfig({ ...cfg, animation_speed: v })}
+            />
+          </div>
+        </StudioSection>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <GlassCard className="space-y-5 p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">
-              {t('settings:appearance.controlsTitle')}
-            </h2>
-            <StatusBadge tone="native" label="DWM + PERSONALIZE" />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="mb-1.5 block text-xs text-slate-400">
-                {t('settings:appearance.defaultAppMode')}
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(['dark', 'light'] as ThemeMode[]).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setAppMode(m)}
-                    className={`rounded-lg border py-2 text-xs font-medium ${
-                      appMode === m
-                        ? 'border-cyanaccent-500/50 bg-cyanaccent-500/15 text-cyanaccent-400'
-                        : 'border-white/10 bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    {t(`settings:appearance.${m}`)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs text-slate-400">
-                {t('settings:appearance.systemMode')}
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(['dark', 'light'] as ThemeMode[]).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setSystemMode(m)}
-                    className={`rounded-lg border py-2 text-xs font-medium ${
-                      systemMode === m
-                        ? 'border-cyanaccent-500/50 bg-cyanaccent-500/15 text-cyanaccent-400'
-                        : 'border-white/10 bg-white/5 text-slate-300'
-                    }`}
-                  >
-                    {t(`settings:appearance.${m}`)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-2 block text-xs text-slate-400">
-              {t('settings:appearance.accentColor')}
-            </label>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {ACCENT_PRESETS.map((hex) => (
-                <button
-                  key={hex}
-                  onClick={() => setAccent(hex)}
-                  aria-label={`${t('settings:appearance.accentColor')} ${hex}`}
-                  className={`h-7 w-7 rounded-lg border transition ${
-                    accent.toUpperCase() === hex
-                      ? 'scale-110 border-white ring-2 ring-cyanaccent-400/50'
-                      : 'border-white/20 hover:scale-105'
-                  }`}
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
-              <input
-                type="text"
-                value={accent}
-                onChange={(e) => setAccent(e.target.value)}
-                className="w-24 rounded-lg border border-white/10 bg-obsidian-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            {[
-              {
-                label: t('settings:appearance.enableTransparency'),
-                checked: transparency,
-                onChange: setTransparency,
-              },
-              {
-                label: t('settings:appearance.colorizeTitlebars'),
-                checked: colorTitlebars,
-                onChange: setColorTitlebars,
-              },
-              {
-                label: t('settings:appearance.colorizeTaskbar'),
-                checked: colorTaskbar,
-                onChange: setColorTaskbar,
-              },
-            ].map((toggle) => (
-              <label
-                key={toggle.label}
-                className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-obsidian-950/60 px-3.5 py-2.5 text-xs"
-              >
-                <span className="text-slate-200">{toggle.label}</span>
-                <input
-                  type="checkbox"
-                  checked={toggle.checked}
-                  onChange={(e) => toggle.onChange(e.target.checked)}
-                  className="h-4 w-4 accent-cyanaccent-500"
-                />
-              </label>
-            ))}
-          </div>
-        </GlassCard>
-
-        <GlassCard className="p-5">
-          <h2 className="mb-3 text-sm font-semibold text-white">
-            {t('settings:appearance.livePreviewTitle')}
-          </h2>
-          {previewState && <LiveThemePreview appearance={previewState} />}
-        </GlassCard>
+      {/* Liquid Glass optics (incl. live desktop lensing) and entrance animations. Entrance
+          previews replay on the real overlay island via ISLAND_REPLAY_ENTRANCE_EVENT. */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <IslandGlassMaterialPanel
+          config={cfg}
+          onChange={(next) => void updateIslandConfig(next)}
+        />
+        <EntranceAnimationPanel
+          config={cfg}
+          lighting={workspace?.lighting}
+          state={islandState}
+          onChange={(next) => void updateIslandConfig(next)}
+          onPreview={() => undefined}
+        />
       </div>
     </div>
   );

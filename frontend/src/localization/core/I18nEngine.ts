@@ -3,12 +3,14 @@ import settingsEn from '../locales/en-US/settings.json' with { type: 'json' };
 import dynamicIslandEn from '../locales/en-US/dynamic-island.json' with { type: 'json' };
 import mediaEn from '../locales/en-US/media.json' with { type: 'json' };
 import lightingEn from '../locales/en-US/lighting.json' with { type: 'json' };
+import studioEn from '../locales/en-US/studio.json' with { type: 'json' };
 
 import commonVi from '../locales/vi-VN/common.json' with { type: 'json' };
 import settingsVi from '../locales/vi-VN/settings.json' with { type: 'json' };
 import dynamicIslandVi from '../locales/vi-VN/dynamic-island.json' with { type: 'json' };
 import mediaVi from '../locales/vi-VN/media.json' with { type: 'json' };
 import lightingVi from '../locales/vi-VN/lighting.json' with { type: 'json' };
+import studioVi from '../locales/vi-VN/studio.json' with { type: 'json' };
 
 import type {
   LocaleBundle,
@@ -25,6 +27,7 @@ export const LOCALE_BUNDLES: Record<SupportedLocale, LocaleBundle> = {
     'dynamic-island': dynamicIslandEn,
     media: mediaEn,
     lighting: lightingEn,
+    studio: studioEn,
   },
   'vi-VN': {
     common: commonVi,
@@ -32,6 +35,7 @@ export const LOCALE_BUNDLES: Record<SupportedLocale, LocaleBundle> = {
     'dynamic-island': dynamicIslandVi,
     media: mediaVi,
     lighting: lightingVi,
+    studio: studioVi,
   },
 };
 

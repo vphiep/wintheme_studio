@@ -64,6 +64,9 @@
     "title": "Studio Ánh sáng",
     "tooltip": "Cài đặt nhanh Studio Ánh sáng",
     "audioReactive": "Nhạy theo Nhạc",
+    "sensitivity": "Độ nhạy Âm thanh",
+    "bassGain": "Tăng cường Bass",
+    "frameRate": "Tần số Quét (FPS)",
     "openFullStudio": "Mở Studio Ánh sáng đầy đủ",
     "reset": "Khôi phục mặc định",
     "tabs": {

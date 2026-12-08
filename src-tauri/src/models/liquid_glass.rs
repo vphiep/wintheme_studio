@@ -83,6 +83,14 @@ pub struct DynamicIslandConfig {
     pub auto_activity_switching: bool,
     #[serde(default = "default_media_presentation")]
     pub default_media_presentation: String,
+    #[serde(default)]
+    pub follow_active_monitor: bool,
+    #[serde(default = "default_true")]
+    pub global_hotkey_enabled: bool,
+    #[serde(default = "default_hotkey_shortcut")]
+    pub global_hotkey_shortcut: String,
+    #[serde(default = "default_hotkey_action")]
+    pub global_hotkey_action: String,
     /// Shared Liquid Glass optical material consumed by BOTH the Notch and Dynamic Island.
     #[serde(default)]
     pub glass_material: IslandGlassMaterial,
@@ -206,6 +214,14 @@ fn default_media_presentation() -> String {
     "compact_pill".into()
 }
 
+fn default_hotkey_shortcut() -> String {
+    "alt+shift+i".into()
+}
+
+fn default_hotkey_action() -> String {
+    "toggle_expand".into()
+}
+
 impl Default for DynamicIslandConfig {
     fn default() -> Self {
         Self {
@@ -235,6 +251,10 @@ impl Default for DynamicIslandConfig {
             default_media_presentation: "compact_pill".into(),
             glass_material: IslandGlassMaterial::default(),
             entrance_animation: IslandEntranceAnimation::default(),
+            follow_active_monitor: false,
+            global_hotkey_enabled: true,
+            global_hotkey_shortcut: default_hotkey_shortcut(),
+            global_hotkey_action: default_hotkey_action(),
         }
     }
 }
@@ -576,6 +596,31 @@ pub struct LightingStudioConfig {
     pub highlight_intensity: f32,
 }
 
+impl LightingStudioConfig {
+    /// Returns a copy with the top-level fields in `patch` applied (same semantics as the
+    /// frontend's `{ ...lighting, ...patch }`). Unknown keys and wrongly typed values are
+    /// rejected instead of being silently dropped.
+    pub fn with_patch(&self, patch: &serde_json::Value) -> crate::errors::AppResult<Self> {
+        use crate::errors::AppError;
+
+        let Some(fields) = patch.as_object() else {
+            return Err(AppError::Validation("Lighting patch must be a JSON object".into()));
+        };
+        let mut merged = serde_json::to_value(self)?;
+        let target = merged
+            .as_object_mut()
+            .ok_or_else(|| AppError::Internal("LightingStudioConfig is not an object".into()))?;
+        for (key, value) in fields {
+            if !target.contains_key(key) {
+                return Err(AppError::Validation(format!("Unknown lighting field: {key}")));
+            }
+            target.insert(key.clone(), value.clone());
+        }
+        serde_json::from_value(merged)
+            .map_err(|e| AppError::Validation(format!("Invalid lighting patch: {e}")))
+    }
+}
+
 impl Default for LightingStudioConfig {
     fn default() -> Self {
         Self {
@@ -692,104 +737,10 @@ impl Default for DynamicIslandState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DockShortcutItem {
-    pub id: String,
-    pub label: String,
-    pub target: String,
-    pub accent: String,
-    pub icon_key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DockConfig {
-    pub enabled: bool,
-    pub material: GlassMaterialVariant,
-    pub position: String,
-    pub icon_size: u32,
-    pub icon_spacing: u32,
-    pub magnification_scale: f32,
-    pub auto_hide: bool,
-    pub monitor_index: usize,
-    #[serde(default = "default_dock_shortcuts")]
-    pub shortcuts: Vec<DockShortcutItem>,
-}
-
-fn default_dock_shortcuts() -> Vec<DockShortcutItem> {
-    vec![
-        DockShortcutItem {
-            id: "explorer".into(),
-            label: "Explorer".into(),
-            target: "explorer.exe".into(),
-            accent: "#38BDF8".into(),
-            icon_key: "folder".into(),
-        },
-        DockShortcutItem {
-            id: "terminal".into(),
-            label: "Terminal".into(),
-            target: "wt.exe".into(),
-            accent: "#34D399".into(),
-            icon_key: "terminal".into(),
-        },
-        DockShortcutItem {
-            id: "notepad".into(),
-            label: "Notes".into(),
-            target: "notepad.exe".into(),
-            accent: "#FBBF24".into(),
-            icon_key: "notes".into(),
-        },
-        DockShortcutItem {
-            id: "settings".into(),
-            label: "Settings".into(),
-            target: "ms-settings:".into(),
-            accent: "#60A5FA".into(),
-            icon_key: "settings".into(),
-        },
-        DockShortcutItem {
-            id: "taskmgr".into(),
-            label: "Activity".into(),
-            target: "taskmgr.exe".into(),
-            accent: "#A78BFA".into(),
-            icon_key: "activity".into(),
-        },
-    ]
-}
-
-impl Default for DockConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            material: GlassMaterialVariant::Thin,
-            position: "bottom".into(),
-            icon_size: 46,
-            icon_spacing: 10,
-            magnification_scale: 1.45,
-            auto_hide: false,
-            monitor_index: 0,
-            shortcuts: default_dock_shortcuts(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WidgetLayoutItem {
-    pub id: String,
-    pub kind: String,
-    pub title: String,
-    pub enabled: bool,
-    pub material: GlassMaterialVariant,
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiquidGlassWorkspace {
     pub active_material: GlassMaterialVariant,
     pub adaptive_wallpaper_tint: bool,
     pub island: DynamicIslandConfig,
-    pub dock: DockConfig,
-    pub widgets: Vec<WidgetLayoutItem>,
     #[serde(default)]
     pub lighting: LightingStudioConfig,
 }
@@ -800,44 +751,34 @@ impl Default for LiquidGlassWorkspace {
             active_material: GlassMaterialVariant::Regular,
             adaptive_wallpaper_tint: true,
             island: DynamicIslandConfig::default(),
-            dock: DockConfig::default(),
             lighting: LightingStudioConfig::default(),
-            widgets: vec![
-                WidgetLayoutItem {
-                    id: "widget-clock".into(),
-                    kind: "clock".into(),
-                    title: "Clock".into(),
-                    enabled: true,
-                    material: GlassMaterialVariant::Thin,
-                    x: 32,
-                    y: 78,
-                    width: 270,
-                    height: 152,
-                },
-                WidgetLayoutItem {
-                    id: "widget-calendar".into(),
-                    kind: "calendar".into(),
-                    title: "Calendar".into(),
-                    enabled: true,
-                    material: GlassMaterialVariant::Regular,
-                    x: 32,
-                    y: 250,
-                    width: 270,
-                    height: 244,
-                },
-                WidgetLayoutItem {
-                    id: "widget-system".into(),
-                    kind: "system".into(),
-                    title: "System Monitor".into(),
-                    enabled: true,
-                    material: GlassMaterialVariant::Regular,
-                    x: 322,
-                    y: 78,
-                    width: 288,
-                    height: 176,
-                },
-            ],
         }
+    }
+}
+
+#[cfg(test)]
+mod lighting_patch_tests {
+    use super::{LightingStudioConfig, VisualizerMode};
+    use serde_json::json;
+
+    #[test]
+    fn applies_only_the_patched_fields() {
+        let base = LightingStudioConfig::default();
+        let next = base
+            .with_patch(&json!({ "mode": "wave", "glow_intensity": 0.4 }))
+            .unwrap();
+        assert_eq!(next.mode, VisualizerMode::Wave);
+        assert!((next.glow_intensity - 0.4).abs() < f32::EPSILON);
+        assert_eq!(next.primary_color, base.primary_color);
+        assert_eq!(next.audio_reactivity_enabled, base.audio_reactivity_enabled);
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_bad_types() {
+        let base = LightingStudioConfig::default();
+        assert!(base.with_patch(&json!({ "label": "Aurora" })).is_err());
+        assert!(base.with_patch(&json!({ "glow_intensity": "bright" })).is_err());
+        assert!(base.with_patch(&json!(["mode"])).is_err());
     }
 }
 
@@ -901,6 +842,10 @@ mod tests {
         assert!(parsed.enable_hover_expansion);
         assert!(parsed.auto_activity_switching);
         assert_eq!(parsed.notification_duration_ms, 4500);
+        assert!(!parsed.follow_active_monitor);
+        assert!(parsed.global_hotkey_enabled);
+        assert_eq!(parsed.global_hotkey_shortcut, "alt+shift+i");
+        assert_eq!(parsed.global_hotkey_action, "toggle_expand");
 
         let default_state = DynamicIslandState::default();
         assert!(default_state.notification_queue.is_empty());

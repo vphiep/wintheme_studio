@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Code2,
@@ -53,6 +53,10 @@ export function NotchClipboardView({
   const { clipboardItems, syncSystemClipboard, copyItemBack, clearClipboard } = useNotchUtilities();
   const [filter, setFilter] = useState<ClipboardCategory>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void syncSystemClipboard();
+  }, [syncSystemClipboard]);
 
   const visibleItems =
     filter === 'all'
@@ -167,17 +171,30 @@ export function NotchClipboardView({
                   <span className="opacity-80">{isCopied ? '✓' : item.timestampLabel}</span>
                 </div>
 
-                <div className="flex flex-1 flex-col justify-between p-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10">
-                      {isCopied ? <Check className="h-4 w-4 text-emerald-400" /> : renderIcon(item)}
+                <div className="flex flex-1 flex-col justify-between p-2">
+                  {item.imageDataUrl ? (
+                    <div className="relative flex flex-1 flex-col justify-between gap-1">
+                      <img
+                        src={item.imageDataUrl}
+                        alt={item.title}
+                        className="h-[58px] w-full rounded-lg bg-black/30 object-cover ring-1 ring-white/15"
+                      />
+                      <span className="truncate text-[9px] font-medium opacity-65">{item.meta}</span>
                     </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-[11px] font-bold leading-tight">{item.title}</p>
-                      <p className="mt-0.5 truncate text-[9.5px] opacity-60">{item.preview}</p>
-                    </div>
-                  </div>
-                  <span className="text-[9px] font-medium opacity-50">{item.meta}</span>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10">
+                          {isCopied ? <Check className="h-4 w-4 text-emerald-400" /> : renderIcon(item)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-[11px] font-bold leading-tight">{item.title}</p>
+                          <p className="mt-0.5 truncate text-[9.5px] opacity-60">{item.preview}</p>
+                        </div>
+                      </div>
+                      <span className="text-[9px] font-medium opacity-50">{item.meta}</span>
+                    </>
+                  )}
                 </div>
               </button>
             );

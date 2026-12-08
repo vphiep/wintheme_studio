@@ -627,6 +627,20 @@ function DynamicIslandView({
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
+      // Don't collapse while the user is typing into the island (todo, clipboard search…).
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'TEXTAREA' ||
+          (activeEl.tagName === 'INPUT' &&
+            !['range', 'checkbox', 'radio', 'button', 'submit'].includes(
+              (activeEl as HTMLInputElement).type.toLowerCase()
+            )))
+      ) {
+        bumpActivity();
+        return;
+      }
+      // Nor while the pointer still rests on it (hover events can be missed on the overlay).
       void isPointerOverIsland().then((over) => {
         if (cancelled) return;
         if (over) {
@@ -870,6 +884,13 @@ function DynamicIslandView({
     }
     dispatchMachine({ type: 'EXPAND_MEDIA' });
     onModeChange('media');
+  };
+
+  const handleToggleMic = () => {
+    bumpActivity();
+    const nextMic = !localMic;
+    setLocalMic(nextMic);
+    void tauriClient.setMicMute(!nextMic);
   };
 
   const telemetryWithLocalValues = {
@@ -1133,11 +1154,7 @@ function DynamicIslandView({
                       setLocalMuted(nextMute);
                       onToggleMute?.(nextMute);
                     }}
-                    onToggleMic={() => {
-                      const nextMic = !localMic;
-                      setLocalMic(nextMic);
-                      void tauriClient.setMicMute(!nextMic);
-                    }}
+                    onToggleMic={handleToggleMic}
                     onToggleThemeMode={onToggleThemeMode}
                     onSelectSession={onSelectSession}
                     onToggleQuickSettings={() => {
@@ -1189,9 +1206,11 @@ function DynamicIslandView({
           open={quickSettingsOpen}
           audioReactivityEnabled={lighting.audio_reactivity_enabled}
           visualizerMode={lighting.mode}
+          lighting={lighting}
           onChangeVisualizerMode={
             onChangeLighting ? (mode) => onChangeLighting({ mode }) : undefined
           }
+          onChangeLighting={onChangeLighting}
           telemetry={telemetryWithLocalValues}
           media={state.media}
           darkMode={darkMode}
@@ -1201,6 +1220,7 @@ function DynamicIslandView({
             setLocalMuted(nextMute);
             onToggleMute?.(nextMute);
           }}
+          onToggleMic={handleToggleMic}
           onSetBrightness={handleBrightnessChange}
           onMediaAction={onMediaAction}
           onToggleThemeMode={onToggleThemeMode}

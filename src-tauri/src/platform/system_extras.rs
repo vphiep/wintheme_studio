@@ -35,45 +35,6 @@ pub fn audio_devices() -> AudioDevices {
     AudioDevices { output: None, input: None }
 }
 
-/// Lower-case executable names (deduplicated, sorted) of running processes.
-#[cfg(target_os = "windows")]
-pub fn running_processes() -> Vec<String> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-
-    let mut names = std::collections::BTreeSet::new();
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return Vec::new();
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        if Process32FirstW(snapshot, &mut entry).is_ok() {
-            loop {
-                let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
-                if !name.is_empty() {
-                    names.insert(name);
-                }
-                if Process32NextW(snapshot, &mut entry).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snapshot);
-    }
-    names.into_iter().collect()
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn running_processes() -> Vec<String> {
-    Vec::new()
-}
-
 /// Opens (or closes) a borderless, always-on-top warm-white window that covers the monitor the
 /// island lives on — a real "flashlight" for video calls in the dark.
 pub fn set_screen_light(app: &AppHandle, on: bool) -> Result<bool, String> {
@@ -132,10 +93,8 @@ pub fn set_screen_light(app: &AppHandle, on: bool) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn reads_devices_and_processes() {
+    fn reads_audio_devices() {
         let devices = super::audio_devices();
-        let procs = super::running_processes();
-        println!("devices: {devices:?}; {} processes, explorer: {}", procs.len(), procs.contains(&"explorer.exe".to_string()));
-        assert!(!procs.is_empty());
+        println!("devices: {devices:?}");
     }
 }

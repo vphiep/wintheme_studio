@@ -64,6 +64,9 @@
     "title": "Lighting Studio",
     "tooltip": "Lighting Studio Quick Settings",
     "audioReactive": "Audio Reactive",
+    "sensitivity": "Audio Sensitivity",
+    "bassGain": "Bass Boost",
+    "frameRate": "Visualizer Rate",
     "openFullStudio": "Open Full Lighting Studio",
     "reset": "Reset to Default",
     "tabs": {

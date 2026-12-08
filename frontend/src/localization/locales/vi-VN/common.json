@@ -2,96 +2,46 @@
   "appName": "WinTheme Studio",
   "initializing": "Đang khởi tạo WinTheme Studio...",
   "nav": {
-    "dashboard": "Tổng quan",
-    "liquidGlass": "Liquid Glass",
-    "glassPlayground": "Xưởng Glass",
+    "home": "Trang chủ",
+    "appearance": "Giao diện",
+    "lighting": "Studio Ánh sáng",
+    "media": "Media",
+    "behavior": "Hành vi",
+    "preferences": "Cài đặt",
     "dynamicIsland": "Dynamic Island",
-    "animations": "Hiệu ứng Spring",
-    "themes": "Kho Giao diện",
-    "taskbar": "Thanh tác vụ",
-    "startMenu": "Start Menu",
-    "appearance": "Giao diện Windows",
-    "wallpapers": "Hình nền",
-    "icons": "Biểu tượng",
     "settings": "Cài đặt"
   },
   "titleBar": {
     "nativeWin32": "NATIVE WIN32",
     "uiPreview": "XEM TRƯỚC UI",
-    "safeGuard": "Bảo vệ Registry An toàn",
+    "islandActive": "Đang bật",
+    "islandHidden": "Đang ẩn",
     "minimize": "Thu nhỏ",
     "maximize": "Phóng to",
     "close": "Đóng"
   },
   "sidebar": {
     "windowsBuild": "Windows Build {{build}}",
-    "safeScope": "Phạm vi An toàn HKCU + Theme",
-    "detecting": "Đang nhận diện HĐH..."
+    "safeScope": "Chỉ HKCU, không cần quyền admin"
   },
   "actions": {
-    "apply": "Áp dụng",
-    "applyChanges": "Áp dụng thay đổi",
     "back": "Quay lại",
     "cancel": "Hủy",
     "close": "Đóng",
     "reset": "Đặt lại",
-    "resetDefault": "Khôi phục mặc định",
-    "restore": "Khôi phục",
     "save": "Lưu",
     "preview": "Xem trước",
     "active": "ĐANG DÙNG",
     "enabled": "Đang bật",
     "disabled": "Đang tắt",
-    "live": "Trực tiếp",
-    "exit": "Thoát",
-    "restart": "Khởi động lại"
+    "live": "Trực tiếp"
   },
   "desktop": {
-    "desktopOne": "Màn hình 1",
-    "apps": "Ứng dụng",
-    "launcherPlaceholder": "Tìm kiếm ứng dụng trong Windows Start Menu...",
-    "quickMenu": "Menu nhanh",
-    "quickMenuTitle": "Menu nhanh WinTheme Studio",
     "controlCenter": "Trung tâm điều khiển",
-    "hybridSubtitle": "Windows 11 Hybrid",
     "wifi": "Wi-Fi",
     "bluetooth": "Bluetooth",
-    "nightLight": "Ánh sáng ban đêm",
-    "settingsLink": "Cài đặt ↗",
     "darkMode": "Chế độ Tối",
     "lightMode": "Chế độ Sáng",
-    "nativeToggle": "Chuyển đổi hệ thống",
-    "systemSound": "Âm thanh hệ thống",
-    "muted": "Đã tắt tiếng",
-    "battery": "Pin {{percent}}%",
-    "displaySettings": "Cài đặt hiển thị ↗",
-    "toggleMute": "Bật/Tắt tiếng",
-    "notifications": "Thông báo",
-    "exitDesktop": "Thoát Liquid Glass Desktop",
-    "launchDesktop": "Mở Liquid Glass Desktop",
-    "appLauncher": "Trình khởi chạy ứng dụng",
-    "menuItems": {
-      "dashboard": "Tổng quan",
-      "desktop": "Tùy biến Desktop",
-      "themes": "Kho giao diện",
-      "widgets": "Quản lý Widget",
-      "island": "Cài đặt Dynamic Island",
-      "animations": "Cài đặt chuyển động",
-      "perf": "Theo dõi hiệu năng",
-      "settings": "Cài đặt chung",
-      "restartDesktop": "Khởi động lại desktop",
-      "exit": "Thoát"
-    }
-  },
-  "modal": {
-    "reviewTitle": "Xem lại Kế hoạch Áp dụng Giao diện",
-    "backupCreated": "Tự động tạo bản sao lưu khôi phục",
-    "targetChanges": "Các thay đổi hệ thống sẽ áp dụng",
-    "riskWarnings": "Ghi chú & cảnh báo tương thích",
-    "confirmApply": "Xác nhận & Áp dụng"
-  },
-  "widgets": {
-    "today": "Hôm nay {{day}}",
-    "power": "Pin"
+    "toggleMute": "Bật/Tắt tiếng"
   }
 }

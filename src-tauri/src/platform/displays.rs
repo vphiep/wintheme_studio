@@ -1,8 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use crate::errors::AppResult;
-use crate::models::settings::MonitorWallpaperInfo;
-use crate::platform::win32::Win32Platform;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayBounds {
@@ -17,10 +14,6 @@ pub struct DisplayBounds {
 pub struct DisplayPlatform;
 
 impl DisplayPlatform {
-    pub fn list_wallpaper_monitors() -> AppResult<Vec<MonitorWallpaperInfo>> {
-        Win32Platform::list_monitors()
-    }
-
     #[cfg(target_os = "windows")]
     pub fn enumerate_display_bounds() -> Vec<DisplayBounds> {
         use windows::core::BOOL;
@@ -77,6 +70,50 @@ impl DisplayPlatform {
         results
     }
 
+    #[cfg(target_os = "windows")]
+    pub fn enumerate_monitor_full_rects() -> Vec<(i32, i32, i32, i32)> {
+        use windows::core::BOOL;
+        use windows::Win32::Foundation::{LPARAM, RECT};
+        use windows::Win32::Graphics::Gdi::{
+            EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+        };
+
+        unsafe extern "system" fn callback(
+            hmonitor: HMONITOR,
+            _hdc: HDC,
+            _rect: *mut RECT,
+            lparam: LPARAM,
+        ) -> BOOL {
+            let list = &mut *(lparam.0 as *mut Vec<(i32, i32, i32, i32)>);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmonitor, &mut info).as_bool() {
+                let r = info.rcMonitor;
+                list.push((r.left, r.top, r.right, r.bottom));
+            }
+            BOOL(1)
+        }
+
+        let mut results: Vec<(i32, i32, i32, i32)> = Vec::new();
+        unsafe {
+            let _ = EnumDisplayMonitors(
+                None,
+                None,
+                Some(callback),
+                LPARAM(&mut results as *mut Vec<(i32, i32, i32, i32)> as isize),
+            );
+        }
+        results
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn monitor_full_rect(index: usize) -> Option<(i32, i32, i32, i32)> {
+        let results = Self::enumerate_monitor_full_rects();
+        results.get(index).copied().or_else(|| results.first().copied())
+    }
+
     #[cfg(not(target_os = "windows"))]
     pub fn enumerate_display_bounds() -> Vec<DisplayBounds> {
         vec![DisplayBounds {
@@ -87,5 +124,15 @@ impl DisplayPlatform {
             height: 1440,
             is_primary: true,
         }]
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn enumerate_monitor_full_rects() -> Vec<(i32, i32, i32, i32)> {
+        vec![(0, 0, 2560, 1440)]
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn monitor_full_rect(_index: usize) -> Option<(i32, i32, i32, i32)> {
+        Some((0, 0, 2560, 1440))
     }
 }

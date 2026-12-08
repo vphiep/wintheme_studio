@@ -6,8 +6,8 @@
     "lighting": "Lighting Studio"
   },
   "overlay": {
-    "open": "Launch Desktop Overlay",
-    "close": "Close Desktop Overlay"
+    "open": "Show island on desktop",
+    "close": "Hide island from desktop"
   },
   "stage": {
     "title": "Live Interactive Stage",
@@ -39,7 +39,9 @@
       "right": "Right"
     },
     "material": "Glass Material",
-    "topOffset": "Top Offset (px)"
+    "topOffset": "Top Offset (px)",
+    "followActiveMonitor": "Follow active monitor",
+    "followActiveMonitorDesc": "Automatically move Dynamic Island to whichever display currently has the focused window."
   },
   "expanded": {
     "micOn": "Mic On",
@@ -83,6 +85,8 @@
     "hudDesc": "Show a MediaMate-style HUD on the island when volume or brightness changes.",
     "hideOsd": "Hide Windows volume OSD (best effort)",
     "hideOsdDesc": "Hides the legacy Windows OSD. Newer Windows 11 flyouts cannot be hidden by apps.",
+    "respectFullscreen": "Hide during fullscreen apps",
+    "respectFullscreenDesc": "Automatically hide the Dynamic Island overlay when a fullscreen video or game covers its monitor.",
     "shelfDrop": "Drop files to keep them on the shelf",
     "shelfEmpty": "Drag files onto the island to park them here.",
     "shelfCount": "{{count}} files",
@@ -108,6 +112,14 @@
     "hoverExpansionDesc": "Reveal glance telemetry or mini-player preview smoothly on pointer hover.",
     "autoActivitySwitching": "Automatic Activity Switching",
     "autoActivitySwitchingDesc": "Automatically adapt silhouette and layout when playback or notifications start.",
+    "globalHotkey": "Global Hotkey",
+    "globalHotkeyDesc": "Summon or toggle Dynamic Island quickly from any Windows application.",
+    "hotkeyShortcut": "Shortcut",
+    "hotkeyAction": "Action",
+    "hotkeyActions": {
+      "toggle_expand": "Expand / Collapse Hub",
+      "toggle_visibility": "Show / Hide Island"
+    },
     "hoverDelay": "Hover Delay (ms)",
     "notificationDuration": "Notification Duration (ms)",
     "animationSpeed": "Animation Speed",

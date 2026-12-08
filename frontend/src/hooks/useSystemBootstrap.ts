@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useAppStore } from '../stores/useAppStore';
+import { subscribeToBackendState, useAppStore } from '../stores/useAppStore';
 
 export function useSystemBootstrap() {
   const bootstrap = useAppStore((s) => s.bootstrap);
@@ -7,7 +7,10 @@ export function useSystemBootstrap() {
   const clearToast = useAppStore((s) => s.clearToast);
 
   useEffect(() => {
+    // Subscribe before the initial fetch so no change between the two is missed.
+    const unsubscribe = subscribeToBackendState();
     void bootstrap();
+    return unsubscribe;
   }, [bootstrap]);
 
   useEffect(() => {

@@ -1,0 +1,95 @@
+{
+  "home": {
+    "title": "Overview",
+    "subtitle": "Manage the Dynamic Island runtime, lighting engine, media rules, and desktop preferences.",
+    "metrics": {
+      "runtime": "Island Runtime",
+      "runtimeEnabled": "Background service ready",
+      "runtimeDisabled": "Runtime disabled",
+      "appearance": "Appearance Mode",
+      "media": "Active Media",
+      "hotkeyDisplay": "Shortcut & Display"
+    },
+    "quickAccessTitle": "Configuration",
+    "quickAccessDesc": "Jump directly to runtime styling, audio reactivity, media rules, or system settings.",
+    "cards": {
+      "appearance": "Silhouette mode, Liquid Glass material, dimensions, and Windows theme.",
+      "lighting": "Three.js visualizer presets, WASAPI audio reactivity, and Ambient Color.",
+      "media": "Session detection, content classification overrides, and playback HUDs.",
+      "behavior": "Hover timing, multi-monitor tracking, global hotkeys, and notifications.",
+      "preferences": "Interface language, Windows startup, and System Tray behavior."
+    },
+    "healthTitle": "System & Runtime Status",
+    "healthDesc": "Live telemetry and desktop integration health.",
+    "health": {
+      "os": "Environment",
+      "telemetry": "System Load",
+      "audioEngine": "Audio Analysis",
+      "tray": "System Tray"
+    },
+    "previewTitle": "Interactive Stage Sandbox",
+    "previewDesc": "Optional local preview isolated from the live desktop Dynamic Island overlay.",
+    "showPreview": "Open Stage",
+    "hidePreview": "Hide Stage",
+    "previewCollapsedNote": "Preview collapsed. Use \"Open Stage\" above to inspect interactive states without altering your live overlay layout."
+  },
+  "appearance": {
+    "title": "Appearance",
+    "subtitle": "Configure silhouette style, Liquid Glass material profile, dimensions, and system theme.",
+    "materialSection": "Material & Theme",
+    "materialSectionDesc": "Applied cleanly to the Dynamic Island runtime overlay.",
+    "enableRuntime": "Enable Dynamic Island Engine",
+    "enableRuntimeDesc": "Allow the floating Dynamic Island runtime and background watchers to run.",
+    "windowsTheme": "Windows System Theme",
+    "windowsThemeDesc": "Toggle light or dark mode across Windows apps and shell.",
+    "geometryDesc": "Fine-tune compact pill width, expanded hub dimensions, and corner radius."
+  },
+  "lighting": {
+    "title": "Lighting Studio",
+    "subtitle": "Real-time Three.js shader visualizer, WASAPI FFT audio reactivity, and dynamic ambient extraction.",
+    "liveCanvasTitle": "Real-Time Three.js Renderer",
+    "liveCanvasDesc": "Uses the same shader pipeline and Adaptive Visualizer Color Engine as the runtime.",
+    "presetsDesc": "Curated combinations of shader mode, sensitivity, and palette contrast.",
+    "modesDesc": "Switch the active 3D geometry rendered inside media cards."
+  },
+  "media": {
+    "title": "Media",
+    "subtitle": "Inspect Windows GSMTC sessions, content classification, and supported playback apps.",
+    "detectionTitle": "Live Source Detection",
+    "detectionDesc": "Real-time classification combining Windows SMTC metadata and browser context.",
+    "activeSource": "Detected Application",
+    "trackTitle": "Current Title",
+    "browserIntegration": "Browser Context",
+    "browserHint": "No active browser media context",
+    "smtcOnly": "Native SMTC",
+    "overrideCurrent": "Classification Override",
+    "autoClassify": "Automatic",
+    "preferencesTitle": "Playback Preferences",
+    "preferencesDesc": "Choose how the island presents music, video, and HUD changes.",
+    "sessionsDesc": "Click any active Windows session to prioritize it on the Island.",
+    "overridesTitle": "Saved App & Host Overrides",
+    "overridesDesc": "Custom classification overrides stored locally per app or domain.",
+    "noOverrides": "No manual classification overrides saved.",
+    "supportedAppsTitle": "Supported Applications & Browser Integration",
+    "supportedAppsDesc": "Native Windows Global System Media Transport Controls and browser telemetry.",
+    "types": {
+      "music": "Music",
+      "video": "Video",
+      "livestream": "Livestream",
+      "unknown": "Auto / Unknown"
+    }
+  },
+  "behavior": {
+    "title": "Behavior",
+    "subtitle": "Control hover triggers, multi-monitor following, global shortcuts, and notifications.",
+    "hoverSection": "Hover & Auto-Collapse",
+    "hoverSectionDesc": "Adjust responsiveness when pointing at or leaving the Dynamic Island.",
+    "autoCollapseSeconds": "Auto-collapse Delay",
+    "placementDesc": "Anchor display monitor, horizontal alignment, and fullscreen suppression.",
+    "notificationsDesc": "System volume/brightness HUD overlays and desktop notification testing."
+  },
+  "preferences": {
+    "environmentTitle": "Application Environment",
+    "overlayState": "Desktop Overlay Status"
+  }
+}

@@ -1,4 +1,4 @@
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::errors::{AppError, AppResult};
 use crate::events::emit_workspace_updated;
@@ -18,18 +18,49 @@ pub async fn get_liquid_glass_workspace(
     state.db.get_liquid_glass_workspace()
 }
 
+/// Saves the workspace-level fields (material, tint, lighting). The island config is owned by
+/// `update_island_config`: whatever `island` the caller sends is ignored in favour of the live
+/// runtime config, so a stale copy can no longer roll island settings back.
 #[tauri::command]
 pub async fn save_liquid_glass_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
     workspace: LiquidGlassWorkspace,
 ) -> AppResult<LiquidGlassWorkspace> {
-    state.db.save_liquid_glass_workspace(&workspace)?;
+    let live_island = state.island.snapshot()?.config;
+    let saved = state.db.update_liquid_glass_workspace(|ws| {
+        *ws = LiquidGlassWorkspace {
+            island: live_island,
+            ..workspace
+        };
+        Ok(())
+    })?;
+    publish_workspace(&app, &state, &saved);
+    Ok(saved)
+}
+
+/// Applies a partial `LightingStudioConfig` (only the keys present in `patch`) atomically.
+/// This is the write path for every lighting control: island popover, in-island studio,
+/// Studio pages and presets.
+#[tauri::command]
+pub async fn update_lighting_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    patch: serde_json::Value,
+) -> AppResult<LiquidGlassWorkspace> {
+    let saved = state.db.update_liquid_glass_workspace(|ws| {
+        ws.lighting = ws.lighting.with_patch(&patch)?;
+        Ok(())
+    })?;
+    publish_workspace(&app, &state, &saved);
+    Ok(saved)
+}
+
+fn publish_workspace(app: &AppHandle, state: &AppState, workspace: &LiquidGlassWorkspace) {
     state
         .audio_viz
         .configure_lighting(&workspace.lighting, workspace.island.audio_visualization_enabled);
-    emit_workspace_updated(&app, &workspace);
-    Ok(workspace)
+    emit_workspace_updated(app, workspace);
 }
 
 #[tauri::command]
@@ -58,6 +89,11 @@ pub async fn update_island_config(
     state
         .osd
         .configure(config.system_hud_enabled, config.hide_windows_osd);
+    crate::windows::hotkey_manager::GlobalHotkeyManager::configure(
+        config.global_hotkey_enabled,
+        &config.global_hotkey_shortcut,
+        &config.global_hotkey_action,
+    );
     state.island.update_config(&app, &state.db, config)
 }
 
@@ -186,6 +222,27 @@ pub async fn open_studio_section(
 #[tauri::command]
 pub async fn list_display_bounds() -> AppResult<Vec<DisplayBounds>> {
     Ok(DisplayPlatform::enumerate_display_bounds())
+}
+
+#[tauri::command]
+pub async fn set_island_input_focus(app: AppHandle, active: bool) -> AppResult<()> {
+    #[cfg(target_os = "windows")]
+    if let Some(window) =
+        app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            crate::platform::win32::Win32Platform::set_overlay_input_focus(
+                hwnd.0 as isize,
+                active,
+            );
+        }
+        if active {
+            let _ = window.set_focus();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (app, active);
+    Ok(())
 }
 
 /// Opens (or reveals in Explorer) a file dropped on the island's file shelf.

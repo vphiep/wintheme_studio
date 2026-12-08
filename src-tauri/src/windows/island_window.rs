@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{
@@ -27,6 +27,8 @@ const OVERLAY_POPOVER_GAP: f64 = 10.0;
 const OVERLAY_POPOVER_BOTTOM_MARGIN: f64 = 16.0;
 
 static QUICK_POPOVER_OPEN: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_MONITOR_OVERRIDE: AtomicIsize = AtomicIsize::new(-1);
 static LAYOUT_OVERRIDE_W: AtomicU32 = AtomicU32::new(0);
 static LAYOUT_OVERRIDE_H: AtomicU32 = AtomicU32::new(0);
 static LAST_WINDOW_RECT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
@@ -59,6 +61,52 @@ impl IslandWindowManager {
         app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some() && !PARKED.load(Ordering::SeqCst)
     }
 
+    pub fn effective_monitor_index(config: &DynamicIslandConfig) -> usize {
+        if config.follow_active_monitor {
+            let override_idx = ACTIVE_MONITOR_OVERRIDE.load(Ordering::Relaxed);
+            if override_idx >= 0 {
+                return override_idx as usize;
+            }
+        }
+        config.monitor_index
+    }
+
+    pub fn set_active_monitor_override(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+        mode: DynamicIslandMode,
+        monitor_idx: Option<usize>,
+    ) -> AppResult<()> {
+        let next = monitor_idx.map(|i| i as isize).unwrap_or(-1);
+        let prev = ACTIVE_MONITOR_OVERRIDE.swap(next, Ordering::Relaxed);
+        if prev != next && config.enabled && config.overlay_window_open {
+            Self::open_or_update(app, config, mode)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_fullscreen_suppressed() -> bool {
+        FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
+    }
+
+    /// Temporarily hides or restores the overlay window when a fullscreen app covers its
+    /// monitor without modifying the persisted `overlay_window_open` preference.
+    pub fn set_fullscreen_suppressed(app: &AppHandle, suppressed: bool) -> AppResult<()> {
+        let prev = FULLSCREEN_SUPPRESSED.swap(suppressed, Ordering::Relaxed);
+        if prev == suppressed {
+            return Ok(());
+        }
+        let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+            return Ok(());
+        };
+        if suppressed {
+            let _ = existing.hide();
+        } else if !PARKED.load(Ordering::SeqCst) {
+            let _ = existing.show();
+        }
+        Ok(())
+    }
+
     pub fn dimensions_for_mode(mode: DynamicIslandMode) -> (f64, f64, f64) {
         match mode {
             DynamicIslandMode::Compact => (264.0, 42.0, 21.0),
@@ -84,8 +132,9 @@ impl IslandWindowManager {
 
     pub fn compute_position(config: &DynamicIslandConfig, width: f64) -> (f64, f64) {
         let displays = DisplayPlatform::enumerate_display_bounds();
+        let idx = Self::effective_monitor_index(config);
         let target = displays
-            .get(config.monitor_index)
+            .get(idx)
             .or_else(|| displays.first());
 
         let (mx, my, mw) = match target {
@@ -106,8 +155,18 @@ impl IslandWindowManager {
         app: &AppHandle,
         config: &DynamicIslandConfig,
     ) -> (f64, f64, f64, f64) {
+        let idx = Self::effective_monitor_index(config);
+        let target_full_rect = DisplayPlatform::monitor_full_rect(idx);
         if let Ok(monitors) = app.available_monitors() {
-            if let Some(m) = monitors.get(config.monitor_index).or_else(|| monitors.first()) {
+            let matched = target_full_rect.and_then(|(rl, rt, _, _)| {
+                monitors
+                    .iter()
+                    .find(|m| m.position().x == rl && m.position().y == rt)
+            });
+            if let Some(m) = matched
+                .or_else(|| monitors.get(idx))
+                .or_else(|| monitors.first())
+            {
                 let scale = m.scale_factor().max(0.5);
                 let area = m.work_area();
                 return (
@@ -119,7 +178,7 @@ impl IslandWindowManager {
             }
         }
         let displays = DisplayPlatform::enumerate_display_bounds();
-        match displays.get(config.monitor_index).or_else(|| displays.first()) {
+        match displays.get(idx).or_else(|| displays.first()) {
             Some(d) => (d.x as f64, d.y as f64, d.width as f64, d.height as f64),
             None => (0.0, 0.0, 1920.0, 1040.0),
         }
@@ -186,19 +245,23 @@ impl IslandWindowManager {
         mode: DynamicIslandMode,
     ) -> AppResult<()> {
         let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
+        let suppressed = FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);
 
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
             if PARKED.swap(false, Ordering::SeqCst) {
                 // Warm re-show: wake the webview; the overlay primes its entrance pose and calls
                 // `reveal_island_window` (same handshake as a fresh window, minus the cold start).
+                // `reveal` keeps it hidden while a fullscreen app suppresses the island.
                 PARK_GENERATION.fetch_add(1, Ordering::SeqCst);
                 webview_power::set_webview_dormant(&existing, false);
                 let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_UNPARK_EVENT, ());
                 Self::spawn_reveal_fallback(app, Duration::from_millis(1200));
                 return Ok(());
             }
-            let _ = existing.show();
+            if !suppressed {
+                let _ = existing.show();
+            }
             if EXIT_PENDING.swap(false, Ordering::SeqCst) {
                 // Re-enabled while the exit was playing: keep the window, bring the island back.
                 EXIT_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -220,6 +283,7 @@ impl IslandWindowManager {
         .resizable(false)
         .shadow(false)
         .focused(false)
+        // Created hidden; `reveal` shows it once the entrance pose is primed (unless suppressed).
         .visible(false)
         .inner_size(win_w, win_h)
         .position(win_x, win_y)
@@ -251,6 +315,9 @@ impl IslandWindowManager {
     pub fn reveal(app: &AppHandle) {
         if PARKED.load(Ordering::SeqCst) {
             return; // hidden on purpose (exit finished); never resurrect a parked window
+        }
+        if FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
+            return; // a fullscreen app covers the monitor; un-suppressing shows it again
         }
         if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             if !window.is_visible().unwrap_or(true) {
@@ -336,6 +403,8 @@ impl IslandWindowManager {
         EXIT_PENDING.store(false, Ordering::SeqCst);
         PARKED.store(false, Ordering::SeqCst);
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
+        FULLSCREEN_SUPPRESSED.store(false, Ordering::Relaxed);
+        ACTIVE_MONITOR_OVERRIDE.store(-1, Ordering::Relaxed);
         LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
         if let Ok(mut last) = LAST_WINDOW_RECT.lock() {
@@ -356,11 +425,18 @@ impl IslandWindowManager {
         open: bool,
     ) -> AppResult<()> {
         QUICK_POPOVER_OPEN.store(open, Ordering::Relaxed);
+        if open {
+            FULLSCREEN_SUPPRESSED.store(false, Ordering::Relaxed);
+        }
         let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
             return Ok(());
         };
         let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
-        Self::reposition_window(&existing, win_x, win_y, win_w, win_h)
+        Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
+        if open {
+            let _ = existing.show();
+        }
+        Ok(())
     }
 
     pub fn set_overlay_layout_bounds(

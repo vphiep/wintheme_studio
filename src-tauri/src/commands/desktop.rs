@@ -7,30 +7,13 @@ use crate::models::liquid_glass::SystemTelemetry;
 use crate::platform::audio::AudioPlatform;
 use crate::platform::telemetry::TelemetryPlatform;
 use crate::platform::win32::Win32Platform;
-use crate::windows::desktop_window::DesktopShellManager;
 use crate::AppState;
 
+/// A Start-menu app for the island's Quick Apps tab.
 #[derive(Debug, Serialize)]
 pub struct InstalledAppShortcut {
     pub name: String,
     pub target: String,
-}
-
-#[tauri::command]
-pub async fn launch_desktop_shell(app: AppHandle, monitor_index: Option<usize>) -> AppResult<bool> {
-    DesktopShellManager::open(&app, monitor_index.unwrap_or(0))?;
-    Ok(true)
-}
-
-#[tauri::command]
-pub async fn close_desktop_shell(app: AppHandle) -> AppResult<bool> {
-    DesktopShellManager::close(&app)?;
-    Ok(false)
-}
-
-#[tauri::command]
-pub async fn get_desktop_shell_status(app: AppHandle) -> AppResult<bool> {
-    Ok(DesktopShellManager::is_open(&app))
 }
 
 #[tauri::command]
@@ -123,22 +106,48 @@ pub async fn trigger_screenshot() -> AppResult<()> {
 
 #[tauri::command]
 pub async fn read_clipboard_text() -> AppResult<String> {
-    Ok(crate::platform::clipboard::read_entry()
-        .map(|e| if e.kind == "files" { e.files.join("
-") } else { e.text })
+    Ok(crate::platform::clipboard::read_entry(None)
+        .map(|e| {
+            if e.kind == "files" {
+                e.files.join("\n")
+            } else {
+                e.text
+            }
+        })
         .unwrap_or_default())
 }
 
-/// Latest clipboard entry (text or copied files) for the clipboard history.
+/// Latest clipboard entry (text, copied files, or bitmap/PNG image) for clipboard history.
 #[tauri::command]
-pub async fn read_clipboard_entry() -> AppResult<Option<crate::platform::clipboard::ClipboardEntry>> {
-    Ok(crate::platform::clipboard::read_entry())
+pub async fn read_clipboard_entry(
+    state: State<'_, AppState>,
+) -> AppResult<Option<crate::platform::clipboard::ClipboardEntry>> {
+    let dir = state.paths.db_path.parent().map(|p| p.to_path_buf());
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::clipboard::read_entry(dir.as_deref())
+    })
+    .await
+    .ok()
+    .flatten())
 }
 
 #[tauri::command]
 pub async fn write_clipboard_text(text: String) -> AppResult<()> {
     crate::platform::clipboard::write_text(&text)
         .map_err(|e| crate::errors::AppError::WindowsApi(format!("Write clipboard failed: {e}")))
+}
+
+#[tauri::command]
+pub async fn write_clipboard_image(
+    image_path: Option<String>,
+    image_data_url: Option<String>,
+) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::clipboard::write_image(image_path.as_deref(), image_data_url.as_deref())
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::WindowsApi(format!("Write clipboard image task failed: {e}")))?
+    .map_err(|e| crate::errors::AppError::WindowsApi(format!("Write clipboard image failed: {e}")))
 }
 
 #[tauri::command]
@@ -152,11 +161,4 @@ pub async fn get_audio_devices() -> AppResult<crate::platform::system_extras::Au
     Ok(tauri::async_runtime::spawn_blocking(crate::platform::system_extras::audio_devices)
         .await
         .unwrap_or(crate::platform::system_extras::AudioDevices { output: None, input: None }))
-}
-
-#[tauri::command]
-pub async fn get_running_processes() -> AppResult<Vec<String>> {
-    Ok(tauri::async_runtime::spawn_blocking(crate::platform::system_extras::running_processes)
-        .await
-        .unwrap_or_default())
 }

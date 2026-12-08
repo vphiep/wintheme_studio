@@ -72,6 +72,8 @@ export class AudioVisualizerEngine {
   private duoMat?: THREE.ShaderMaterial;
   private duoPause = 1;
   private silkWaveMat?: THREE.ShaderMaterial;
+  /** Drift phase for Silk Wave; integrated so speed changes never make the dunes jump. */
+  private silkFlow = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -434,6 +436,11 @@ export class AudioVisualizerEngine {
 
     if (this.duoMat) {
       this.duoMat.uniforms.uPause.value = this.duoPause;
+    }
+
+    if (this.silkWaveMat) {
+      this.silkFlow += dt * (0.42 + a.energy * 0.9 + a.beat * 0.5);
+      this.silkWaveMat.uniforms.uFlow.value = this.silkFlow;
     }
 
     if (this.orbMesh && this.orbWire) {

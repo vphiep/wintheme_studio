@@ -127,3 +127,18 @@ export const LIGHTING_PRESETS: Record<
     audio_reactivity_enabled: true,
   },
 };
+
+export type LightingPresetKey = Exclude<LightingPresetId, 'custom'>;
+
+/**
+ * The lighting patch for applying a preset.
+ *
+ * A preset is an explicit colour choice, so it switches `color_mode` to `'custom'`: in the
+ * adaptive modes the visualizer seeds its colours from the album-art ambient palette and the
+ * preset's colours would never show. Users get adaptive colours back by picking another colour
+ * mode or re-enabling "sync with ambient" in the Studio. `label`/`description` are display-only.
+ */
+export function presetPatch(id: LightingPresetKey): Partial<LightingStudioConfig> {
+  const { label: _label, description: _description, ...fields } = LIGHTING_PRESETS[id];
+  return { ...fields, preset: id, color_mode: 'custom' };
+}

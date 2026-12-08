@@ -1,7 +1,7 @@
 use std::f32::consts::PI;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::AppHandle;
 
@@ -13,6 +13,10 @@ const BAND_COUNT: usize = 24;
 const WAVEFORM_POINTS: usize = 32;
 /// Upper bound for `audio:spectrum` events per second.
 const MAX_EMIT_FPS: u32 = 45;
+/// How often the capture loop checks whether Windows switched the default output device.
+const DEFAULT_DEVICE_POLL: Duration = Duration::from_millis(1000);
+/// Back-off before retrying after the endpoint disappeared or could not be opened.
+const CAPTURE_RETRY_DELAY: Duration = Duration::from_millis(600);
 
 #[derive(Clone, Copy)]
 struct Complex {
@@ -470,7 +474,7 @@ fn run_loop(
         {
             if let Err(err) = capture_wasapi_session(&app, &enabled, &fps, &params, &mut smoothed) {
                 tracing::debug!("WASAPI loopback standby: {}", err);
-                std::thread::sleep(Duration::from_millis(600));
+                std::thread::sleep(CAPTURE_RETRY_DELAY);
             }
         }
 
@@ -479,6 +483,14 @@ fn run_loop(
             std::thread::sleep(Duration::from_millis(500));
         }
     }
+}
+
+/// True when the loopback stream is no longer following the current default output device.
+/// `current == None` means Windows has no default output right now; capture is reopened so it
+/// fails fast and retries until a device comes back.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn default_device_changed(captured: Option<&str>, current: Option<&str>) -> bool {
+    current != captured
 }
 
 #[cfg(target_os = "windows")]
@@ -490,13 +502,20 @@ fn capture_wasapi_session(
     smoothed: &mut AudioSpectrumFrame,
 ) -> Result<(), String> {
     use windows::Win32::Media::Audio::{
-        eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
+        eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
         MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED,
     };
+
+    unsafe fn endpoint_id(device: &IMMDevice) -> Option<String> {
+        let raw = device.GetId().ok()?;
+        let id = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        id
+    }
 
     unsafe {
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -509,6 +528,7 @@ fn capture_wasapi_session(
             let device = enumerator
                 .GetDefaultAudioEndpoint(eRender, eConsole)
                 .map_err(|e| format!("GetDefaultAudioEndpoint: {e}"))?;
+            let captured_id = endpoint_id(&device);
             let audio_client: IAudioClient = device
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| format!("Activate IAudioClient: {e}"))?;
@@ -544,22 +564,44 @@ fn capture_wasapi_session(
             let mut ring = Vec::with_capacity(FFT_SIZE * 2);
             let mut silent_ticks = 0u32;
             let mut detector = AudioDetectorState::default();
+            let mut last_default_check = Instant::now();
 
-            while enabled.load(Ordering::Relaxed) {
+            // Leaves with Ok when capture should simply be re-opened (disabled, or the user
+            // switched the default output device), and with Err when the endpoint broke
+            // (unplugged/disabled → AUDCLNT_E_DEVICE_INVALIDATED); the caller then waits
+            // briefly and re-resolves whatever the default device is by then.
+            let outcome: Result<(), String> = 'capture: loop {
+                if !enabled.load(Ordering::Relaxed) {
+                    break 'capture Ok(());
+                }
+                if last_default_check.elapsed() >= DEFAULT_DEVICE_POLL {
+                    last_default_check = Instant::now();
+                    let current_id = enumerator
+                        .GetDefaultAudioEndpoint(eRender, eConsole)
+                        .ok()
+                        .and_then(|d| endpoint_id(&d));
+                    if default_device_changed(captured_id.as_deref(), current_id.as_deref()) {
+                        tracing::info!("Default audio output changed; reopening WASAPI loopback");
+                        break 'capture Ok(());
+                    }
+                }
+
                 let frame_sleep_ms =
                     1000 / fps.load(Ordering::Relaxed).clamp(15, MAX_EMIT_FPS);
-                let mut packet_len = capture.GetNextPacketSize().unwrap_or(0);
+                let mut packet_len = match capture.GetNextPacketSize() {
+                    Ok(n) => n,
+                    Err(e) => break 'capture Err(format!("GetNextPacketSize: {e}")),
+                };
                 let mut pushed_any = false;
 
                 while packet_len > 0 {
                     let mut data_ptr: *mut u8 = std::ptr::null_mut();
                     let mut frames_read = 0u32;
                     let mut flags = 0u32;
-                    if capture
-                        .GetBuffer(&mut data_ptr, &mut frames_read, &mut flags, None, None)
-                        .is_err()
+                    if let Err(e) =
+                        capture.GetBuffer(&mut data_ptr, &mut frames_read, &mut flags, None, None)
                     {
-                        break;
+                        break 'capture Err(format!("GetBuffer: {e}"));
                     }
 
                     let silent = (flags & 0x2) != 0;
@@ -590,7 +632,10 @@ fn capture_wasapi_session(
                     }
 
                     let _ = capture.ReleaseBuffer(frames_read);
-                    packet_len = capture.GetNextPacketSize().unwrap_or(0);
+                    packet_len = match capture.GetNextPacketSize() {
+                        Ok(n) => n,
+                        Err(e) => break 'capture Err(format!("GetNextPacketSize: {e}")),
+                    };
                 }
 
                 // Retain trailing FFT_SIZE samples as a sliding window so consecutive FFTs have
@@ -620,10 +665,10 @@ fn capture_wasapi_session(
                 }
 
                 std::thread::sleep(Duration::from_millis(frame_sleep_ms as u64));
-            }
+            };
 
             let _ = audio_client.Stop();
-            Ok(())
+            outcome
         })();
 
         if should_uninit {
@@ -662,6 +707,14 @@ mod tests {
             .collect();
         let (treble_frame, _) = analyze_pcm_window(&treble_wave, sr, &params, 0.0);
         assert!(treble_frame.treble > treble_frame.bass);
+    }
+
+    #[test]
+    fn capture_follows_the_default_output_device() {
+        assert!(!default_device_changed(Some("{speakers}"), Some("{speakers}")));
+        assert!(default_device_changed(Some("{speakers}"), Some("{headphones}")));
+        // Device unplugged with nothing to fall back to: reopen and keep retrying.
+        assert!(default_device_changed(Some("{speakers}"), None));
     }
 
     #[test]

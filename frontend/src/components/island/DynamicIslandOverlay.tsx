@@ -9,6 +9,7 @@ import {
 } from '../../design-system/liquid-glass';
 import { I18nProvider } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
+import { createPatchReconciler } from '../../stores/patchReconciler';
 import type {
   DynamicIslandMode,
   DynamicIslandState,
@@ -69,6 +70,30 @@ export function DynamicIslandOverlay() {
     void tauriClient.setIslandLayoutBounds(rw, rh);
   }, []);
 
+  // Lighting patches sent from this window whose responses have not arrived yet; they stay
+  // applied on top of backend echoes so sliders never jump back mid-drag.
+  const pendingLightingRef = useRef(createPatchReconciler<LightingStudioConfig>());
+
+  const commitLightingPatch = useCallback((patch: Partial<LightingStudioConfig>) => {
+    setLighting((prev) => ({ ...prev, ...patch }));
+    const pending = pendingLightingRef.current;
+    const id = pending.begin(patch);
+    void tauriClient
+      .updateLightingConfig(patch)
+      .then((ws) => {
+        pending.end(id);
+        setLighting(pending.overlay(ws.lighting));
+      })
+      .catch(() => {
+        pending.end(id);
+        // Fall back to whatever the backend actually holds.
+        void tauriClient
+          .getLiquidGlassWorkspace()
+          .then((ws) => setLighting(pending.overlay(ws.lighting)))
+          .catch(() => undefined);
+      });
+  }, []);
+
   const handleQuickPopoverOpenChange = useCallback((open: boolean) => {
     if (lastPopoverRef.current === open) return;
     lastPopoverRef.current = open;
@@ -82,6 +107,66 @@ export function DynamicIslandOverlay() {
   }, []);
 
   useEffect(() => {
+    const isTextEditable = (el: EventTarget | null): el is HTMLInputElement | HTMLTextAreaElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
+      if (el instanceof HTMLInputElement) {
+        const type = el.type.toLowerCase();
+        return (
+          !el.readOnly &&
+          !el.disabled &&
+          !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'color'].includes(type)
+        );
+      }
+      return false;
+    };
+
+    let blurTimer: number | null = null;
+    let inputFocused = false;
+    const setFocusMode = (active: boolean) => {
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (inputFocused === active) return;
+      inputFocused = active;
+      void tauriClient.setIslandInputFocus(active);
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      if (isTextEditable(ev.target)) {
+        const el = ev.target;
+        setFocusMode(true);
+        window.requestAnimationFrame(() => el.focus());
+      }
+    };
+    const onFocusIn = (ev: FocusEvent) => {
+      if (isTextEditable(ev.target)) {
+        setFocusMode(true);
+      }
+    };
+    const onFocusOut = () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        if (!isTextEditable(document.activeElement)) {
+          setFocusMode(false);
+        }
+      }, 80);
+    };
+
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    document.addEventListener('focusout', onFocusOut, true);
+    return () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+      document.removeEventListener('focusout', onFocusOut, true);
+      if (inputFocused) void tauriClient.setIslandInputFocus(false);
+    };
+  }, []);
+
+  useEffect(() => {
     const clearCss =
       'background: transparent !important; background-color: transparent !important; border: none !important; box-shadow: none !important;';
     document.documentElement.className = 'bg-transparent';
@@ -92,7 +177,9 @@ export function DynamicIslandOverlay() {
     if (rootEl) rootEl.style.cssText = clearCss;
 
     void tauriClient.getIslandState().then(setIslandState);
-    void tauriClient.getLiquidGlassWorkspace().then((ws) => setLighting(ws.lighting));
+    void tauriClient
+      .getLiquidGlassWorkspace()
+      .then((ws) => setLighting(pendingLightingRef.current.overlay(ws.lighting)));
     void tauriClient.getCurrentAppearance().then((a) => {
       setDarkMode(a.app_mode === 'dark');
       if (a.accent_color) setAccentHex(a.accent_color);
@@ -159,7 +246,7 @@ export function DynamicIslandOverlay() {
 
     void listen<LiquidGlassWorkspace>('workspace:changed', (event) => {
       if (event.payload?.lighting) {
-        setLighting(event.payload.lighting);
+        setLighting(pendingLightingRef.current.overlay(event.payload.lighting));
       }
     }).then((fn) => {
       unlistenWorkspace = fn;
@@ -181,18 +268,6 @@ export function DynamicIslandOverlay() {
       unlistenTrayQuick = fn;
     });
 
-    const onStorage = (ev: StorageEvent) => {
-      if (ev.key === 'wintheme.workspace.v1' && ev.newValue) {
-        try {
-          const parsed = JSON.parse(ev.newValue) as LiquidGlassWorkspace;
-          if (parsed?.lighting) setLighting(parsed.lighting);
-        } catch {
-          // Ignore malformed storage payload.
-        }
-      }
-    };
-    window.addEventListener('storage', onStorage);
-
     return () => {
       unlistenState?.();
       unlistenWorkspace?.();
@@ -202,7 +277,6 @@ export function DynamicIslandOverlay() {
       unlistenExit?.();
       unlistenExitCancel?.();
       unlistenUnpark?.();
-      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
@@ -275,25 +349,10 @@ export function DynamicIslandOverlay() {
                 }
                 onQuickPopoverOpenChange={handleQuickPopoverOpenChange}
                 onLayoutBoundsChange={handleLayoutBoundsChange}
-                onChangeLighting={(patch) => {
-                  setLighting((prev) => ({ ...prev, ...patch }));
-                  void tauriClient.getLiquidGlassWorkspace().then((ws) =>
-                    tauriClient.saveLiquidGlassWorkspace({
-                      ...ws,
-                      lighting: { ...ws.lighting, ...patch },
-                    })
-                  );
-                }}
-                onToggleAudioReactivity={(enabled) => {
-                  void tauriClient.getLiquidGlassWorkspace().then((ws) => {
-                    const nextWs: LiquidGlassWorkspace = {
-                      ...ws,
-                      lighting: { ...ws.lighting, audio_reactivity_enabled: enabled },
-                    };
-                    setLighting(nextWs.lighting);
-                    return tauriClient.saveLiquidGlassWorkspace(nextWs);
-                  });
-                }}
+                onChangeLighting={commitLightingPatch}
+                onToggleAudioReactivity={(enabled) =>
+                  commitLightingPatch({ audio_reactivity_enabled: enabled })
+                }
                 onSetVolume={(percent) =>
                   void tauriClient.setSystemVolume(percent).then((telemetry) =>
                     setIslandState((prev) => (prev ? { ...prev, telemetry } : prev))
@@ -313,14 +372,7 @@ export function DynamicIslandOverlay() {
               void tauriClient.getCurrentAppearance().then((cur) => {
                 const nextMode = cur.app_mode === 'dark' ? 'light' : 'dark';
                 setDarkMode(nextMode === 'dark');
-                return tauriClient.updateAppearance({
-                  app_mode: nextMode,
-                  system_mode: nextMode,
-                  accent_color: cur.accent_color,
-                  transparency_enabled: cur.transparency_enabled,
-                  colorize_titlebars: cur.colorize_titlebars,
-                  colorize_taskbar: cur.colorize_taskbar,
-                });
+                return tauriClient.setThemeMode({ app_mode: nextMode, system_mode: nextMode });
               });
             }}
               />

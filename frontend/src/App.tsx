@@ -11,23 +11,23 @@ import { I18nProvider, useI18n } from './localization';
 import { useSystemBootstrap } from './hooks/useSystemBootstrap';
 import { AppShell } from './layouts/AppShell';
 import { isTauriRuntime } from './services/tauriClient';
-import { useAppStore } from './stores/useAppStore';
-import type { DynamicIslandState, LiquidGlassWorkspace } from './types/liquidGlass';
-import type { NavSection } from './types/settings';
+import { normalizeNavSection, useAppStore } from './stores/useAppStore';
 
 // Pages are code-split so only the visited ones are parsed and kept in the JS heap.
-const AnimationPlaygroundPage = lazy(() => import('./pages/AnimationPlaygroundPage').then((m) => ({ default: m.AnimationPlaygroundPage })));
-const AppearancePage = lazy(() => import('./pages/AppearancePage').then((m) => ({ default: m.AppearancePage })));
-const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
-const DynamicIslandPage = lazy(() => import('./pages/DynamicIslandPage').then((m) => ({ default: m.DynamicIslandPage })));
-const IconsPage = lazy(() => import('./pages/IconsPage').then((m) => ({ default: m.IconsPage })));
-const LiquidGlassPage = lazy(() => import('./pages/LiquidGlassPage').then((m) => ({ default: m.LiquidGlassPage })));
-const LiquidGlassPlaygroundPage = lazy(() => import('./pages/LiquidGlassPlaygroundPage').then((m) => ({ default: m.LiquidGlassPlaygroundPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-const StartMenuPage = lazy(() => import('./pages/StartMenuPage').then((m) => ({ default: m.StartMenuPage })));
-const TaskbarPage = lazy(() => import('./pages/TaskbarPage').then((m) => ({ default: m.TaskbarPage })));
-const ThemesPage = lazy(() => import('./pages/ThemesPage').then((m) => ({ default: m.ThemesPage })));
-const WallpapersPage = lazy(() => import('./pages/WallpapersPage').then((m) => ({ default: m.WallpapersPage })));
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })));
+const AppearancePage = lazy(() =>
+  import('./pages/AppearancePage').then((m) => ({ default: m.AppearancePage }))
+);
+const LightingStudioPage = lazy(() =>
+  import('./pages/LightingStudioPage').then((m) => ({ default: m.LightingStudioPage }))
+);
+const MediaPage = lazy(() => import('./pages/MediaPage').then((m) => ({ default: m.MediaPage })));
+const BehaviorPage = lazy(() =>
+  import('./pages/BehaviorPage').then((m) => ({ default: m.BehaviorPage }))
+);
+const PreferencesPage = lazy(() =>
+  import('./pages/PreferencesPage').then((m) => ({ default: m.PreferencesPage }))
+);
 
 const LAST_NAV_KEY = 'wintheme.studio.lastNav.v1';
 
@@ -35,7 +35,6 @@ export function App() {
   useSystemBootstrap();
   const activeNav = useAppStore((s) => s.activeNav);
   const setActiveNav = useAppStore((s) => s.setActiveNav);
-  const setRequestedIslandTab = useAppStore((s) => s.setRequestedIslandTab);
   const loading = useAppStore((s) => s.loading);
   const islandState = useAppStore((s) => s.islandState);
   const workspace = useAppStore((s) => s.workspace);
@@ -43,21 +42,22 @@ export function App() {
 
   useEffect(() => {
     const onBrowserNav = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ section?: NavSection }>).detail;
-      if (detail?.section) setActiveNav(detail.section);
+      const detail = (ev as CustomEvent<{ section?: string; tab?: string }>).detail;
+      if (detail?.section || detail?.tab) {
+        setActiveNav(normalizeNavSection(detail.section, detail.tab));
+      }
     };
     window.addEventListener('wintheme:navigate', onBrowserNav);
 
     // A recreated main window receives its target section via the URL (see lifecycle.rs).
-    // `restore=1` means the window was released to the tray and is coming back: reopen the
-    // page the user was on.
     const params = new URLSearchParams(window.location.search);
     const initialSection = params.get('section');
-    if (initialSection) {
-      setActiveNav(initialSection as NavSection);
+    const initialTab = params.get('tab');
+    if (initialSection || initialTab) {
+      setActiveNav(normalizeNavSection(initialSection, initialTab));
     } else if (params.get('restore') === '1') {
       const last = window.localStorage.getItem(LAST_NAV_KEY);
-      if (last) setActiveNav(last as NavSection);
+      if (last) setActiveNav(normalizeNavSection(last));
     }
 
     if (!isTauriRuntime()) {
@@ -66,14 +66,16 @@ export function App() {
 
     let unlisten: (() => void) | undefined;
     let unlistenTab: (() => void) | undefined;
-    void listen<NavSection>('studio:navigate', (ev) => {
-      setActiveNav(ev.payload);
+    void listen<string>('studio:navigate', (ev) => {
+      setActiveNav(normalizeNavSection(ev.payload));
     }).then((fn) => {
       unlisten = fn;
     });
-    void listen<'stage' | 'lighting'>('studio:island-tab', (ev) => {
-      if (ev.payload === 'lighting' || ev.payload === 'stage') {
-        setRequestedIslandTab(ev.payload);
+    void listen<string>('studio:island-tab', (ev) => {
+      if (ev.payload === 'lighting') {
+        setActiveNav('lighting');
+      } else if (ev.payload === 'stage') {
+        setActiveNav('appearance');
       }
     }).then((fn) => {
       unlistenTab = fn;
@@ -83,33 +85,7 @@ export function App() {
       unlisten?.();
       unlistenTab?.();
     };
-  }, [setActiveNav, setRequestedIslandTab]);
-
-  // Keep the Studio's island state in step with changes made outside this window (the native
-  // System Tray toggle, the overlay's own controls). Only config/mode changes are applied, so the
-  // frequent media/telemetry emits do not re-render the Studio.
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let disposed = false;
-    const unlisteners: (() => void)[] = [];
-    const keep = (fn: () => void) => (disposed ? fn() : unlisteners.push(fn));
-    void listen<DynamicIslandState>('island:state-changed', (ev) => {
-      const next = ev.payload;
-      const { islandState: cur, workspace: ws } = useAppStore.getState();
-      if (cur && cur.mode === next.mode && JSON.stringify(cur.config) === JSON.stringify(next.config)) return;
-      useAppStore.setState({
-        islandState: cur ? { ...cur, mode: next.mode, config: next.config } : next,
-        workspace: ws ? { ...ws, island: next.config } : ws,
-      });
-    }).then(keep);
-    void listen<LiquidGlassWorkspace>('workspace:changed', (ev) => {
-      useAppStore.setState({ workspace: ev.payload });
-    }).then(keep);
-    return () => {
-      disposed = true;
-      unlisteners.forEach((fn) => fn());
-    };
-  }, []);
+  }, [setActiveNav]);
 
   useEffect(() => {
     try {
@@ -121,30 +97,19 @@ export function App() {
 
   const renderPage = () => {
     switch (activeNav) {
-      case 'dashboard':
-        return <DashboardPage />;
-      case 'liquid-glass':
-        return <LiquidGlassPage />;
-      case 'glass-playground':
-        return <LiquidGlassPlaygroundPage />;
-      case 'dynamic-island':
-        return <DynamicIslandPage />;
-      case 'animations':
-        return <AnimationPlaygroundPage />;
-      case 'themes':
-        return <ThemesPage />;
-      case 'taskbar':
-        return <TaskbarPage />;
-      case 'start-menu':
-        return <StartMenuPage />;
       case 'appearance':
         return <AppearancePage />;
-      case 'wallpapers':
-        return <WallpapersPage />;
-      case 'icons':
-        return <IconsPage />;
-      case 'settings':
-        return <SettingsPage />;
+      case 'lighting':
+        return <LightingStudioPage />;
+      case 'media':
+        return <MediaPage />;
+      case 'behavior':
+        return <BehaviorPage />;
+      case 'preferences':
+        return <PreferencesPage />;
+      case 'home':
+      default:
+        return <HomePage />;
     }
   };
 
@@ -167,10 +132,10 @@ export function App() {
                   <AnimatePresence mode="wait">
                     <motion.div
                       key={activeNav}
-                      initial={{ opacity: 0, y: 6 }}
+                      initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -6 }}
-                      transition={{ duration: 0.14 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.12 }}
                     >
                       <Suspense fallback={null}>{renderPage()}</Suspense>
                     </motion.div>
@@ -188,7 +153,7 @@ export function App() {
 function LoadingStudioNotice() {
   const { t } = useI18n();
   return (
-    <div className="flex h-full items-center justify-center text-xs text-slate-400">
+    <div className="flex h-64 items-center justify-center text-xs text-[var(--text-secondary)]">
       {t('common:initializing')}
     </div>
   );

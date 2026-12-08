@@ -5,7 +5,8 @@ export type I18nNamespace =
   | 'settings'
   | 'dynamic-island'
   | 'media'
-  | 'lighting';
+  | 'lighting'
+  | 'studio';
 
 export type TranslationDictionary = Record<string, unknown>;
 

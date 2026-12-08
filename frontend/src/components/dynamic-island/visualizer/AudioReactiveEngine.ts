@@ -72,7 +72,15 @@ function avgSlice(arr: readonly number[] | undefined, from: number, to: number):
 /**
  * Steps a pre-allocated AudioReactiveData container smoothly from raw Rust WASAPI FFT + waveform data
  * at the WebGL render loop rate without creating garbage or dropping fast musical transients.
+ *
+ * Reactivity follows the audio that is actually coming out of the speakers. `isMediaPlaying`
+ * (GSMTC) is only a hint: browsers and games often report a paused or missing session while
+ * sound plays, so without the hint the signal just has to clear a slightly higher noise floor,
+ * which keeps short UI sounds from twitching the visuals.
  */
+/** Noise-floor multiplier used when no media session vouches for playback. */
+export const UNHINTED_FLOOR_SCALE = 2.5;
+
 export function stepAudioReactiveState(
   target: AudioReactiveData,
   incoming: AudioSpectrumFrame | undefined,
@@ -94,11 +102,13 @@ export function stepAudioReactiveState(
   dt = 1 / 60
 ): void {
   const safeDt = Math.max(1 / 240, Math.min(0.05, Number.isFinite(dt) ? dt : 1 / 60));
-  const active = Boolean(config.audio_reactivity_enabled && isMediaPlaying && incoming);
+  const active = Boolean(config.audio_reactivity_enabled && incoming);
 
-  const noiseFloor = Math.max(0.002, config.noise_threshold ?? 0.015);
+  const baseFloor = Math.max(0.002, config.noise_threshold ?? 0.015);
   const rawRms = active ? clamp01(incoming!.amplitude) : 0;
-  const aboveFloor = active && (incoming!.playing || rawRms >= noiseFloor);
+  const aboveFloor = isMediaPlaying
+    ? active && (incoming!.playing || rawRms >= baseFloor)
+    : active && rawRms >= baseFloor * UNHINTED_FLOOR_SCALE;
 
   const sens = Math.max(0.2, config.audio_sensitivity ?? 1.0);
   const bassGain = sens * (config.bass_sensitivity ?? 1.15);

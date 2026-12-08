@@ -1,10 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { listen } from '@tauri-apps/api/event';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AudioWaveform,
   Bluetooth,
+  Crop,
   ExternalLink,
+  Flashlight,
+  Mic,
+  MicOff,
   Moon,
   Palette,
   Pause,
@@ -28,8 +33,13 @@ import {
 } from '../../design-system/ambient-color';
 import { useLiquidGlass, useResolvedGlassMaterial } from '../../design-system/liquid-glass';
 import { useI18n } from '../../localization';
-import { tauriClient } from '../../services/tauriClient';
-import type { MediaSessionInfo, SystemTelemetry, VisualizerMode } from '../../types/liquidGlass';
+import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
+import type {
+  LightingStudioConfig,
+  MediaSessionInfo,
+  SystemTelemetry,
+  VisualizerMode,
+} from '../../types/liquidGlass';
 import { GlassButton, GlassSlider, GlassToggle } from '../glass';
 import { NetworkIcon } from './NetworkIcon';
 import { MarqueeText } from './MarqueeText';
@@ -56,12 +66,15 @@ interface QuickLightingPopoverProps {
   open: boolean;
   audioReactivityEnabled: boolean;
   visualizerMode?: VisualizerMode;
+  lighting?: LightingStudioConfig;
   onChangeVisualizerMode?: (mode: VisualizerMode) => void;
+  onChangeLighting?: (patch: Partial<LightingStudioConfig>) => void;
   telemetry?: SystemTelemetry;
   media?: MediaSessionInfo;
   darkMode?: boolean;
   onSetVolume?: (percent: number) => void;
   onToggleMute?: () => void;
+  onToggleMic?: () => void;
   onSetBrightness?: (percent: number) => void;
   onMediaAction?: (action: 'play' | 'pause' | 'toggle' | 'next' | 'previous') => void;
   onToggleThemeMode?: () => void;
@@ -100,12 +113,15 @@ export function QuickLightingPopover({
   open,
   audioReactivityEnabled,
   visualizerMode = 'orb',
+  lighting,
   onChangeVisualizerMode,
+  onChangeLighting,
   telemetry,
   media,
   darkMode = true,
   onSetVolume,
   onToggleMute,
+  onToggleMic,
   onSetBrightness,
   onMediaAction,
   onToggleThemeMode,
@@ -231,6 +247,38 @@ export function QuickLightingPopover({
   useEffect(() => setOptimisticMode(null), [visualizerMode]);
   const activeVisualizerMode = optimisticMode ?? visualizerMode;
 
+  const [flashlightOn, setFlashlightOn] = useState(false);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const pending = listen<boolean>('screen-light:changed', (ev) => {
+      setFlashlightOn(Boolean(ev.payload));
+    });
+    return () => {
+      void pending.then((fn) => fn()).catch(() => undefined);
+    };
+  }, []);
+
+  const [localLightingPatch, setLocalLightingPatch] = useState<Partial<LightingStudioConfig>>({});
+  useEffect(() => {
+    setLocalLightingPatch({});
+  }, [lighting?.audio_sensitivity, lighting?.bass_sensitivity, lighting?.fps_limit]);
+
+  const effectiveAudioSensitivity =
+    localLightingPatch.audio_sensitivity ?? lighting?.audio_sensitivity ?? 1.0;
+  const effectiveBassSensitivity =
+    localLightingPatch.bass_sensitivity ?? lighting?.bass_sensitivity ?? 1.15;
+  const effectiveFpsLimit = localLightingPatch.fps_limit ?? lighting?.fps_limit ?? 60;
+
+  const commitLightingPatch = (patch: Partial<LightingStudioConfig>) => {
+    onActivity?.();
+    setLocalLightingPatch((prev) => ({ ...prev, ...patch }));
+    if (onChangeLighting) {
+      onChangeLighting(patch);
+      return;
+    }
+    void tauriClient.updateLightingConfig(patch);
+  };
+
   const handleSelectVisualizerMode = (mode: VisualizerMode) => {
     onActivity?.();
     setOptimisticMode(mode);
@@ -238,13 +286,7 @@ export function QuickLightingPopover({
       onChangeVisualizerMode(mode);
       return;
     }
-    // Fallback for hosts without a lighting handler: persist directly; every window picks the
-    // change up through the `workspace:changed` event.
-    void tauriClient
-      .getLiquidGlassWorkspace()
-      .then((ws) =>
-        tauriClient.saveLiquidGlassWorkspace({ ...ws, lighting: { ...ws.lighting, mode } })
-      );
+    commitLightingPatch({ mode });
   };
 
   const handleOpenFull = () => {
@@ -476,6 +518,70 @@ export function QuickLightingPopover({
                     <span className="truncate">
                       {darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode')}
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={telemetry.mic_active}
+                    onClick={() => {
+                      onActivity?.();
+                      if (onToggleMic) {
+                        onToggleMic();
+                      } else {
+                        void tauriClient.setMicMute(telemetry.mic_active);
+                      }
+                    }}
+                    className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[10px] font-medium transition ${
+                      telemetry.mic_active
+                        ? 'border-amber-300/35 bg-amber-400/15 hover:bg-amber-400/22'
+                        : 'border-white/10 bg-white/8 hover:bg-white/14'
+                    }`}
+                  >
+                    {telemetry.mic_active ? (
+                      <Mic className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    ) : (
+                      <MicOff className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                    )}
+                    <span className="truncate">
+                      {telemetry.mic_active
+                        ? t('dynamic-island:expanded.micActive')
+                        : t('dynamic-island:expanded.micMuted')}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={flashlightOn}
+                    onClick={() => {
+                      onActivity?.();
+                      const next = !flashlightOn;
+                      setFlashlightOn(next);
+                      void tauriClient.setScreenLight(next).catch(() => undefined);
+                    }}
+                    className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[10px] font-medium transition ${
+                      flashlightOn
+                        ? 'border-amber-200/45 bg-amber-300/20 text-amber-100 hover:bg-amber-300/28'
+                        : 'border-white/10 bg-white/8 hover:bg-white/14'
+                    }`}
+                  >
+                    <Flashlight
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        flashlightOn ? 'text-amber-200' : 'opacity-80'
+                      }`}
+                    />
+                    <span className="truncate">{t('dynamic-island:utilities.flashlight')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onActivity?.();
+                      void tauriClient.triggerScreenshot();
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-2 py-1.5 text-left text-[10px] font-medium hover:bg-white/14"
+                  >
+                    <Crop className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    <span className="truncate">{t('dynamic-island:utilities.screenshot')}</span>
                   </button>
                 </div>
               )}
@@ -791,6 +897,40 @@ export function QuickLightingPopover({
                 accentHex={ambient.palette.primary}
                 className="!px-3 !py-1.5"
               />
+
+              {/* VISUALIZER SENSITIVITY & FREQUENCY SLIDERS */}
+              <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/20 px-2.5 py-2">
+                <GlassSlider
+                  label={t('lighting:quickSettings.sensitivity')}
+                  valueLabel={`${Math.round(effectiveAudioSensitivity * 100)}%`}
+                  min={0.3}
+                  max={2.2}
+                  step={0.05}
+                  value={effectiveAudioSensitivity}
+                  onChange={(v) => commitLightingPatch({ audio_sensitivity: v })}
+                  accentHex={ambient.palette.primary}
+                />
+                <GlassSlider
+                  label={t('lighting:quickSettings.bassGain')}
+                  valueLabel={`${Math.round(effectiveBassSensitivity * 100)}%`}
+                  min={0.3}
+                  max={2.4}
+                  step={0.05}
+                  value={effectiveBassSensitivity}
+                  onChange={(v) => commitLightingPatch({ bass_sensitivity: v })}
+                  accentHex={ambient.palette.primary}
+                />
+                <GlassSlider
+                  label={t('lighting:quickSettings.frameRate')}
+                  valueLabel={`${effectiveFpsLimit} FPS`}
+                  min={15}
+                  max={120}
+                  step={15}
+                  value={effectiveFpsLimit}
+                  onChange={(v) => commitLightingPatch({ fps_limit: Math.round(v) })}
+                  accentHex={ambient.palette.primary}
+                />
+              </div>
 
                 </>
               )}

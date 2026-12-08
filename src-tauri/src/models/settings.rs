@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use super::theme::{
-    IconsConfig, StartMenuConfig, TaskbarAlignment, TaskbarConfig, TaskbarSearchMode, ThemeMode,
-    WallpaperMode, WindowCornerPreference,
-};
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowsVersionInfo {
@@ -18,48 +20,17 @@ pub struct WindowsVersionInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThirdPartyToolStatus {
-    pub id: String,
-    pub name: String,
-    pub installed: bool,
-    pub running: bool,
-    pub role: String,
-    pub conflicts_with: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemDiagnostics {
     pub windows: WindowsVersionInfo,
-    pub third_party_tools: Vec<ThirdPartyToolStatus>,
-    pub conflicts: Vec<String>,
-    pub active_theme_id: Option<String>,
-    pub has_baseline_backup: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MonitorWallpaperInfo {
-    pub monitor_id: String,
-    pub device_name: String,
-    pub wallpaper_path: Option<String>,
-    pub width: u32,
-    pub height: u32,
-    pub is_primary: bool,
-}
-
+/// The Windows light/dark state the island's appearance toggle reads and writes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CurrentAppearanceSnapshot {
     pub app_mode: ThemeMode,
     pub system_mode: ThemeMode,
     pub accent_color: String,
     pub transparency_enabled: bool,
-    pub colorize_titlebars: bool,
-    pub colorize_taskbar: bool,
-    pub window_corners: WindowCornerPreference,
-    pub wallpaper_path: Option<String>,
-    pub wallpaper_mode: WallpaperMode,
-    pub taskbar: TaskbarConfig,
-    pub start_menu: StartMenuConfig,
-    pub icons: IconsConfig,
 }
 
 impl Default for CurrentAppearanceSnapshot {
@@ -69,65 +40,18 @@ impl Default for CurrentAppearanceSnapshot {
             system_mode: ThemeMode::Dark,
             accent_color: "#00E5FF".to_string(),
             transparency_enabled: true,
-            colorize_titlebars: false,
-            colorize_taskbar: false,
-            window_corners: WindowCornerPreference::Rounded,
-            wallpaper_path: None,
-            wallpaper_mode: WallpaperMode::Fill,
-            taskbar: TaskbarConfig {
-                alignment: TaskbarAlignment::Center,
-                transparency: true,
-                auto_hide: false,
-                search_mode: Some(TaskbarSearchMode::IconOnly),
-                show_widgets: Some(true),
-                show_task_view: Some(true),
-                multi_monitor_mode: Some(super::theme::MultiMonitorTaskbarMode::All),
-            },
-            start_menu: StartMenuConfig {
-                layout: super::theme::StartMenuLayout::Default,
-                show_recommendations: true,
-            },
-            icons: IconsConfig::default(),
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BackupRecord {
-    pub id: String,
-    pub label: String,
-    pub scope: String,
-    pub is_baseline: bool,
-    pub created_at: String,
-    pub snapshot: CurrentAppearanceSnapshot,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuditLogEntry {
-    pub id: i64,
-    pub action: String,
-    pub target: String,
-    pub status: String,
-    pub details: String,
-    pub backup_id: Option<String>,
-    pub created_at: String,
 }
 
 fn default_true() -> bool {
     true
 }
 
+/// Unknown keys left over from older builds (backup/safety toggles) are ignored on load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppPreferences {
-    #[serde(default = "default_true")]
-    pub auto_backup_before_apply: bool,
-    #[serde(default = "default_true")]
-    pub confirm_risky_operations: bool,
-    #[serde(default = "default_true")]
-    pub live_preview_enabled: bool,
-    #[serde(default = "default_true")]
-    pub third_party_warnings_enabled: bool,
     #[serde(default)]
     pub start_with_windows: bool,
     #[serde(default)]
@@ -143,10 +67,6 @@ pub struct AppPreferences {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
-            auto_backup_before_apply: true,
-            confirm_risky_operations: true,
-            live_preview_enabled: true,
-            third_party_warnings_enabled: true,
             start_with_windows: false,
             start_minimized: false,
             minimize_to_tray: true,
@@ -169,7 +89,6 @@ mod tests {
             "third_party_warnings_enabled": false
         }"#;
         let parsed: AppPreferences = serde_json::from_str(legacy).unwrap();
-        assert!(!parsed.auto_backup_before_apply);
         assert!(!parsed.start_with_windows);
         assert!(!parsed.start_minimized);
         assert!(parsed.minimize_to_tray);

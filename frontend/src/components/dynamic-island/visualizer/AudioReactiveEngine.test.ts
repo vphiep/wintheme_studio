@@ -102,3 +102,29 @@ test('AudioReactiveEngine enforces beat cooldown to prevent false rapid triggers
   }
   assert.ok(state.beat < firstBeat);
 });
+
+test('AudioReactiveEngine follows real audio even when the media session reports paused', () => {
+  const state = createAudioReactiveState();
+  // e.g. a browser tab or game: sound is playing but GSMTC says nothing is.
+  const music = makeFrame({ bass: 0.7, amplitude: 0.5 });
+  for (let i = 0; i < 20; i++) {
+    stepAudioReactiveState(state, music, false, DEFAULT_CFG, 1 / 60);
+  }
+  assert.equal(state.playing, true);
+  assert.ok(state.bass > 0.3);
+  assert.ok(state.rms > 0.2);
+});
+
+test('AudioReactiveEngine ignores faint sounds when no media session vouches for playback', () => {
+  const faint = makeFrame({ playing: true, amplitude: 0.02, bass: 0.05, beat: 0 });
+
+  const unhinted = createAudioReactiveState();
+  const hinted = createAudioReactiveState();
+  for (let i = 0; i < 20; i++) {
+    stepAudioReactiveState(unhinted, faint, false, DEFAULT_CFG, 1 / 60);
+    stepAudioReactiveState(hinted, faint, true, DEFAULT_CFG, 1 / 60);
+  }
+  assert.equal(unhinted.playing, false);
+  assert.ok(unhinted.rms < 0.005);
+  assert.ok(hinted.rms > 0.01);
+});

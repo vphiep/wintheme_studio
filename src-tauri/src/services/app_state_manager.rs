@@ -3,10 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::errors::AppResult;
-use crate::events::emit_workspace_updated;
 use crate::models::settings::AppPreferences;
 use crate::platform::startup::StartupManager;
-use crate::windows::desktop_window::DesktopShellManager;
 use crate::windows::island_window::{IslandWindowManager, DYNAMIC_ISLAND_LABEL};
 use crate::windows::lifecycle::WindowLifecycleManager;
 use crate::windows::tray_manager::{SystemTrayManager, TrayAction};
@@ -84,34 +82,29 @@ impl ApplicationStateManager {
         let Some(st) = app.try_state::<AppState>() else {
             return Ok(false);
         };
-        let (mut island_cfg, _) = st.island.cached_config_and_mode()?;
-        let next_active = !(island_cfg.enabled && island_cfg.overlay_window_open);
-        island_cfg.enabled = next_active;
-        island_cfg.overlay_window_open = next_active;
+        // The live runtime config is authoritative (cached: no SQLite read on the tray path);
+        // update_config drives the window first, then persists and broadcasts the workspace.
+        let (mut island, _) = st.island.cached_config_and_mode()?;
+        let next_active = !(island.enabled && island.overlay_window_open);
+        island.enabled = next_active;
+        island.overlay_window_open = next_active;
 
-        st.island.update_config(app, &st.db, island_cfg.clone())?;
-        st.audio_viz.configure(
-            island_cfg.audio_visualization_enabled,
-            island_cfg.visualization_fps,
-        );
+        st.island.update_config(app, &st.db, island.clone())?;
+        st.audio_viz
+            .configure(island.audio_visualization_enabled, island.visualization_fps);
         st.osd
-            .configure(island_cfg.system_hud_enabled, island_cfg.hide_windows_osd);
-        if let Ok(mut ws) = st.db.get_liquid_glass_workspace() {
-            ws.island = island_cfg;
-            emit_workspace_updated(app, &ws);
-        }
+            .configure(island.system_hud_enabled, island.hide_windows_osd);
         Ok(next_active)
     }
 
     pub fn open_quick_settings(app: &AppHandle) -> AppResult<()> {
         let already_open = app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some();
         if let Some(st) = app.try_state::<AppState>() {
-            let mut ws = st.db.get_liquid_glass_workspace()?;
-            if !(ws.island.enabled && ws.island.overlay_window_open) {
-                ws.island.enabled = true;
-                ws.island.overlay_window_open = true;
-                st.island.update_config(app, &st.db, ws.island.clone())?;
-                emit_workspace_updated(app, &ws);
+            let mut island = st.island.snapshot()?.config;
+            if !(island.enabled && island.overlay_window_open) {
+                island.enabled = true;
+                island.overlay_window_open = true;
+                st.island.update_config(app, &st.db, island)?;
             }
             if let Ok((cfg, mode)) = st.island.cached_config_and_mode() {
                 let _ = IslandWindowManager::set_quick_popover_open(app, &cfg, mode, true);
@@ -176,9 +169,9 @@ impl ApplicationStateManager {
 
     pub fn exit_application(app: &AppHandle) {
         WindowLifecycleManager::mark_exiting();
+        crate::windows::hotkey_manager::GlobalHotkeyManager::shutdown();
         SystemTrayManager::shutdown();
         let _ = IslandWindowManager::close_if_open(app);
-        let _ = DesktopShellManager::close(app);
         app.exit(0);
     }
 }

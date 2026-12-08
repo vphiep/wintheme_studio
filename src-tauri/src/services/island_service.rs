@@ -1,14 +1,14 @@
 use std::sync::Mutex;
 
 use chrono::Utc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use crate::errors::{AppError, AppResult};
-use crate::events::emit_island_state;
+use crate::events::{emit_island_state, emit_workspace_updated};
 use crate::models::liquid_glass::{
     DynamicIslandConfig, DynamicIslandMode, DynamicIslandState, IslandNotification,
-    LiquidGlassWorkspace, MediaSessionInfo,
+    MediaSessionInfo,
 };
 use crate::platform::media_session::{set_browser_media_context, set_selected_session_id, MediaSessionPlatform};
 use crate::models::liquid_glass::BrowserMediaContext;
@@ -191,6 +191,17 @@ impl IslandService {
 
         // Drive the overlay window immediately so tray/button toggles have zero SQLite latency.
         if config.overlay_window_open && config.enabled {
+            if !config.respect_fullscreen {
+                let _ = IslandWindowManager::set_fullscreen_suppressed(app, false);
+            }
+            if !config.follow_active_monitor {
+                let _ = IslandWindowManager::set_active_monitor_override(
+                    app,
+                    &config,
+                    next.mode,
+                    None,
+                );
+            }
             IslandWindowManager::open_or_update(app, &config, next.mode)?;
         } else {
             // Plays the exit (the entrance backwards) before the window really closes.
@@ -199,10 +210,63 @@ impl IslandService {
 
         emit_island_state(app, &next);
 
-        let mut ws: LiquidGlassWorkspace = db.get_liquid_glass_workspace()?;
-        ws.island = config;
-        db.save_liquid_glass_workspace(&ws)?;
+        // Persist only the island section (read-modify-write under one lock, so a concurrent
+        // lighting patch is never overwritten), then tell every window.
+        let saved = db.update_liquid_glass_workspace(|ws| {
+            ws.island = config;
+            Ok(())
+        })?;
+        emit_workspace_updated(app, &saved);
         Ok(next)
+    }
+
+    /// Synchronizes active-monitor tracking (moving the island to whichever display currently has
+    /// focus when `follow_active_monitor` is enabled) and hides/restores the overlay when a
+    /// fullscreen window covers that monitor and `respect_fullscreen` is enabled.
+    pub fn sync_fullscreen_suppression(&self, app: &AppHandle) -> AppResult<()> {
+        let (config, mode) = {
+            let guard = self.lock_state()?;
+            (guard.config.clone(), guard.mode)
+        };
+        let active = config.enabled && config.overlay_window_open;
+
+        if !active || !config.follow_active_monitor {
+            let _ = IslandWindowManager::set_active_monitor_override(app, &config, mode, None);
+        } else {
+            let overlay_hwnd = app
+                .get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
+            let rects = crate::platform::displays::DisplayPlatform::enumerate_monitor_full_rects();
+            if let Some(idx) =
+                crate::platform::win32::Win32Platform::active_foreground_monitor_index(
+                    &rects,
+                    overlay_hwnd,
+                )
+            {
+                let _ = IslandWindowManager::set_active_monitor_override(
+                    app,
+                    &config,
+                    mode,
+                    Some(idx),
+                );
+            }
+        }
+
+        if !active || !config.respect_fullscreen {
+            return IslandWindowManager::set_fullscreen_suppressed(app, false);
+        }
+
+        let effective_index = IslandWindowManager::effective_monitor_index(&config);
+        let Some(mon_rect) =
+            crate::platform::displays::DisplayPlatform::monitor_full_rect(effective_index)
+        else {
+            return Ok(());
+        };
+        let fullscreen =
+            crate::platform::win32::Win32Platform::is_foreground_fullscreen_on_monitor(mon_rect);
+        IslandWindowManager::set_fullscreen_suppressed(app, fullscreen)
     }
 
     pub fn push_notification(

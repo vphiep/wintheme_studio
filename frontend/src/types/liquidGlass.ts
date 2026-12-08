@@ -53,6 +53,10 @@ export interface DynamicIslandConfig {
   glass_material?: import('../design-system/liquid-glass/LiquidGlassOptics').IslandGlassMaterialSettings;
   /** Entrance animation for Notch / Dynamic Island creation. */
   entrance_animation?: import('../animations/entrance/entrance-presets').EntranceAnimationSettings;
+  follow_active_monitor?: boolean;
+  global_hotkey_enabled?: boolean;
+  global_hotkey_shortcut?: string;
+  global_hotkey_action?: 'toggle_expand' | 'toggle_visibility';
 }
 
 export interface IslandHudEvent {
@@ -238,6 +242,12 @@ export interface DynamicIslandState {
   telemetry: SystemTelemetry;
 }
 
+/** A Start-menu app for the island's Quick Apps tab. */
+export interface InstalledAppShortcut {
+  name: string;
+  target: string;
+}
+
 export interface DisplayBounds {
   index: number;
   x: number;
@@ -247,48 +257,9 @@ export interface DisplayBounds {
   is_primary: boolean;
 }
 
-export interface DockShortcutItem {
-  id: string;
-  label: string;
-  target: string;
-  accent: string;
-  icon_key: string;
-}
-
-export interface DockConfig {
-  enabled: boolean;
-  material: GlassMaterialVariant;
-  position: string;
-  icon_size: number;
-  icon_spacing: number;
-  magnification_scale: number;
-  auto_hide: boolean;
-  monitor_index: number;
-  shortcuts: DockShortcutItem[];
-}
-
-export interface InstalledAppShortcut {
-  name: string;
-  target: string;
-}
-
-export interface WidgetLayoutItem {
-  id: string;
-  kind: string;
-  title: string;
-  enabled: boolean;
-  material: GlassMaterialVariant;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 export interface LiquidGlassWorkspace {
   active_material: GlassMaterialVariant;
   adaptive_wallpaper_tint: boolean;
   island: DynamicIslandConfig;
-  dock: DockConfig;
-  widgets: WidgetLayoutItem[];
   lighting: LightingStudioConfig;
 }

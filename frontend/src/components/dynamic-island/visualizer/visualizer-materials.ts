@@ -179,7 +179,11 @@ export function createSilkWaveMaterial(
     uniforms: {
       ...createSharedAudioColorUniforms(cfg, palette, waveformRef, spectrumRef),
       uAspect: { value: 2.2 },
+      uFlow: { value: 0 },
     },
+    // The only object in the scene, drawn over a cleared target: writing colour + alpha
+    // straight through matches the non-premultiplied canvas and avoids dark fringes.
+    blending: THREE.NoBlending,
     vertexShader: AURORA_VERTEX_SHADER,
     fragmentShader: SILK_WAVE_FRAGMENT_SHADER,
   });

@@ -101,7 +101,7 @@ export function NotchTodoView({
               setAddingTask((v) => !v);
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 rounded-full bg-white/14 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-white/24"
+            className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-white/25"
           >
             {addingTask ? null : <Plus className="h-3 w-3" />}
             {addingTask ? t('common:actions.cancel') : addShortLabel}
@@ -117,26 +117,32 @@ export function NotchTodoView({
             submitDraft();
           }}
           onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
           className="mb-1.5 flex items-center gap-1.5"
         >
           <input
             value={draftTitle}
             autoFocus
             onChange={(e) => setDraftTitle(e.target.value)}
+            onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              e.stopPropagation();
               if (e.key === 'Escape') setAddingTask(false);
             }}
             placeholder={t('dynamic-island:notchHub.taskPlaceholder')}
-            className="min-w-0 flex-1 rounded-xl border border-white/18 bg-white/10 px-2.5 py-1 text-[11px] text-white placeholder-white/40 outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] text-white placeholder-white/40 outline-none"
           />
           <input
             value={draftTime}
             onChange={(e) => setDraftTime(e.target.value)}
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
             placeholder="18:00"
-            className="w-16 rounded-xl border border-white/15 bg-white/8 px-2 py-1 text-center font-tabular text-[11px] text-white placeholder-white/35 outline-none"
+            className="w-16 rounded-xl border border-white/15 bg-white/[0.08] px-2 py-1 text-center font-tabular text-[11px] text-white placeholder-white/40 outline-none"
           />
           <button
             type="submit"
+            onPointerDown={(e) => e.stopPropagation()}
             className="rounded-xl bg-cyan-400 px-3 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-cyan-300"
           >
             {t('common:actions.save')}
@@ -147,9 +153,19 @@ export function NotchTodoView({
       {/* Checklist Items */}
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5 [scrollbar-width:none]">
         {todos.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-[11.5px] text-white/45">
-            {t('dynamic-island:notchHub.taskPlaceholder')}
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivity();
+              setAddingTask(true);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="flex h-full w-full items-center justify-center rounded-xl text-[11.5px] text-white/50 transition hover:bg-white/[0.04] hover:text-white/80"
+          >
+            <Plus className="mr-1.5 h-3.5 w-3.5" />
+            {t('dynamic-island:notchHub.addTask')}
+          </button>
         ) : (
           todos.map((item) => {
             const hasTime =
@@ -164,11 +180,12 @@ export function NotchTodoView({
                   onActivity();
                   toggleTodo(item.id);
                 }}
+                onPointerDown={(e) => e.stopPropagation()}
                 className="group flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-1.5 py-1 transition hover:bg-white/[0.06]"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
-                    className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition ${
+                    className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
                       item.completed
                         ? 'border-cyan-400 bg-cyan-400 text-slate-950 shadow-sm'
                         : 'border-white/35 bg-transparent'
