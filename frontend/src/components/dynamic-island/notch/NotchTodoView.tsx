@@ -25,6 +25,7 @@ interface NotchTodoViewProps {
  * - Floating glass bottom pill dock
  */
 export function NotchTodoView({
+  accentHex,
   activePage,
   onSelectPage,
   onToggleQuickSettings,
@@ -218,7 +219,7 @@ export function NotchTodoView({
         onOpenQuickSettings={onToggleQuickSettings}
         onCollapse={onCollapse}
         onActivity={onActivity}
-        accentHex="#22D3EE"
+        accentHex={accentHex}
       />
     </div>
   );

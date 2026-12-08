@@ -5,25 +5,31 @@ import type { AudioSpectrumFrame } from '../../../types/liquidGlass';
 
 export type NotchHubPage =
   | 'media'
-  | 'utilities'
+  | 'apps'
   | 'widgets'
+  | 'utilities'
+  | 'todolist'
   | 'clipboard'
   | 'audio_studio'
-  | 'todolist'
   | 'shelf'
+  | 'calendar'
   | 'lighting'
-  | 'quick';
+  | 'quick'
+  | 'system';
 
 export const NOTCH_HUB_PAGES: NotchHubPage[] = [
   'media',
-  'utilities',
+  'apps',
   'widgets',
+  'utilities',
+  'todolist',
   'clipboard',
   'audio_studio',
-  'todolist',
   'shelf',
+  'calendar',
   'lighting',
   'quick',
+  'system',
 ];
 
 interface NotchHeaderBarProps {

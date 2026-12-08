@@ -24,6 +24,7 @@ interface NotchClipboardViewProps {
   activePage: NotchHubPage;
   onSelectPage: (page: NotchHubPage) => void;
   onOpenQuickSettings?: () => void;
+  onCollapse?: () => void;
   onActivity: () => void;
 }
 
@@ -45,6 +46,7 @@ export function NotchClipboardView({
   activePage,
   onSelectPage,
   onOpenQuickSettings,
+  onCollapse,
   onActivity,
 }: NotchClipboardViewProps) {
   const { t } = useI18n();
@@ -188,6 +190,7 @@ export function NotchClipboardView({
         activePage={activePage}
         onSelectPage={onSelectPage}
         onOpenQuickSettings={onOpenQuickSettings}
+        onCollapse={onCollapse}
         onActivity={onActivity}
         accentHex={accentHex}
       />

@@ -15,6 +15,7 @@ interface NotchAudioStudioViewProps {
   activePage: NotchHubPage;
   onSelectPage: (page: NotchHubPage) => void;
   onOpenQuickSettings?: () => void;
+  onCollapse?: () => void;
   onActivity: () => void;
 }
 
@@ -31,6 +32,7 @@ export function NotchAudioStudioView({
   activePage,
   onSelectPage,
   onOpenQuickSettings,
+  onCollapse,
   onActivity,
 }: NotchAudioStudioViewProps) {
   const { t } = useI18n();
@@ -368,6 +370,7 @@ export function NotchAudioStudioView({
         activePage={activePage}
         onSelectPage={onSelectPage}
         onOpenQuickSettings={onOpenQuickSettings}
+        onCollapse={onCollapse}
         onActivity={onActivity}
         accentHex={accentHex}
       />

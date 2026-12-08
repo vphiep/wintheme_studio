@@ -134,6 +134,9 @@ export function DynamicIslandPage() {
   const accent = appearance?.accent_color ?? '#38BDF8';
   const darkMode = (appearance?.app_mode ?? 'dark') === 'dark';
   const cfg = islandState.config;
+  // Same definition as the System Tray ("enabled && overlay_window_open"): the overlay only opens
+  // when both are set, so toggling one of them alone left the app and the tray disagreeing.
+  const overlayActive = cfg.enabled && cfg.overlay_window_open;
 
   const handleToggleThemeMode = () => {
     if (!appearance) return;
@@ -193,12 +196,13 @@ export function DynamicIslandPage() {
             onClick={() =>
               void updateIslandConfig({
                 ...cfg,
-                overlay_window_open: !cfg.overlay_window_open,
+                enabled: !overlayActive,
+                overlay_window_open: !overlayActive,
               })
             }
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {cfg.overlay_window_open
+            {overlayActive
               ? t('dynamic-island:overlay.close')
               : t('dynamic-island:overlay.open')}
           </GlassButton>

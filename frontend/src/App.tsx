@@ -12,6 +12,7 @@ import { useSystemBootstrap } from './hooks/useSystemBootstrap';
 import { AppShell } from './layouts/AppShell';
 import { isTauriRuntime } from './services/tauriClient';
 import { useAppStore } from './stores/useAppStore';
+import type { DynamicIslandState, LiquidGlassWorkspace } from './types/liquidGlass';
 import type { NavSection } from './types/settings';
 
 // Pages are code-split so only the visited ones are parsed and kept in the JS heap.
@@ -83,6 +84,32 @@ export function App() {
       unlistenTab?.();
     };
   }, [setActiveNav, setRequestedIslandTab]);
+
+  // Keep the Studio's island state in step with changes made outside this window (the native
+  // System Tray toggle, the overlay's own controls). Only config/mode changes are applied, so the
+  // frequent media/telemetry emits do not re-render the Studio.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    const unlisteners: (() => void)[] = [];
+    const keep = (fn: () => void) => (disposed ? fn() : unlisteners.push(fn));
+    void listen<DynamicIslandState>('island:state-changed', (ev) => {
+      const next = ev.payload;
+      const { islandState: cur, workspace: ws } = useAppStore.getState();
+      if (cur && cur.mode === next.mode && JSON.stringify(cur.config) === JSON.stringify(next.config)) return;
+      useAppStore.setState({
+        islandState: cur ? { ...cur, mode: next.mode, config: next.config } : next,
+        workspace: ws ? { ...ws, island: next.config } : ws,
+      });
+    }).then(keep);
+    void listen<LiquidGlassWorkspace>('workspace:changed', (ev) => {
+      useAppStore.setState({ workspace: ev.payload });
+    }).then(keep);
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, []);
 
   useEffect(() => {
     try {

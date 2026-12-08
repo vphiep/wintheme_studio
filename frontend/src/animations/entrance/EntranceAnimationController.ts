@@ -2,16 +2,20 @@ import { animate, type AnimationPlaybackControls, type MotionValue } from 'frame
 import type { EntranceAnimationConfig, EntrancePresetId, EntranceStage } from './entrance-presets';
 import { ElasticSpringAnimation } from './strategies/ElasticSpringAnimation.ts';
 import { GlassUnfoldAnimation } from './strategies/GlassUnfoldAnimation.ts';
+import { GravityPullAnimation } from './strategies/GravityPullAnimation.ts';
 import { InkSplashAnimation } from './strategies/InkSplashAnimation.ts';
 import { LightSweepAnimation } from './strategies/LightSweepAnimation.ts';
 import { LiquidDripAnimation } from './strategies/LiquidDripAnimation.ts';
 import { LiquidDropAnimation } from './strategies/LiquidDropAnimation.ts';
 import { LiquidWaveAnimation } from './strategies/LiquidWaveAnimation.ts';
+import { LoadingDotsAnimation } from './strategies/LoadingDotsAnimation.ts';
 import { MinimalFadeAnimation } from './strategies/MinimalFadeAnimation.ts';
 import { MorphingBlobAnimation } from './strategies/MorphingBlobAnimation.ts';
+import { TumbleDropAnimation } from './strategies/TumbleDropAnimation.ts';
 import { TopEdgeLiquidRevealAnimation } from './strategies/TopEdgeLiquidRevealAnimation.ts';
 import {
   EASE_OUT,
+  smoothstep,
   type Ease,
   type EntranceHandles,
   type EntranceStrategy,
@@ -22,6 +26,9 @@ export type { ContentChoreographyMode, EntranceHandles, MaterialChoreographyMode
 
 const STRATEGIES: Record<EntrancePresetId, EntranceStrategy> = {
   top_edge_liquid_reveal: TopEdgeLiquidRevealAnimation,
+  gravity_pull: GravityPullAnimation,
+  tumble_drop: TumbleDropAnimation,
+  loading_dots: LoadingDotsAnimation,
   liquid_drip: LiquidDripAnimation,
   liquid_drop: LiquidDropAnimation,
   liquid_ink: InkSplashAnimation,
@@ -32,6 +39,11 @@ const STRATEGIES: Record<EntrancePresetId, EntranceStrategy> = {
   light_sweep: LightSweepAnimation,
   minimal_fade: MinimalFadeAnimation,
 };
+
+/** The exit plays the entrance backwards a little faster: leaving should feel lighter than arriving. */
+const EXIT_TIME_SCALE = 0.8;
+/** Over the last part of the reversed timeline (p < this) the whole surface fades out. */
+const EXIT_FADE_TAIL = 0.18;
 
 export function getEntranceStrategy(preset: EntrancePresetId): EntranceStrategy {
   return STRATEGIES[preset] ?? MinimalFadeAnimation;
@@ -127,8 +139,15 @@ export class EntranceAnimationController {
   prime(cfg: EntranceAnimationConfig) {
     this.stopAll();
     this.token++;
+    this.applyInitialPose(cfg);
+    this.setStage('INITIALIZE');
+  }
+
+  /** Strategy modes + shared baseline channels + the strategy's signature initial pose. */
+  private applyInitialPose(cfg: EntranceAnimationConfig) {
     const h = this.h;
     const strategy = getEntranceStrategy(cfg.preset);
+    h.presence?.set(1);
     h.setContourMode?.(strategy.contourMode);
     h.setMaterialMode?.(strategy.materialMode);
     h.setContentMode?.(strategy.contentMode);
@@ -138,6 +157,7 @@ export class EntranceAnimationController {
     h.y.set(0);
     h.sx.set(1);
     h.sy.set(1);
+    h.rot?.set(0);
     h.attach?.set(h.targetAttach?.() ?? 1);
     h.bulge?.set(0);
     h.deform?.set(0);
@@ -148,7 +168,6 @@ export class EntranceAnimationController {
     h.material.set(cfg.initialOpacity);
 
     strategy.prime(h, cfg);
-    this.setStage('INITIALIZE');
   }
 
   /** Snap every channel back to resting target geometry & clean modes. */
@@ -167,6 +186,7 @@ export class EntranceAnimationController {
     h.y.set(0);
     h.sx.set(1);
     h.sy.set(1);
+    h.rot?.set(0);
     h.attach?.set(h.targetAttach?.() ?? 1);
     h.bulge?.set(0);
     h.deform?.set(0);
@@ -175,6 +195,7 @@ export class EntranceAnimationController {
     h.material.set(1);
     h.content.set(1);
     h.sweep.set(-1);
+    h.presence?.set(1);
     this.setStage('COMPLETE');
   }
 
@@ -193,9 +214,6 @@ export class EntranceAnimationController {
     if (!opts.primed) this.prime(cfg);
     const token = this.token;
     const alive = () => token === this.token;
-    const h = this.h;
-    const D = cfg.duration / 1000;
-    const k = cfg.deformationIntensity;
 
     if (cfg.delay > 0) {
       await new Promise((res) => setTimeout(res, cfg.delay));
@@ -203,23 +221,87 @@ export class EntranceAnimationController {
     }
 
     const strategy = getEntranceStrategy(cfg.preset);
-    const ctx: StrategyContext = {
+    const completed = await strategy.play(this.context(cfg, alive), cfg);
+    if (!completed || !alive()) return false;
+    this.finish();
+    return true;
+  }
+
+  /**
+   * Exit (hiding the overlay): the preset's entrance played backwards from the resting surface,
+   * so the island leaves the way it arrived; the whole surface fades out over the last frames.
+   * Resolves true when finished (the caller then closes the window), false if superseded.
+   */
+  async playExit(cfg: EntranceAnimationConfig): Promise<boolean> {
+    this.stopAll();
+    this.token++;
+    const token = this.token;
+    const alive = () => token === this.token;
+    const h = this.h;
+    const strategy = getEntranceStrategy(cfg.preset);
+    this.setStage('EXIT');
+
+    if (strategy.exit) {
+      h.presence?.set(1);
+      const done = await strategy.exit(this.context(cfg, alive, { reverse: false }), cfg);
+      if (!done || !alive()) return false;
+      if (h.presence) await this.tween(h.presence, 0, 0.1, 'easeIn');
+      return alive();
+    }
+
+    // Seed the values `play` reads before its timeline starts (w0, h0, ...). The reversed drive
+    // draws p = 1 synchronously in this same task, so the primed pose never reaches the screen.
+    this.applyInitialPose(cfg);
+    const done = await strategy.play(this.context(cfg, alive, { reverse: true }), cfg);
+    return done && alive();
+  }
+
+  private context(
+    cfg: EntranceAnimationConfig,
+    alive: () => boolean,
+    opts: { reverse?: boolean } = {}
+  ): StrategyContext {
+    const h = this.h;
+    const D = cfg.duration / 1000;
+    const k = cfg.deformationIntensity;
+    const reverse = opts.reverse === true;
+    return {
       h,
       D,
       k,
       alive,
       target: () => h.target(),
-      setStage: (s) => this.setStage(s),
-      drive: (seconds, onFrame, ease = 'linear') =>
-        this.track(
-          animate(0, 1, {
-            duration: Math.max(0.05, seconds),
-            ease,
-            onUpdate: (v) => {
-              if (alive()) onFrame(v);
-            },
+      // While exiting the stage stays EXIT; the entrance's own stage marks would run backwards.
+      setStage: (s) => {
+        if (!reverse) this.setStage(s);
+      },
+      drive: (seconds, onFrame, ease = 'linear') => {
+        if (!reverse) {
+          return this.track(
+            animate(0, 1, {
+              duration: Math.max(0.05, seconds),
+              ease,
+              onUpdate: (v) => {
+                if (alive()) onFrame(v);
+              },
+            })
+          );
+        }
+        // Time-reversed: p runs 1 -> 0 (strategies drive linearly, so reversing p reverses time).
+        const frame = (p: number) => {
+          if (!alive()) return;
+          onFrame(p);
+          h.presence?.set(smoothstep(0, EXIT_FADE_TAIL, p));
+        };
+        frame(1);
+        return this.track(
+          animate(1, 0, {
+            duration: Math.max(0.05, seconds * EXIT_TIME_SCALE),
+            ease: 'linear',
+            onUpdate: frame,
           })
-        ),
+        );
+      },
       tween: (mv, to, sec, ease, extra) => this.tween(mv, to, sec, ease, extra),
       spring: (mv, to, c, delay, ov) => this.spring(mv, to, c, delay, ov),
       revealContent: (seconds, delay = 0, ease = EASE_OUT) => {
@@ -243,16 +325,12 @@ export class EntranceAnimationController {
           this.spring(h.sx, 1, c, delay),
           this.spring(h.sy, 1, c, delay),
         ];
+        if (h.rot) tasks.push(this.spring(h.rot, 0, c, delay));
         if (h.attach) tasks.push(this.spring(h.attach, restAttach, c, delay));
         if (h.bulge) tasks.push(this.spring(h.bulge, 0, c, delay));
         if (h.deform) tasks.push(this.spring(h.deform, 0, c, delay));
         return Promise.all(tasks).then(() => undefined);
       },
     };
-
-    const completed = await strategy.play(ctx, cfg);
-    if (!completed || !alive()) return false;
-    this.finish();
-    return true;
   }
 }

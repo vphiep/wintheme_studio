@@ -16,7 +16,10 @@ export type MaterialChoreographyMode =
   | 'glass_unfold'
   | 'light_sweep'
   | 'top_edge_liquid_reveal'
-  | 'liquid_drip';
+  | 'liquid_drip'
+  | 'gravity_pull'
+  | 'tumble_drop'
+  | 'loading_dots';
 
 export type ContentChoreographyMode =
   | 'standard'
@@ -28,7 +31,10 @@ export type ContentChoreographyMode =
   | 'unfold_reveal'
   | 'scan_reveal'
   | 'slot_stagger'
-  | 'drip_merge';
+  | 'drip_merge'
+  | 'gravity_settle'
+  | 'tumble_land'
+  | 'dots_merge';
 
 export type Ease = [number, number, number, number] | 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
 
@@ -61,6 +67,8 @@ export interface EntranceHandles {
   y: MotionValue<number>;
   sx: MotionValue<number>;
   sy: MotionValue<number>;
+  /** Rotation in degrees about the surface centre (entrance only). */
+  rot?: MotionValue<number>;
   attach?: MotionValue<number>;
   bulge?: MotionValue<number>;
   deform?: MotionValue<number>;
@@ -69,6 +77,8 @@ export interface EntranceHandles {
   material: MotionValue<number>;
   content: MotionValue<number>;
   sweep: MotionValue<number>;
+  /** Whole-surface opacity; stays 1 except at the very end of an exit. */
+  presence?: MotionValue<number>;
   target: () => { w: number; h: number; r: number };
   targetAttach?: () => number;
   topOffset?: () => number;
@@ -111,4 +121,9 @@ export interface EntranceStrategy {
   readonly contentMode: ContentChoreographyMode;
   prime(h: EntranceHandles, cfg: EntranceAnimationConfig): void;
   play(ctx: StrategyContext, cfg: EntranceAnimationConfig): Promise<boolean>;
+  /**
+   * Optional dedicated exit. Without it the controller plays `play` backwards: every `drive`
+   * runs p = 1 -> 0, so each `onFrame(p)` must be a pure function of p (no one-way state).
+   */
+  exit?(ctx: StrategyContext, cfg: EntranceAnimationConfig): Promise<boolean>;
 }

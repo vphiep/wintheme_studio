@@ -787,6 +787,10 @@ export const tauriClient = {
   setIslandLayoutBounds: (width: number, height: number) =>
     call<void>('set_island_layout_bounds', { width, height }, () => undefined),
 
+  /** The overlay finished its exit animation: the backend may now close the window. */
+  finishIslandExit: (generation: number) =>
+    call<void>('finish_island_exit', { generation }, () => undefined),
+
   selectMediaSession: (sessionId: string | null) =>
     call<DynamicIslandState>('select_media_session', { sessionId }, () => {
       previewIslandState = {

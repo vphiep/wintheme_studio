@@ -85,8 +85,12 @@ impl ApplicationStateManager {
             return Ok(false);
         };
         let mut ws = st.db.get_liquid_glass_workspace()?;
-        let currently_active = ws.island.enabled && ws.island.overlay_window_open;
-        let next_active = !currently_active;
+        // Toggle from the live config (what the tray menu shows) rather than the stored copy, so the
+        // tray never flips to a state the Studio does not display.
+        if let Ok(snap) = st.island.snapshot() {
+            ws.island = snap.config;
+        }
+        let next_active = !Self::is_dynamic_island_active(app);
         ws.island.enabled = next_active;
         ws.island.overlay_window_open = next_active;
 

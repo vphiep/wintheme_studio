@@ -95,7 +95,7 @@ pub struct DynamicIslandConfig {
 #[serde(default)]
 pub struct IslandEntranceAnimation {
     pub enabled: bool,
-    /// One of: top_edge_liquid_reveal, liquid_drip, liquid_drop, liquid_ink, elastic_spring,
+    /// One of: gravity_pull, tumble_drop, top_edge_liquid_reveal, liquid_drip, liquid_drop, liquid_ink, elastic_spring,
     /// morphing_blob, liquid_wave, glass_unfold, light_sweep, minimal_fade (validated on the frontend).
     pub notch_preset: String,
     pub island_preset: String,

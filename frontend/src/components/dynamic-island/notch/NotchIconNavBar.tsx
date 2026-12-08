@@ -1,14 +1,19 @@
 import {
+  AppWindow,
   Bell,
+  CalendarDays,
   CheckCircle2,
   ChevronUp,
   ClipboardList,
   Clock,
-  FolderOpen,
+  Cpu,
   Headphones,
+  Inbox,
   LayoutGrid,
   Music2,
   Palette,
+  Sliders,
+  Sparkles,
 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import type { NotchHubPage } from './NotchChrome';
@@ -32,20 +37,25 @@ const NAV_ITEMS: Array<{
   labelKey: string;
 }> = [
   { id: 'media', icon: Music2, labelKey: 'dynamic-island:expanded.hubTabs.media' },
-  { id: 'utilities', icon: Clock, labelKey: 'dynamic-island:utilities.title' },
+  { id: 'apps', icon: AppWindow, labelKey: 'dynamic-island:expanded.hubTabs.apps' },
   { id: 'widgets', icon: LayoutGrid, labelKey: 'dynamic-island:notchHub.widgetsTitle' },
+  { id: 'utilities', icon: Clock, labelKey: 'dynamic-island:utilities.title' },
   { id: 'todolist', icon: CheckCircle2, labelKey: 'dynamic-island:utilities.todo' },
   { id: 'clipboard', icon: ClipboardList, labelKey: 'dynamic-island:utilities.clipboard' },
   { id: 'audio_studio', icon: Headphones, labelKey: 'dynamic-island:utilities.audioCheck' },
-  { id: 'shelf', icon: FolderOpen, labelKey: 'dynamic-island:expanded.hubTabs.shelf' },
+  { id: 'shelf', icon: Inbox, labelKey: 'dynamic-island:expanded.hubTabs.shelf' },
+  { id: 'calendar', icon: CalendarDays, labelKey: 'dynamic-island:expanded.hubTabs.calendar' },
+  { id: 'lighting', icon: Sparkles, labelKey: 'dynamic-island:expanded.hubTabs.lighting' },
+  { id: 'quick', icon: Sliders, labelKey: 'dynamic-island:expanded.hubTabs.quick' },
+  { id: 'system', icon: Cpu, labelKey: 'dynamic-island:expanded.hubTabs.system' },
 ];
 
 /**
- * Shared Notch icon dock navigation (supports top dock & Image 1/2 bottom floating pill).
+ * Shared unified Notch / Expanded Island bottom icon dock navigation.
  */
 export function NotchIconNavBar({
   activePage,
-  variant = 'top',
+  variant = 'dock',
   onSelectPage,
   onTriggerNotification,
   onOpenQuickSettings,
@@ -58,7 +68,7 @@ export function NotchIconNavBar({
   if (variant === 'dock') {
     return (
       <div className="relative z-20 flex items-center justify-center pt-1">
-        <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-2 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.35)] backdrop-blur-md">
+        <div className="inline-flex items-center gap-0.5 rounded-full border border-white/15 bg-white/[0.08] px-1.5 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.35)] backdrop-blur-md">
           {NAV_ITEMS.map(({ id, icon: Icon, labelKey }) => {
             const active = activePage === id;
             return (
@@ -73,36 +83,37 @@ export function NotchIconNavBar({
                 onPointerDown={(e) => e.stopPropagation()}
                 title={t(labelKey)}
                 aria-label={t(labelKey)}
-                className={`flex h-6 w-6 items-center justify-center rounded-full transition ${
+                className={`flex h-[22px] w-[22px] items-center justify-center rounded-full transition ${
                   active
-                    ? 'bg-white/20 text-white shadow-sm ring-1 ring-white/25'
+                    ? 'bg-white/22 text-white shadow-sm ring-1 ring-white/25'
                     : 'text-white/55 hover:bg-white/12 hover:text-white'
                 }`}
                 style={active ? { color: accentHex === '#FFFFFF' ? '#FFFFFF' : undefined } : undefined}
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3 w-3" />
               </button>
             );
           })}
 
+          {(onOpenQuickSettings || onCollapse) && (
+            <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden />
+          )}
+
           {onOpenQuickSettings && (
-            <>
-              <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden />
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onActivity?.();
-                  onOpenQuickSettings();
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                title={t('lighting:quickSettings.tooltip')}
-                aria-label={t('lighting:quickSettings.tooltip')}
-                className="flex h-6 w-6 items-center justify-center rounded-full text-white/60 transition hover:bg-white/14 hover:text-white"
-              >
-                <Palette className="h-3 w-3" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onActivity?.();
+                onOpenQuickSettings();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              title={t('lighting:quickSettings.tooltip')}
+              aria-label={t('lighting:quickSettings.tooltip')}
+              className="flex h-[22px] w-[22px] items-center justify-center rounded-full text-white/60 transition hover:bg-white/14 hover:text-white"
+            >
+              <Palette className="h-3 w-3" />
+            </button>
           )}
 
           {onCollapse && (
@@ -115,7 +126,7 @@ export function NotchIconNavBar({
               onPointerDown={(e) => e.stopPropagation()}
               title={t('media:controls.collapse')}
               aria-label={t('media:controls.collapse')}
-              className="flex h-6 w-6 items-center justify-center rounded-full text-white/55 transition hover:bg-white/14 hover:text-white"
+              className="flex h-[22px] w-[22px] items-center justify-center rounded-full text-white/55 transition hover:bg-white/14 hover:text-white"
             >
               <ChevronUp className="h-3 w-3" />
             </button>

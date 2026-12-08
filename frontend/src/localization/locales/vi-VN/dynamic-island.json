@@ -53,6 +53,7 @@
     "mediaShort": "Nhạc",
     "hubTabs": {
       "media": "Media",
+      "apps": "Ứng dụng",
       "lighting": "Ánh sáng",
       "quick": "Nhanh",
       "system": "Hệ thống",
@@ -240,6 +241,9 @@
     "playAll": "Chạy tất cả",
     "reset": "Khôi phục mặc định",
     "presets": {
+      "gravity_pull": "Trọng lực kéo",
+      "tumble_drop": "Khối vuông rơi xoay",
+      "loading_dots": "Chấm tải hợp khối",
       "top_edge_liquid_reveal": "Mở lỏng từ mép trên",
       "liquid_drip": "Giọt chảy rủ lỏng",
       "liquid_drop": "Giọt nước",
@@ -251,5 +255,16 @@
       "light_sweep": "Quét ánh sáng",
       "minimal_fade": "Mờ dần tối giản"
     }
+  },
+  "apps": {
+    "title": "Ứng dụng nhanh",
+    "addApp": "Thêm app",
+    "done": "Xong",
+    "back": "Quay lại",
+    "searchPlaceholder": "Tìm app đã cài hoặc dán đường dẫn .exe / .lnk...",
+    "addCustom": "Ghim \"{{target}}\"",
+    "noMatches": "Không tìm thấy ứng dụng phù hợp",
+    "empty": "Chưa có app nào được ghim. Nhấn Thêm app để ghim shortcut.",
+    "unpin": "Bỏ ghim"
   }
 }

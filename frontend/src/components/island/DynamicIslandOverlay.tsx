@@ -20,6 +20,8 @@ import type { CurrentAppearanceSnapshot } from '../../types/settings';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
 import { NotchServices } from '../dynamic-island/notch/NotchServices';
 import {
+  ISLAND_EXIT_CANCEL_EVENT,
+  ISLAND_EXIT_EVENT,
   ISLAND_REPLAY_ENTRANCE_EVENT,
   type EntrancePresetId,
 } from '../../animations/entrance/entrance-presets';
@@ -36,6 +38,9 @@ export function DynamicIslandOverlay() {
     preset?: EntrancePresetId | null;
     surface?: 'notch' | 'dynamic_island' | null;
   }>({ nonce: 0 });
+  // Exit requested by the backend before it closes this window; `generation` identifies the request.
+  const [exitRequest, setExitRequest] = useState<{ nonce: number; generation: number } | null>(null);
+  const exitGenerationRef = useRef<Map<number, number>>(new Map());
   const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const lastPopoverRef = useRef<boolean | null>(null);
 
@@ -51,6 +56,12 @@ export function DynamicIslandOverlay() {
     if (lastPopoverRef.current === open) return;
     lastPopoverRef.current = open;
     void tauriClient.setIslandQuickPopoverOpen(open);
+  }, []);
+
+  const handleExitComplete = useCallback((nonce: number) => {
+    const generation = exitGenerationRef.current.get(nonce);
+    exitGenerationRef.current.delete(nonce);
+    if (generation !== undefined) void tauriClient.finishIslandExit(generation);
   }, []);
 
   useEffect(() => {
@@ -78,6 +89,27 @@ export function DynamicIslandOverlay() {
     let unlistenAppearance: (() => void) | undefined;
     let unlistenTrayQuick: (() => void) | undefined;
     let unlistenEntrance: (() => void) | undefined;
+    let unlistenExit: (() => void) | undefined;
+    let unlistenExitCancel: (() => void) | undefined;
+
+    // Hiding: play the entrance backwards, then tell the backend it may close the window.
+    void listen<{ generation: number }>(ISLAND_EXIT_EVENT, (event) => {
+      const generation = event.payload?.generation ?? 0;
+      setExitRequest((prev) => {
+        const nonce = (prev?.nonce ?? 0) + 1;
+        exitGenerationRef.current.set(nonce, generation);
+        return { nonce, generation };
+      });
+    }).then((fn) => {
+      unlistenExit = fn;
+    });
+    // Re-enabled while the exit was running: the window stays, so bring the island back in.
+    void listen(ISLAND_EXIT_CANCEL_EVENT, () => {
+      exitGenerationRef.current.clear();
+      setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null }));
+    }).then((fn) => {
+      unlistenExitCancel = fn;
+    });
 
     // Settings "Preview" replays the entrance on this real overlay surface (no restart needed).
     void listen<{ preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null }>(
@@ -141,6 +173,8 @@ export function DynamicIslandOverlay() {
       unlistenAppearance?.();
       unlistenTrayQuick?.();
       unlistenEntrance?.();
+      unlistenExit?.();
+      unlistenExitCancel?.();
       window.removeEventListener('storage', onStorage);
     };
   }, []);
@@ -182,6 +216,8 @@ export function DynamicIslandOverlay() {
                 darkMode={darkMode}
                 openQuickSettingsNonce={quickSettingsNonce}
                 entranceReplay={entranceReplay}
+                exitRequest={exitRequest}
+                onExitComplete={handleExitComplete}
                 tone="adaptive"
                 isDesktopOverlay
                 dismissOnOutsideClick

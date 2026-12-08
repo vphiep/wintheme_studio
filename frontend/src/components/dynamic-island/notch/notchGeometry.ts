@@ -7,7 +7,9 @@ export type ContourDeformMode =
   | 'morphing_blob'
   | 'liquid_wave'
   | 'liquid_drip'
-  | 'glass_unfold';
+  | 'glass_unfold'
+  | 'gravity_pull'
+  | 'loading_dots';
 
 export interface SilhouettePathResult {
   totalWidth: number;
@@ -261,6 +263,26 @@ export function buildDeformedSilhouettePaths(
   const attach = clamp01(opts.attach ?? 1);
   const earPad = opts.earPad ?? NOTCH_EAR_PX;
 
+  if (mode === 'loading_dots') {
+    // `phase` = row emergence, `bulge` = loading hop, `deform` = merge into the pill.
+    return buildLoadingDotsPaths(outerWidth, height, radius, {
+      emerge: phase,
+      hop: clamp01(opts.bulge ?? 0),
+      merge: deform,
+    });
+  }
+
+  if (mode === 'gravity_pull') {
+    // `deform` = centre pull, `bulge` = surface-tension ripple amplitude, `phase` = ripple travel.
+    return buildGravityPullPaths(outerWidth, height, radius, {
+      attach,
+      pull: deform,
+      ripple: clamp01(opts.bulge ?? 0),
+      phase,
+      earPad,
+    });
+  }
+
   const base = buildUnifiedSilhouettePaths(outerWidth, height, radius, {
     attach,
     bulge: opts.bulge,
@@ -513,4 +535,274 @@ export function buildNotchPaths(
     bulge,
     earPad,
   });
+}
+
+/**
+ * Gravity Pull contour: the top boundary (ears or island cap) stays exactly where the resting
+ * silhouette has it, and only the lower contour is deformed.
+ *
+ * - `pull` (0..1): how strongly the centre leads. The shoulders (where the lower contour meets
+ *   the side walls) hang at a fraction of the depth and catch up as `pull` relaxes to 0.
+ * - `ripple` (0..1) and `phase`: a damped surface-tension dimple travelling outward from the
+ *   centre towards both shoulders. It only ever lifts the contour, so the deepest point is
+ *   always the box height and nothing is clipped.
+ *
+ * Built from exact Hermite cubic segments on an analytic profile, so the lower contour is C1
+ * continuous into both rounded shoulders. At pull = ripple = 0 it returns the resting
+ * silhouette unchanged, so handing back to the standard contour never pops.
+ */
+export function buildGravityPullPaths(
+  outerWidth: number,
+  height: number,
+  radius: number,
+  opts: { attach?: number; pull?: number; ripple?: number; phase?: number; earPad?: number } = {}
+): SilhouettePathResult {
+  const W = Math.max(6, outerWidth);
+  const H = Math.max(2, height);
+  const attach = clamp01(opts.attach ?? 1);
+  const pull = clamp01(opts.pull ?? 0);
+  const ripple = clamp01(opts.ripple ?? 0);
+  const phase = Number.isFinite(opts.phase) ? (opts.phase as number) : 0;
+  const earPad = opts.earPad ?? NOTCH_EAR_PX;
+
+  const rest = buildUnifiedSilhouettePaths(W, H, radius, { attach, bulge: 0, earPad });
+  if (pull <= 0.002 && ripple <= 0.002) return rest;
+
+  // Top boundary: identical construction to buildUnifiedSilhouettePaths.
+  const maxEar = Math.min(earPad, W * 0.34);
+  const xL = maxEar * attach;
+  const curveE = rest.curveE;
+  const islandR = Math.max(0.5, Math.min(radius, H * 0.5, W * 0.5));
+  const wallTopY = lerp(islandR, curveE, attach);
+  const p1x = lerp(islandR * 0.4477, xL - curveE * 0.44, attach);
+  const p2x = lerp(0, xL, attach);
+  const p2y = lerp(islandR * 0.4477, curveE * 0.44, attach);
+  const wallX = p2x;
+  const rightWallX = W - wallX;
+  const bodyW = Math.max(2, rightWallX - wallX);
+
+  // Shoulders hang shallow while the centre leads, then deepen to the full height.
+  const shoulderY = Math.max(wallTopY + 1.2, lerp(H, H * 0.3, pull));
+  const cr = Math.max(0.5, Math.min(rest.curveR, bodyW * 0.3, shoulderY - wallTopY - 0.3));
+  const xa = wallX + cr;
+  const xb = rightWallX - cr;
+  const mid = (xa + xb) * 0.5;
+  const half = Math.max(1, (xb - xa) * 0.5);
+  // A strong pull narrows the hanging region to the centre; relaxing widens it to a flat floor.
+  const plateau = (1 - pull) * 0.92;
+  const rippleAmp = Math.min(H * 0.08, 3.5) * ripple;
+  const yMin = wallTopY + 1;
+
+  const profile = (x: number) => {
+    const u = Math.min(1, Math.abs(x - mid) / half);
+    const bell = 1 - smoothstep(plateau, 1, u);
+    const base = shoulderY + (H - shoulderY) * bell;
+    // One broad upward-only dimple per side (range -amp..0) travelling outward as `phase` grows;
+    // a single long wavelength reads as surface tension, several short ones read as a cartoon.
+    const front = phase * 0.9;
+    const wave = Math.exp(-Math.pow((u - front) / 0.22, 2));
+    const taper = 1 - smoothstep(0.72, 1, u);
+    return Math.max(yMin, Math.min(H, base - rippleAmp * wave * taper));
+  };
+  const slope = (x: number) => (profile(x + 0.5) - profile(x - 0.5)) / 1;
+
+  const yA = profile(xa);
+  const yB = profile(xb);
+  const c = cr * 0.5523;
+
+  const parts: string[] = [
+    `M ${fmt(rest.xStart)} 0`,
+    `C ${fmt(p1x)} 0 ${fmt(p2x)} ${fmt(p2y)} ${fmt(wallX)} ${fmt(wallTopY)}`,
+  ];
+  if (yA - cr > wallTopY + 0.05) parts.push(`L ${fmt(wallX)} ${fmt(yA - cr)}`);
+  parts.push(
+    `C ${fmt(wallX)} ${fmt(yA - cr + c)} ${fmt(xa - c)} ${fmt(yA - slope(xa) * c)} ${fmt(xa)} ${fmt(yA)}`
+  );
+
+  // Lower contour: Hermite -> cubic Bézier on the analytic profile (exact tangents, C1).
+  const N = 24;
+  let px = xa;
+  let py = yA;
+  let pm = slope(xa);
+  for (let i = 1; i <= N; i++) {
+    const x = lerp(xa, xb, i / N);
+    const y = i === N ? yB : profile(x);
+    const m = slope(x);
+    const d = (x - px) / 3;
+    parts.push(
+      `C ${fmt(px + d)} ${fmt(py + pm * d)} ${fmt(x - d)} ${fmt(y - m * d)} ${fmt(x)} ${fmt(y)}`
+    );
+    px = x;
+    py = y;
+    pm = m;
+  }
+
+  parts.push(
+    `C ${fmt(xb + c)} ${fmt(yB + slope(xb) * c)} ${fmt(rightWallX)} ${fmt(yB - cr + c)} ${fmt(rightWallX)} ${fmt(yB - cr)}`
+  );
+  if (yB - cr > wallTopY + 0.05) parts.push(`L ${fmt(rightWallX)} ${fmt(wallTopY)}`);
+  parts.push(`C ${fmt(rightWallX)} ${fmt(p2y)} ${fmt(W - p1x)} 0 ${fmt(rest.xEnd)} 0`);
+
+  const openContour = parts.join(' ');
+  return {
+    ...rest,
+    curveR: cr,
+    fillPath: `${openContour} Z`,
+    edgePath: openContour,
+  };
+}
+
+const LOADING_DOT_COUNT = 5;
+
+/** Overshooting ease used for each dot popping out from under the top edge. */
+const easeOutBack = (x: number) => {
+  const t = clamp01(x);
+  const c1 = 1.4;
+  return 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+};
+
+/** Closed cubic-Bézier circle subpath (clockwise in screen space). */
+function circleSubpath(cx: number, cy: number, r: number): string {
+  const k = r * 0.5523;
+  return (
+    `M ${fmt(cx + r)} ${fmt(cy)} ` +
+    `C ${fmt(cx + r)} ${fmt(cy + k)} ${fmt(cx + k)} ${fmt(cy + r)} ${fmt(cx)} ${fmt(cy + r)} ` +
+    `C ${fmt(cx - k)} ${fmt(cy + r)} ${fmt(cx - r)} ${fmt(cy + k)} ${fmt(cx - r)} ${fmt(cy)} ` +
+    `C ${fmt(cx - r)} ${fmt(cy - k)} ${fmt(cx - k)} ${fmt(cy - r)} ${fmt(cx)} ${fmt(cy - r)} ` +
+    `C ${fmt(cx + k)} ${fmt(cy - r)} ${fmt(cx + r)} ${fmt(cy - k)} ${fmt(cx + r)} ${fmt(cy)} Z`
+  );
+}
+
+/**
+ * Loading Dots contour (the user's "loading dot" sketch), in the box `[0..W] × [0..H]` of the
+ * resting floating pill:
+ *
+ * - `emerge` (0..1): five small glass dots pop out from above the box top one after another,
+ *   left to right, each with a small overshoot. Parts above y = 0 are off screen.
+ * - `hop` (0..1): one loading-indicator hop travels along the row.
+ * - `merge` (0..1): the dots grow, spread across the width and fuse like liquid (metaball field
+ *   with a growing goo weight), ending exactly on the rounded pill of radius `radius`, so the
+ *   standard contour can take over without a visible change.
+ */
+export function buildLoadingDotsPaths(
+  outerWidth: number,
+  height: number,
+  radius: number,
+  opts: { emerge?: number; hop?: number; merge?: number } = {}
+): SilhouettePathResult {
+  const W = Math.max(6, outerWidth);
+  const H = Math.max(2, height);
+  const emerge = Number.isFinite(opts.emerge) ? clamp01(opts.emerge as number) : 0;
+  const hop = clamp01(opts.hop ?? 0);
+  const merge = clamp01(opts.merge ?? 0);
+  const n = LOADING_DOT_COUNT;
+  const rd = Math.max(4, Math.min(7, H * 0.19));
+  const R = Math.max(1, Math.min(radius, H * 0.5, W * 0.5));
+  const yRow = rd + 3;
+  const spacing = rd * 3.4;
+
+  const dots = Array.from({ length: n }, (_, i) => {
+    const e = smoothstep(i * 0.11, i * 0.11 + 0.56, emerge);
+    const hopP = clamp01((hop * 1.7 - i * 0.17) / 0.5);
+    const y = lerp(-rd * 1.2, yRow, easeOutBack(e)) + rd * 0.7 * Math.sin(Math.PI * hopP);
+    const x0 = W * 0.5 + (i - (n - 1) / 2) * spacing;
+    const xF = lerp(R, W - R, i / (n - 1));
+    return { x: lerp(x0, xF, merge), y: lerp(y, H * 0.5, merge), r: lerp(rd, R, merge) };
+  });
+
+  const empty = {
+    totalWidth: W,
+    curveE: 0,
+    curveR: R,
+    xStart: 0,
+    xEnd: W,
+    topEdgePath: 'M 0 0 L 0 0',
+    topEdgeOpacity: 0,
+  };
+
+  if (merge <= 0.001) {
+    const path = dots.map((d) => circleSubpath(d.x, d.y, d.r)).join(' ');
+    return { ...empty, fillPath: path, edgePath: path };
+  }
+
+  // Metaball merge on a common centre line (the row is aligned before merging starts).
+  const cy = lerp(yRow, H * 0.5, merge);
+  const goo = smoothstep(0.05, 0.6, merge);
+  const capsule = smoothstep(0.4, 0.92, merge);
+  const rr = Math.max(0.5, Math.min(radius, H * 0.5, W * 0.5));
+  const maxR = Math.max(...dots.map((d) => d.r));
+  const field = (x: number, dy: number) => {
+    let mx = 0;
+    let sum = 0;
+    for (const d of dots) {
+      const f = (d.r * d.r) / ((x - d.x) * (x - d.x) + dy * dy + 1e-6);
+      sum += f;
+      if (f > mx) mx = f;
+    }
+    return mx + goo * (sum - mx);
+  };
+  const gooHalf = (x: number) => {
+    if (field(x, 0) < 1) return 0;
+    let lo = 0;
+    let hi = maxR * 2.5;
+    for (let i = 0; i < 22; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (field(x, mid) >= 1) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const capHalf = (x: number) => {
+    const dx = Math.min(x, W - x);
+    if (dx < 0) return 0;
+    if (dx >= rr) return H * 0.5;
+    return H * 0.5 - rr + Math.sqrt(Math.max(0, rr * rr - (rr - dx) * (rr - dx)));
+  };
+  const half = (x: number) => lerp(gooHalf(x), capHalf(x), capsule);
+
+  // Connected components along x, then a smooth closed loop around each.
+  const x0 = Math.min(0, ...dots.map((d) => d.x - d.r)) - 1;
+  const x1 = Math.max(W, ...dots.map((d) => d.x + d.r)) + 1;
+  const step = 0.75;
+  const runs: [number, number][] = [];
+  let start: number | null = null;
+  for (let x = x0; x <= x1 + step; x += step) {
+    const inside = x <= x1 && half(x) > 0.01;
+    if (inside && start === null) start = x;
+    if (!inside && start !== null) {
+      runs.push([start, x - step]);
+      start = null;
+    }
+  }
+  const refine = (a: number, b: number) => {
+    // a outside, b inside (or vice versa): bisect to the edge.
+    let lo = a;
+    let hi = b;
+    const loIn = half(lo) > 0.01;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) * 0.5;
+      if ((half(mid) > 0.01) === loIn) lo = mid;
+      else hi = mid;
+    }
+    return (lo + hi) * 0.5;
+  };
+
+  const subpaths: string[] = [];
+  for (const [a0, b0] of runs) {
+    const a = refine(a0 - step, a0);
+    const b = refine(b0, b0 + step);
+    if (b - a < 0.5) continue;
+    const N = 36;
+    const upper: [number, number][] = [];
+    const lower: [number, number][] = [];
+    for (let k = 0; k <= N; k++) {
+      const x = a + (b - a) * (1 - Math.cos((Math.PI * k) / N)) * 0.5;
+      const hh = k === 0 || k === N ? 0 : half(x);
+      upper.push([x, cy - hh]);
+      if (k > 0 && k < N) lower.push([x, cy + hh]);
+    }
+    subpaths.push(catmullRomClosedPath([...upper, ...lower.reverse()], 0.45));
+  }
+  const path = subpaths.join(' ');
+  return { ...empty, fillPath: path, edgePath: path };
 }

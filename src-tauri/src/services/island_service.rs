@@ -137,7 +137,7 @@ impl IslandService {
             }
         };
         if let Some(next) = changed {
-            if next.config.overlay_window_open {
+            if next.config.enabled && next.config.overlay_window_open {
                 let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
             }
             emit_island_state(app, &next);
@@ -164,7 +164,7 @@ impl IslandService {
             guard.telemetry = TelemetryPlatform::sample_telemetry();
             guard.clone()
         };
-        if next.config.overlay_window_open {
+        if next.config.enabled && next.config.overlay_window_open {
             IslandWindowManager::open_or_update(app, &next.config, next.mode)?;
         }
         emit_island_state(app, &next);
@@ -191,7 +191,8 @@ impl IslandService {
         if config.overlay_window_open && config.enabled {
             IslandWindowManager::open_or_update(app, &config, next.mode)?;
         } else {
-            IslandWindowManager::close_if_open(app)?;
+            // Plays the exit (the entrance backwards) before the window really closes.
+            IslandWindowManager::close_animated(app)?;
         }
 
         emit_island_state(app, &next);
@@ -219,7 +220,7 @@ impl IslandService {
             apply_push_notification(&mut guard, notification);
             guard.clone()
         };
-        if next.config.overlay_window_open {
+        if next.config.enabled && next.config.overlay_window_open {
             IslandWindowManager::open_or_update(app, &next.config, next.mode)?;
         }
         emit_island_state(app, &next);
@@ -236,7 +237,7 @@ impl IslandService {
             apply_dismiss_notification(&mut guard, notification_id);
             guard.clone()
         };
-        if next.config.overlay_window_open {
+        if next.config.enabled && next.config.overlay_window_open {
             let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
         }
         emit_island_state(app, &next);
@@ -256,7 +257,7 @@ impl IslandService {
             }
             guard.clone()
         };
-        if next.config.overlay_window_open {
+        if next.config.enabled && next.config.overlay_window_open {
             let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
         }
         emit_island_state(app, &next);

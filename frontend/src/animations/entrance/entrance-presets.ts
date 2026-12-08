@@ -5,6 +5,9 @@
  */
 
 export type EntrancePresetId =
+  | 'gravity_pull'
+  | 'tumble_drop'
+  | 'loading_dots'
   | 'top_edge_liquid_reveal'
   | 'liquid_drip'
   | 'liquid_drop'
@@ -18,6 +21,8 @@ export type EntrancePresetId =
 
 /** Canonical alias matching the feature specification name `TOP_EDGE_LIQUID_REVEAL`. */
 export const TOP_EDGE_LIQUID_REVEAL: EntrancePresetId = 'top_edge_liquid_reveal';
+/** Canonical alias matching the feature specification name `GRAVITY_PULL`. */
+export const GRAVITY_PULL: EntrancePresetId = 'gravity_pull';
 
 export type EntranceStage =
   | 'INITIALIZE'
@@ -25,12 +30,18 @@ export type EntranceStage =
   | 'MATERIAL_REVEAL'
   | 'GEOMETRY_SETTLE'
   | 'CONTENT_REVEAL'
-  | 'COMPLETE';
+  | 'COMPLETE'
+  /** Exit: the entrance timeline running backwards while the overlay hides. */
+  | 'EXIT';
 
 export type EntranceSurface = 'notch' | 'dynamic_island';
 
 /** Cross-window event: replay the entrance on the live desktop overlay. */
 export const ISLAND_REPLAY_ENTRANCE_EVENT = 'island:replay-entrance';
+/** Backend -> overlay: play the exit (reverse entrance), then call `finish_island_exit`. */
+export const ISLAND_EXIT_EVENT = 'island:exit';
+/** Backend -> overlay: the pending exit was cancelled (re-enabled meanwhile): show again. */
+export const ISLAND_EXIT_CANCEL_EVENT = 'island:exit-cancel';
 
 export interface EntranceAnimationConfig {
   preset: EntrancePresetId;
@@ -60,6 +71,9 @@ export interface EntranceAnimationSettings {
 }
 
 export const ENTRANCE_PRESET_IDS: EntrancePresetId[] = [
+  'gravity_pull',
+  'tumble_drop',
+  'loading_dots',
   'top_edge_liquid_reveal',
   'liquid_drip',
   'liquid_drop',
@@ -85,6 +99,47 @@ const PRESET_BASE: Record<
   EntrancePresetId,
   Omit<EntranceAnimationConfig, 'preset' | 'duration' | 'delay' | 'reducedMotionFallback'>
 > = {
+  gravity_pull: {
+    springStiffness: 300,
+    springDamping: 26,
+    initialScale: 1,
+    // Material starts nearly formed: the liquid is pulled, it does not fade in.
+    initialOpacity: 0.82,
+    initialOffsetY: 0,
+    // Centre stretch beyond the resting depth (fraction of height) at intensity 1.
+    overshoot: 0.16,
+    deformationIntensity: 1,
+    blurIntensity: 1,
+    refractionIntensity: 1,
+    enableSpecularReveal: false,
+    enableContentReveal: true,
+  },
+  tumble_drop: {
+    springStiffness: 320,
+    springDamping: 22,
+    initialScale: 1,
+    initialOpacity: 0.86,
+    initialOffsetY: 0,
+    overshoot: 0.3,
+    deformationIntensity: 1,
+    blurIntensity: 1,
+    refractionIntensity: 1,
+    enableSpecularReveal: false,
+    enableContentReveal: true,
+  },
+  loading_dots: {
+    springStiffness: 300,
+    springDamping: 24,
+    initialScale: 1,
+    initialOpacity: 0.9,
+    initialOffsetY: 0,
+    overshoot: 0.2,
+    deformationIntensity: 1,
+    blurIntensity: 1,
+    refractionIntensity: 1,
+    enableSpecularReveal: false,
+    enableContentReveal: true,
+  },
   top_edge_liquid_reveal: {
     springStiffness: 290,
     springDamping: 24,

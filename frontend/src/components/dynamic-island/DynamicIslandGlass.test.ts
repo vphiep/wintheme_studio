@@ -92,3 +92,50 @@ test('buildDeformedSilhouettePaths generates distinct valid contours per strateg
   }
   assert.equal(paths.size, modes.length, 'each contour mode produces a unique deformed path');
 });
+
+test('gravity_pull deforms only the lower contour and relaxes exactly into the resting notch', () => {
+  const W = 476;
+  const H = 34;
+  const rest = buildUnifiedSilhouettePaths(W, H, 17, { attach: 1, earPad: NOTCH_EAR_PX });
+  const relaxed = buildDeformedSilhouettePaths(W, H, 17, { mode: 'gravity_pull', attach: 1, deform: 0, bulge: 0 });
+  assert.equal(relaxed.fillPath, rest.fillPath);
+
+  const pulled = buildDeformedSilhouettePaths(W, H, 17, { mode: 'gravity_pull', attach: 1, deform: 1, bulge: 0.6, phase: 0.4 });
+  assert.ok(!pulled.fillPath.includes('NaN'));
+  assert.ok(pulled.fillPath.endsWith('Z'));
+  // Top boundary is identical (same start point and ear curve).
+  const head = (d: string) => d.match(/^M \S+ \S+ C (\S+ ){5}\S+/)![0];
+  assert.equal(head(pulled.fillPath), head(rest.fillPath));
+
+  // Sample every on-curve point: deepest at the centre, shoulders much shallower, nothing below H.
+  const nums = pulled.fillPath.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  const pts: [number, number][] = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+  const maxY = Math.max(...pts.map((p) => p[1]));
+  assert.ok(maxY <= H + 0.01);
+  const near = (x: number) => pts.reduce((a, b) => (Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a));
+  const centre = near(W / 2)[1];
+  const shoulder = near(NOTCH_EAR_PX + 30)[1];
+  assert.ok(centre > H - 3, `centre ${centre}`);
+  assert.ok(shoulder < H * 0.75, `shoulder ${shoulder}`);
+});
+
+test('loading_dots: five separate dots that fuse into one pill', () => {
+  const opts = (emerge: number, merge: number) =>
+    buildDeformedSilhouettePaths(264, 40, 20, { mode: 'loading_dots', attach: 0, phase: emerge, deform: merge, bulge: 0 });
+  const count = (d: string) => (d.match(/M /g) ?? []).length;
+  const dots = opts(1, 0);
+  assert.equal(count(dots.fillPath), 5);
+  assert.ok(!dots.fillPath.includes('NaN'));
+  const fusing = opts(1, 0.6);
+  assert.ok(count(fusing.fillPath) >= 1 && count(fusing.fillPath) <= 5);
+  const fused = opts(1, 1);
+  assert.equal(count(fused.fillPath), 1);
+  assert.ok(!fused.fillPath.includes('NaN'));
+  // The fused pill spans the full width and height of the resting box.
+  const nums = fused.fillPath.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  const xs = nums.filter((_, i) => i % 2 === 0);
+  const ys = nums.filter((_, i) => i % 2 === 1);
+  assert.ok(Math.min(...xs) < 1 && Math.max(...xs) > 263);
+  assert.ok(Math.min(...ys) < 1 && Math.max(...ys) > 39);
+});

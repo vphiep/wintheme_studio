@@ -81,7 +81,7 @@ pub async fn launch_app_shortcut(target: String) -> AppResult<()> {
 
 #[tauri::command]
 pub async fn discover_installed_apps() -> AppResult<Vec<InstalledAppShortcut>> {
-    let items = Win32Platform::discover_start_menu_apps(60);
+    let items = Win32Platform::discover_start_menu_apps(150);
     Ok(items
         .into_iter()
         .map(|(name, target)| InstalledAppShortcut { name, target })

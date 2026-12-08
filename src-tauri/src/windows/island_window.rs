@@ -1,6 +1,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use std::time::Duration;
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
 use crate::errors::{AppError, AppResult};
 use crate::models::liquid_glass::{DynamicIslandConfig, DynamicIslandMode, IslandHorizontalAnchor};
@@ -25,6 +29,19 @@ static QUICK_POPOVER_OPEN: AtomicBool = AtomicBool::new(false);
 static LAYOUT_OVERRIDE_W: AtomicU32 = AtomicU32::new(0);
 static LAYOUT_OVERRIDE_H: AtomicU32 = AtomicU32::new(0);
 static LAST_WINDOW_RECT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+/// Exit handshake: the overlay plays its exit animation, then calls `finish_island_exit` with this
+/// generation. A newer request (or a re-open) bumps it, so a stale finish never closes the window.
+static EXIT_GENERATION: AtomicU32 = AtomicU32::new(0);
+static EXIT_PENDING: AtomicBool = AtomicBool::new(false);
+/// Close anyway if the overlay never reports back (longest exit ≈ 2.1 s; frozen webview, etc.).
+const EXIT_FALLBACK: Duration = Duration::from_millis(4000);
+pub const ISLAND_EXIT_EVENT: &str = "island:exit";
+pub const ISLAND_EXIT_CANCEL_EVENT: &str = "island:exit-cancel";
+
+#[derive(Clone, serde::Serialize)]
+struct IslandExitPayload {
+    generation: u32,
+}
 
 pub struct IslandWindowManager;
 
@@ -164,6 +181,11 @@ impl IslandWindowManager {
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
             let _ = existing.show();
+            if EXIT_PENDING.swap(false, Ordering::SeqCst) {
+                // Re-enabled while the exit was playing: keep the window, bring the island back.
+                EXIT_GENERATION.fetch_add(1, Ordering::SeqCst);
+                let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_EXIT_CANCEL_EVENT, ());
+            }
             return Ok(());
         }
 
@@ -193,7 +215,50 @@ impl IslandWindowManager {
         Ok(())
     }
 
+    /// Hides the overlay with its exit animation (the entrance played backwards): the overlay is
+    /// asked to animate out and calls [`Self::finish_exit`] when done; the window closes then (or
+    /// after [`EXIT_FALLBACK`] if it never answers).
+    pub fn close_animated(app: &AppHandle) -> AppResult<()> {
+        let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+            return Ok(());
+        };
+        if !window.is_visible().unwrap_or(false) {
+            return Self::close_if_open(app);
+        }
+        if EXIT_PENDING.swap(true, Ordering::SeqCst) {
+            return Ok(()); // already animating out
+        }
+        let generation = EXIT_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        if app
+            .emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_EXIT_EVENT, IslandExitPayload { generation })
+            .is_err()
+        {
+            EXIT_PENDING.store(false, Ordering::SeqCst);
+            return Self::close_if_open(app);
+        }
+        let handle = app.clone();
+        std::thread::Builder::new()
+            .name("island-exit-fallback".into())
+            .spawn(move || {
+                std::thread::sleep(EXIT_FALLBACK);
+                let _ = Self::finish_exit(&handle, generation);
+            })
+            .ok();
+        Ok(())
+    }
+
+    /// Closes the window if `generation` is still the pending exit (ignored once superseded).
+    pub fn finish_exit(app: &AppHandle, generation: u32) -> AppResult<()> {
+        if EXIT_GENERATION.load(Ordering::SeqCst) != generation
+            || !EXIT_PENDING.swap(false, Ordering::SeqCst)
+        {
+            return Ok(());
+        }
+        Self::close_if_open(app)
+    }
+
     pub fn close_if_open(app: &AppHandle) -> AppResult<()> {
+        EXIT_PENDING.store(false, Ordering::SeqCst);
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
         LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);

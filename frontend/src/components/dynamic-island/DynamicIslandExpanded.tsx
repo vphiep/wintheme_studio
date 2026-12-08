@@ -3,13 +3,9 @@ import {
   BatteryCharging,
   Bell,
   CalendarDays,
-  CheckSquare,
-  ClipboardList,
-  Clock,
-  CloudSun,
+  Cpu,
   Disc3,
   ExternalLink,
-  Headphones,
   Inbox,
   Layers,
   Mic,
@@ -27,7 +23,6 @@ import {
   type AmbientModePreset,
   useAmbientColor,
 } from '../../design-system/ambient-color';
-import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import { useI18n } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import { GlassButton, GlassSlider } from '../glass';
@@ -37,9 +32,11 @@ import type {
   DynamicIslandState,
 } from '../../types/liquidGlass';
 import { CalendarPanel } from './notch/CalendarPanel';
-import { NOTCH_HUB_PAGES, NotchPageDots, type NotchHubPage } from './notch/NotchChrome';
+import { type NotchHubPage } from './notch/NotchChrome';
+import { NotchAppsView } from './notch/NotchAppsView';
 import { NotchAudioStudioView } from './notch/NotchAudioStudioView';
 import { NotchClipboardView } from './notch/NotchClipboardView';
+import { NotchIconNavBar } from './notch/NotchIconNavBar';
 import { NotchTodoView } from './notch/NotchTodoView';
 import { NotchUtilitiesView } from './notch/NotchUtilitiesView';
 import { NotchWidgetsView } from './notch/NotchWidgetsView';
@@ -48,6 +45,7 @@ import { MarqueeText } from './MarqueeText';
 
 export type HubTab =
   | 'media'
+  | 'apps'
   | 'utilities'
   | 'widgets'
   | 'clipboard'
@@ -302,6 +300,19 @@ export function DynamicIslandExpanded({
     );
   }
 
+  if (hubTab === 'apps') {
+    return (
+      <NotchAppsView
+        accentHex={accentHex}
+        activePage="apps"
+        onSelectPage={handleSelectNotchPage}
+        onOpenQuickSettings={onToggleQuickSettings}
+        onCollapse={() => onModeChange('compact')}
+        onActivity={onActivity}
+      />
+    );
+  }
+
   if (hubTab === 'clipboard') {
     return (
       <NotchClipboardView
@@ -310,6 +321,7 @@ export function DynamicIslandExpanded({
         activePage="clipboard"
         onSelectPage={handleSelectNotchPage}
         onOpenQuickSettings={onToggleQuickSettings}
+        onCollapse={() => onModeChange('compact')}
         onActivity={onActivity}
       />
     );
@@ -325,6 +337,7 @@ export function DynamicIslandExpanded({
         activePage="audio_studio"
         onSelectPage={handleSelectNotchPage}
         onOpenQuickSettings={onToggleQuickSettings}
+        onCollapse={() => onModeChange('compact')}
         onActivity={onActivity}
       />
     );
@@ -347,77 +360,45 @@ export function DynamicIslandExpanded({
   }
 
   const sessions = state.media.sessions ?? [];
+  const hubHeaderMeta: Record<
+    'media' | 'lighting' | 'quick' | 'shelf' | 'calendar' | 'system',
+    { icon: typeof Music2; label: string }
+  > = {
+    media: { icon: Music2, label: t('dynamic-island:expanded.hubTabs.media') },
+    lighting: { icon: Sparkles, label: t('dynamic-island:expanded.hubTabs.lighting') },
+    quick: { icon: Sliders, label: t('dynamic-island:expanded.hubTabs.quick') },
+    shelf: { icon: Inbox, label: t('dynamic-island:expanded.hubTabs.shelf') },
+    calendar: { icon: CalendarDays, label: t('dynamic-island:expanded.hubTabs.calendar') },
+    system: { icon: Cpu, label: t('dynamic-island:expanded.hubTabs.system') },
+  };
+  const activeMeta =
+    hubHeaderMeta[hubTab as keyof typeof hubHeaderMeta] ?? hubHeaderMeta.quick;
+  const ActiveHeaderIcon = activeMeta.icon;
 
   return (
     <div
-      className="flex h-full flex-col justify-between p-4"
+      className="flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
       onClick={(e) => {
         e.stopPropagation();
         onActivity();
       }}
     >
-      {/* HUB HEADER */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-full border border-white/12 bg-black/20 p-0.5 text-[10px] font-medium">
-          {(
-            [
-              ['widgets', CloudSun, t('dynamic-island:notchHub.widgetsTitle')],
-              ['utilities', Clock, t('dynamic-island:utilities.title')],
-              ['todolist', CheckSquare, t('dynamic-island:utilities.todo')],
-              ['clipboard', ClipboardList, t('dynamic-island:utilities.clipboard')],
-              ['audio_studio', Headphones, t('dynamic-island:utilities.audioCheck')],
-              ['media', Music2, t('dynamic-island:expanded.hubTabs.media')],
-              ['lighting', Sparkles, t('dynamic-island:expanded.hubTabs.lighting')],
-              ['quick', Sliders, t('dynamic-island:expanded.hubTabs.quick')],
-              ['shelf', Inbox, t('dynamic-island:expanded.hubTabs.shelf')],
-              ['calendar', CalendarDays, t('dynamic-island:expanded.hubTabs.calendar')],
-              ['system', BatteryCharging, t('dynamic-island:expanded.hubTabs.system')],
-            ] as const
-          ).map(([tabId, Icon, label]) => (
-            <button
-              key={tabId}
-              type="button"
-              onClick={() => {
-                onActivity();
-                setHubTab(tabId);
-              }}
-              title={label}
-              aria-label={label}
-              className={`inline-flex items-center gap-1 rounded-full py-1 transition ${
-                hubTab === tabId
-                  ? 'bg-white/20 px-2.5 text-white shadow-sm'
-                  : 'px-2 opacity-70 hover:opacity-100'
-              }`}
-            >
-              <Icon className="h-3 w-3" />
-              {/* Six tabs: only the active one shows its label so the row fits the card. */}
-              {hubTab === tabId && <span>{label}</span>}
-            </button>
-          ))}
+      {/* COMPACT MODULE HEADER (unified bottom dock handles all tab switching) */}
+      <div className="flex items-center justify-between gap-2 pb-1">
+        <div className="flex items-center gap-2">
+          <ActiveHeaderIcon className="h-3.5 w-3.5" style={{ color: accentHex }} />
+          <span className="text-[13px] font-bold tracking-tight">{activeMeta.label}</span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {onToggleQuickSettings && (
-            <button
-              type="button"
-              onClick={() => {
-                onActivity();
-                onToggleQuickSettings();
-              }}
-              title={t('lighting:quickSettings.tooltip')}
-              className="rounded-full bg-white/12 p-1.5 hover:bg-white/22"
-            >
-              <Sparkles className="h-3.5 w-3.5" style={{ color: ambient.palette.primary }} />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onModeChange('compact')}
-            aria-label={t('dynamic-island:expanded.collapse')}
-            className="rounded-full bg-white/12 p-1.5 hover:bg-white/22"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+        <div className="flex items-center gap-2 font-tabular text-[10.5px] opacity-65">
+          <span>
+            {t('dynamic-island:expanded.cpuRam', {
+              cpu: state.telemetry.cpu_usage_percent.toFixed(0),
+              ram: state.telemetry.memory_usage_percent.toFixed(0),
+            })}
+          </span>
+          <span>·</span>
+          <span>{clockText}</span>
         </div>
       </div>
 
@@ -700,29 +681,16 @@ export function DynamicIslandExpanded({
         </div>
       )}
 
-      {/* HUB FOOTER */}
-      <div
-        style={TYPOGRAPHY_TOKENS.caption}
-        className="flex items-center justify-between font-tabular opacity-75"
-      >
-        <span>
-          {t('dynamic-island:expanded.cpuRam', {
-            cpu: state.telemetry.cpu_usage_percent.toFixed(0),
-            ram: state.telemetry.memory_usage_percent.toFixed(0),
-          })}
-        </span>
-        {silhouette === 'notch' && (
-          <NotchPageDots
-            activePage={
-              NOTCH_HUB_PAGES.includes(hubTab as NotchHubPage)
-                ? (hubTab as NotchHubPage)
-                : 'quick'
-            }
-            onSelectPage={handleSelectNotchPage}
-          />
-        )}
-        <span>{clockText}</span>
-      </div>
+      {/* UNIFIED BOTTOM FLOATING PILL DOCK */}
+      <NotchIconNavBar
+        variant="dock"
+        activePage={hubTab as NotchHubPage}
+        onSelectPage={handleSelectNotchPage}
+        onOpenQuickSettings={onToggleQuickSettings}
+        onCollapse={() => onModeChange('compact')}
+        onActivity={onActivity}
+        accentHex={accentHex}
+      />
     </div>
   );
 }

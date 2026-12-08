@@ -53,6 +53,7 @@
     "mediaShort": "Media",
     "hubTabs": {
       "media": "Media",
+      "apps": "Apps",
       "lighting": "Lighting",
       "quick": "Quick",
       "system": "System",
@@ -240,6 +241,9 @@
     "playAll": "Play All",
     "reset": "Reset to defaults",
     "presets": {
+      "gravity_pull": "Gravity Pull",
+      "tumble_drop": "Tumble Drop",
+      "loading_dots": "Loading Dots",
       "top_edge_liquid_reveal": "Top-Edge Liquid Reveal",
       "liquid_drip": "Liquid Drip Curtain",
       "liquid_drop": "Liquid Drop",
@@ -251,5 +255,16 @@
       "light_sweep": "Light Sweep",
       "minimal_fade": "Minimal Fade"
     }
+  },
+  "apps": {
+    "title": "Quick Apps",
+    "addApp": "Add App",
+    "done": "Done",
+    "back": "Back",
+    "searchPlaceholder": "Search installed apps or paste .exe / .lnk path...",
+    "addCustom": "Pin \"{{target}}\"",
+    "noMatches": "No matching apps found",
+    "empty": "No pinned apps yet. Click Add App to pin shortcuts.",
+    "unpin": "Unpin app"
   }
 }

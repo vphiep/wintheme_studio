@@ -422,7 +422,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       set({
         islandState,
         workspace: ws ? { ...ws, island: config } : ws,
-        toastMessage: config.overlay_window_open
+        toastMessage: config.enabled && config.overlay_window_open
           ? 'Dynamic Island floating overlay active.'
           : 'Dynamic Island settings saved.',
       });

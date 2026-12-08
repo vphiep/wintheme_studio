@@ -32,6 +32,7 @@ import { NotchCompactContent } from './NotchCompactContent';
 import type { NotchHubPage } from './notch/NotchChrome';
 import { IslandSystemHud } from './notch/IslandSystemHud';
 import { useFileShelf } from './notch/useFileShelf';
+import { usePinnedApps } from './notch/usePinnedApps';
 import { useIslandHud } from './notch/useIslandHud';
 import { DynamicIslandGlass } from './DynamicIslandGlass';
 import type { EntrancePresetId } from '../../animations/entrance/entrance-presets';
@@ -164,6 +165,9 @@ interface DynamicIslandProps {
   openQuickSettingsNonce?: number;
   /** Replay request for the entrance animation on the real glass surface. */
   entranceReplay?: { nonce: number; preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null };
+  /** Exit request (overlay closing): plays the entrance backwards, then `onExitComplete`. */
+  exitRequest?: { nonce: number } | null;
+  onExitComplete?: (nonce: number) => void;
 }
 
 /**
@@ -205,12 +209,15 @@ function DynamicIslandView({
   onOpenFullLightingStudio,
   openQuickSettingsNonce,
   entranceReplay,
+  exitRequest,
+  onExitComplete,
 }: DynamicIslandProps) {
   const { reducedMotion } = useMotionEngine();
   const { formatTime, locale, t } = useI18n();
   const { classification, setClassificationOverride } = useMediaClassification(state.media);
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
   const shelf = useFileShelf();
+  const pinnedApps = usePinnedApps();
 
   const [machine, dispatchMachine] = useReducer(
     islandStateReducer,
@@ -443,6 +450,9 @@ function DynamicIslandView({
       }
       if (activeHubTab === 'audio_studio') {
         return { width: 484, height: 218, radius: Math.min(configuredRadius, 26) };
+      }
+      if (activeHubTab === 'apps') {
+        return { width: 484, height: 236, radius: Math.min(configuredRadius, 26) };
       }
       return { width: expandedW, height: expandedH, radius: configuredRadius };
     }
@@ -699,6 +709,10 @@ function DynamicIslandView({
   onModeChangeRef.current = onModeChange;
   const shelfAddRef = useRef(shelf.add);
   shelfAddRef.current = shelf.add;
+  const pinAppRef = useRef(pinnedApps.pinApp);
+  pinAppRef.current = pinnedApps.pinApp;
+  const activeHubTabRef = useRef(activeHubTab);
+  activeHubTabRef.current = activeHubTab;
 
   useEffect(() => {
     if (!isDesktopOverlay || !isTauriRuntime()) return;
@@ -711,9 +725,16 @@ function DynamicIslandView({
       } else if (payload.type === 'drop') {
         setFileDragActive(false);
         if (payload.paths.length > 0) {
-          shelfAddRef.current(payload.paths);
-          setRequestedHubTab({ tab: 'shelf', nonce: Date.now() });
-          onModeChangeRef.current('expanded');
+          const appTargets = payload.paths.filter((p) => /\.(exe|lnk)$/i.test(p));
+          if (activeHubTabRef.current === 'apps' && appTargets.length > 0) {
+            appTargets.forEach((p) => pinAppRef.current(p));
+            setRequestedHubTab({ tab: 'apps', nonce: Date.now() });
+            onModeChangeRef.current('expanded');
+          } else {
+            shelfAddRef.current(payload.paths);
+            setRequestedHubTab({ tab: 'shelf', nonce: Date.now() });
+            onModeChangeRef.current('expanded');
+          }
         }
       }
     });
@@ -813,6 +834,8 @@ function DynamicIslandView({
           material={state.config.glass_material}
           entrance={state.config.entrance_animation ?? null}
           entranceReplay={entranceReplay}
+          exitRequest={exitRequest}
+          onExitComplete={onExitComplete}
           playEntranceOnMount={isDesktopOverlay}
           topOffsetPx={
             silhouette === 'notch'

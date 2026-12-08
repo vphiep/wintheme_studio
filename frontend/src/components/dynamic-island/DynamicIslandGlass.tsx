@@ -81,6 +81,10 @@ interface DynamicIslandGlassProps {
   /** Bump `nonce` to replay the entrance on the real surface (settings preview). */
   entranceReplay?: { nonce: number; preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null };
   onEntranceStage?: (stage: EntranceStage) => void;
+  /** Bump `nonce` to play the exit (the entrance backwards) before the overlay window closes. */
+  exitRequest?: { nonce: number } | null;
+  /** Called with the request's nonce once the exit finished (not when superseded). */
+  onExitComplete?: (nonce: number) => void;
   /** Play the entrance when this surface is created (desktop overlay window). */
   playEntranceOnMount?: boolean;
   /** Container top offset in px when floating as Dynamic Island (0 when attached as Notch). */
@@ -118,6 +122,8 @@ export function DynamicIslandGlass({
   entrance,
   entranceReplay,
   onEntranceStage,
+  exitRequest,
+  onExitComplete,
   playEntranceOnMount = false,
   topOffsetPx,
   spectrum,
@@ -335,9 +341,11 @@ export function DynamicIslandGlass({
   const eyMv = useMotionValue(0);
   const esxMv = useMotionValue(1);
   const esyMv = useMotionValue(1);
+  const erotMv = useMotionValue(0);
   const materialMv = useMotionValue(1);
   const contentMv = useMotionValue(1);
   const sweepMv = useMotionValue(-1);
+  const presenceMv = useMotionValue(1);
 
   const motionOuterRef = useRef<HTMLDivElement | null>(null);
   const clipContainerRef = useRef<HTMLDivElement | null>(null);
@@ -401,7 +409,12 @@ export function DynamicIslandGlass({
     const s = scaleMv.get();
     // Organic deformation: the surface briefly stretches along its motion and compresses
     // across it, proportional to the shared spring's velocity (never a separate timeline).
-    const k = deformRef.current;
+    // Entrances that sculpt the contour themselves must not also be squashed as a whole.
+    const contourDriven =
+      materialModeRef.current === 'gravity_pull' ||
+      materialModeRef.current === 'tumble_drop' ||
+      materialModeRef.current === 'loading_dots';
+    const k = contourDriven ? 0 : deformRef.current;
     const vw = k ? wMv.getVelocity() : 0;
     const vh = k ? hMv.getVelocity() : 0;
     const sx = 1 + Math.max(-0.035, Math.min(0.035, (vw / 9000 - vh / 14000) * k));
@@ -410,10 +423,22 @@ export function DynamicIslandGlass({
     const fy = s * sy * esyMv.get();
     const tx = exMv.get();
     const ty = eyMv.get();
-    const still = Math.abs(fx - 1) < 0.0005 && Math.abs(fy - 1) < 0.0005 && Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05;
+    const rot = erotMv.get();
+    const still =
+      Math.abs(fx - 1) < 0.0005 &&
+      Math.abs(fy - 1) < 0.0005 &&
+      Math.abs(tx) < 0.05 &&
+      Math.abs(ty) < 0.05 &&
+      Math.abs(rot) < 0.01;
+    // Rotate about the surface centre even when the transform origin is the top edge (Notch).
+    const pivotY = isNotchRef.current ? hMv.get() / 2 : 0;
+    const rotate =
+      Math.abs(rot) < 0.01
+        ? ''
+        : ` translate(0px, ${pivotY.toFixed(2)}px) rotate(${rot.toFixed(2)}deg) translate(0px, ${(-pivotY).toFixed(2)}px)`;
     el.style.transform = still
       ? ''
-      : `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${fx.toFixed(4)}, ${fy.toFixed(4)})`;
+      : `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px)${rotate} scale(${fx.toFixed(4)}, ${fy.toFixed(4)})`;
   };
 
   // Strategy-aware Material Choreography: each entrance strategy drives the shared
@@ -453,6 +478,9 @@ export function DynamicIslandGlass({
       edgeP = smoothstep(0.04, 0.55, m);
       specP = smoothstep(0.06, 0.65, m);
       refractP = Math.min(1.35, smoothstep(0.18, 0.92, m) * (1 + d * 0.25));
+    } else if (mode === 'gravity_pull') {
+      // Glass is already formed while it is pulled; refraction thickens with the centre stretch.
+      refractP = Math.min(1.3, refractP * (1 + 0.3 * d));
     } else if (mode === 'light_sweep') {
       // Silhouette & optics stay at full fidelity inside the directional scan mask.
       body = m > 0.01 ? 1 : 0;
@@ -476,8 +504,25 @@ export function DynamicIslandGlass({
       } else if (mode === 'liquid_drop') {
         const cy = base.cy * (1 - d * 0.6) + (0.72 - phase * 0.32) * (d * 0.6);
         g.setAttribute('cy', cy.toFixed(3));
+      } else if (mode === 'gravity_pull') {
+        // Highlight hangs lower with the stretch, then drifts a little with the surface tension.
+        const ripple = Math.max(0, Math.min(1, bulgeMv.get()));
+        g.setAttribute('cy', (base.cy + 0.16 * d).toFixed(3));
+        g.setAttribute('cx', (base.cx + 0.05 * ripple * Math.sin(phase * Math.PI * 2)).toFixed(3));
+      } else if (mode === 'tumble_drop') {
+        // The highlight rolls across the orb / square as it tumbles, then returns home.
+        const roll = Math.max(0, 1 - phase * 1.6);
+        g.setAttribute('cx', (base.cx + 0.22 * roll * Math.sin(phase * Math.PI * 3)).toFixed(3));
       }
-    } else if (g && m >= 0.999 && (mode === 'morphing_blob' || mode === 'liquid_wave' || mode === 'liquid_drop')) {
+    } else if (
+      g &&
+      m >= 0.999 &&
+      (mode === 'morphing_blob' ||
+        mode === 'liquid_wave' ||
+        mode === 'liquid_drop' ||
+        mode === 'gravity_pull' ||
+        mode === 'tumble_drop')
+    ) {
       g.setAttribute('cx', specCenterRef.current.cx.toFixed(3));
       g.setAttribute('cy', specCenterRef.current.cy.toFixed(3));
     }
@@ -506,7 +551,8 @@ export function DynamicIslandGlass({
           layer.style.setProperty('-webkit-mask-image', mask);
         }
       } else {
-        for (const layer of [clipEl, bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+        // clipEl's own mask is the backdrop shape mask, owned by syncGeometryToDom.
+        for (const layer of [bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
           if (!layer) continue;
           layer.style.maskImage = '';
           layer.style.removeProperty('-webkit-mask-image');
@@ -553,10 +599,12 @@ export function DynamicIslandGlass({
     el.style.maskImage = '';
     el.style.removeProperty('-webkit-mask-image');
 
-    if (mode === 'slot_stagger') {
+    if (mode === 'slot_stagger' || mode === 'gravity_settle') {
       el.setAttribute('data-entrance-revealing', 'true');
       el.style.opacity = c < 0.015 ? '0' : Math.min(1, c * 3.2).toFixed(3);
-      el.style.transform = '';
+      // Gravity: content drops the last 2px into place (it never deforms with the contour).
+      el.style.transform =
+        mode === 'gravity_settle' ? `translateY(${((c - 1) * 2).toFixed(2)}px)` : '';
       el.style.setProperty('--lg-p-weather', smoothstep(0.0, 0.5, c).toFixed(3));
       el.style.setProperty('--lg-p-clock', smoothstep(0.15, 0.65, c).toFixed(3));
       el.style.setProperty('--lg-p-battery', smoothstep(0.3, 0.8, c).toFixed(3));
@@ -580,6 +628,13 @@ export function DynamicIslandGlass({
       el.style.transform = `scale(${(0.95 + c * 0.05).toFixed(4)})`;
       el.style.clipPath = cp;
       el.style.setProperty('-webkit-clip-path', cp);
+    } else if (mode === 'dots_merge') {
+      // Content rises out of the fused pill from its centre.
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `scale(${(0.94 + c * 0.06).toFixed(4)})`;
+    } else if (mode === 'tumble_land') {
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `scale(${(0.9 + c * 0.1).toFixed(4)})`;
     } else if (mode === 'impact_settle') {
       el.style.opacity = c.toFixed(3);
       el.style.transform = `translateY(${((1 - c) * 6).toFixed(2)}px) scale(${(0.92 + c * 0.08).toFixed(4)})`;
@@ -639,6 +694,22 @@ export function DynamicIslandGlass({
     const pathFn = `path("${fillPath}")`;
     clipEl.style.clipPath = pathFn;
     clipEl.style.setProperty('-webkit-clip-path', pathFn);
+    // Chromium/WebView2 clips backdrop-filter only to the clip-path's bounding box, so every
+    // concave part of the contour (ears, shoulders, drips) showed a blurred, darkened rectangle.
+    // A mask with the same path does clip the backdrop exactly.
+    if (backdropOpticsRef.current.backdrop.enabled) {
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w.toFixed(2)} ${h.toFixed(2)}' preserveAspectRatio='none'><path d='${fillPath}'/></svg>`;
+      const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+      clipEl.style.maskImage = mask;
+      clipEl.style.setProperty('-webkit-mask-image', mask);
+      clipEl.style.maskSize = '100% 100%';
+      clipEl.style.setProperty('-webkit-mask-size', '100% 100%');
+      clipEl.style.maskRepeat = 'no-repeat';
+      clipEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
+    } else if (clipEl.style.maskImage) {
+      clipEl.style.maskImage = '';
+      clipEl.style.removeProperty('-webkit-mask-image');
+    }
     const vb = `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`;
     for (const svg of svgRefs.current) svg.setAttribute('viewBox', vb);
     fillPathRef.current?.setAttribute('d', fillPath);
@@ -650,7 +721,11 @@ export function DynamicIslandGlass({
     }
     // Scale inner-shadow & sheen stroke widths down proportionally on tiny entrance beads/drips
     // so thick blurs never turn small droplets or cusps muddy.
-    const strokeScale = Math.min(1, Math.max(0.15, Math.min(w, h) / 28));
+    // Loading dots are much smaller than their box: scale with the dots, not the box.
+    const strokeScale =
+      contourModeRef.current === 'loading_dots'
+        ? 0.25 + 0.75 * deform
+        : Math.min(1, Math.max(0.15, Math.min(w, h) / 28));
     innerShadeUseRef.current?.setAttribute(
       'stroke-width',
       (strokeSizesRef.current.innerShadowW * strokeScale).toFixed(2)
@@ -718,9 +793,17 @@ export function DynamicIslandGlass({
       eyMv.on('change', applyTransform),
       esxMv.on('change', applyTransform),
       esyMv.on('change', applyTransform),
+      erotMv.on('change', applyTransform),
+      bulgeMv.on('change', () => {
+        if (materialMv.get() < 0.999) applyMaterial();
+      }),
       materialMv.on('change', applyMaterial),
       contentMv.on('change', applyContent),
       sweepMv.on('change', applySweep),
+      presenceMv.on('change', (v) => {
+        const el = motionOuterRef.current;
+        if (el) el.style.opacity = v >= 0.999 ? '' : v.toFixed(3);
+      }),
     ];
     return () => unsubs.forEach((u) => u());
   }, []);
@@ -747,6 +830,7 @@ export function DynamicIslandGlass({
         y: eyMv,
         sx: esxMv,
         sy: esyMv,
+        rot: erotMv,
         attach: attachMv,
         bulge: bulgeMv,
         deform: deformMv,
@@ -755,6 +839,7 @@ export function DynamicIslandGlass({
         material: materialMv,
         content: contentMv,
         sweep: sweepMv,
+        presence: presenceMv,
         target: () => targetRef.current,
         targetAttach: () => targetAttachRef.current,
         topOffset: () => topOffsetRef.current,
@@ -804,6 +889,33 @@ export function DynamicIslandGlass({
     });
   };
 
+  // Exit: the entrance played backwards, then the owner closes the window.
+  const onExitCompleteRef = useRef(onExitComplete);
+  onExitCompleteRef.current = onExitComplete;
+  const runExit = (nonce: number) => {
+    const controller = controllerRef.current!;
+    const settings = normalizeEntranceSettings(entranceSettingsRef.current);
+    if (!settings.enabled) {
+      onExitCompleteRef.current?.(nonce);
+      return;
+    }
+    const cfg = resolveEntranceConfig(entranceSettingsRef.current, silhouetteRef.current, {
+      reducedMotion: reducedMotionRef.current,
+    });
+    entranceRunningRef.current = true; // the exit timeline owns geometry until the window closes
+    void controller.playExit(cfg).then((completed) => {
+      if (completed) onExitCompleteRef.current?.(nonce);
+    });
+  };
+
+  const lastExitNonce = useRef(exitRequest?.nonce ?? 0);
+  useLayoutEffect(() => {
+    const nonce = exitRequest?.nonce ?? 0;
+    if (nonce === lastExitNonce.current) return;
+    lastExitNonce.current = nonce;
+    runExit(nonce);
+  }, [exitRequest?.nonce]);
+
   // Plays ONLY when the surface is created (window creation / first mount), never on re-render.
   useLayoutEffect(() => {
     const settings = normalizeEntranceSettings(entranceSettingsRef.current);
@@ -843,8 +955,9 @@ export function DynamicIslandGlass({
   }, [targetOuterW, height, radius, isNotchSilhouette, animationSpeed, reducedMotion, optics.motion.stiffnessScale]);
 
   useEffect(() => {
+    syncGeometryToDom(); // backdrop mask follows backdrop enablement
     if (materialMv.get() >= 0.999) applyMaterial();
-  }, [optics.backdropFilter, optics.refraction.scale, targetOuterW]);
+  }, [optics.backdropFilter, optics.backdrop.enabled, optics.refraction.scale, targetOuterW]);
 
   useEffect(() => {
     const targetScale =

@@ -685,10 +685,13 @@ impl Win32Platform {
             target,
             "explorer.exe" | "wt.exe" | "cmd.exe" | "notepad.exe" | "calc.exe" | "taskmgr.exe"
         );
+        let lower = target.to_ascii_lowercase();
         let is_settings_uri = target.starts_with("ms-settings:");
-        let is_start_lnk = target.to_ascii_lowercase().ends_with(".lnk") && Path::new(target).is_file();
+        let is_start_lnk = lower.ends_with(".lnk") && Path::new(target).is_file();
+        let is_local_exe =
+            lower.ends_with(".exe") && Path::new(target).is_absolute() && Path::new(target).is_file();
 
-        if !allowed_builtin && !is_settings_uri && !is_start_lnk {
+        if !allowed_builtin && !is_settings_uri && !is_start_lnk && !is_local_exe {
             return Err(AppError::SecurityViolation(format!(
                 "Target not permitted by launcher policy: {target}"
             )));
@@ -725,6 +728,8 @@ impl Win32Platform {
     pub fn discover_start_menu_apps(limit: usize) -> Vec<(String, String)> {
         let mut results = Vec::new();
         let roots = [
+            std::env::var_os("APPDATA")
+                .map(|p| Path::new(&p).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")),
             std::env::var_os("ProgramData")
                 .map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs")),
             std::env::var_os("APPDATA")

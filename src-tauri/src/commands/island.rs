@@ -139,6 +139,12 @@ pub async fn set_island_layout_bounds(
     IslandWindowManager::set_overlay_layout_bounds(&app, &snap.config, snap.mode, width, height)
 }
 
+/// The overlay finished its exit animation (the entrance played backwards): close the window now.
+#[tauri::command]
+pub async fn finish_island_exit(app: AppHandle, generation: u32) -> AppResult<()> {
+    IslandWindowManager::finish_exit(&app, generation)
+}
+
 #[tauri::command]
 pub async fn select_media_session(
     app: AppHandle,

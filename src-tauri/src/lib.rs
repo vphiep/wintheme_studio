@@ -186,6 +186,7 @@ pub fn run() {
             commands::island::seek_media_session,
             commands::island::set_island_quick_popover_open,
             commands::island::set_island_layout_bounds,
+            commands::island::finish_island_exit,
             commands::island::select_media_session,
             commands::island::report_browser_media,
             commands::island::open_studio_section,
