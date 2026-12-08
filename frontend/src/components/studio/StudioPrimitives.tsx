@@ -191,6 +191,7 @@ export function StudioSlider({
   max,
   step = 1,
   onChange,
+  disabled = false,
 }: {
   label: string;
   valueLabel?: string;
@@ -199,9 +200,10 @@ export function StudioSlider({
   max: number;
   step?: number;
   onChange: (value: number) => void;
+  disabled?: boolean;
 }) {
   return (
-    <label className="block space-y-1.5">
+    <label className={`block space-y-1.5 ${disabled ? 'opacity-45' : ''}`}>
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="text-[var(--text-secondary)]">{label}</span>
         <span className="font-tabular font-medium text-[var(--text-primary)]">
@@ -214,8 +216,9 @@ export function StudioSlider({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--surface-3)] accent-white"
+        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--surface-3)] accent-white disabled:cursor-not-allowed"
       />
     </label>
   );
