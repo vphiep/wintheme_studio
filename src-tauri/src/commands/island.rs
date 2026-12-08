@@ -119,6 +119,12 @@ pub async fn seek_media_session(
 }
 
 #[tauri::command]
+pub async fn reveal_island_window(app: AppHandle) -> AppResult<()> {
+    crate::windows::island_window::IslandWindowManager::reveal(&app);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn set_island_quick_popover_open(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -223,4 +229,164 @@ pub async fn sample_island_backdrop(
     })
     .await
     .unwrap_or_default())
+}
+
+/// HWND currently excluded from capture (0 = none), so a re-created window is excluded again.
+static LENS_EXCLUDED_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Hash of the last backdrop frame sent to the webview (0 = none / force the next one).
+static LENS_LAST_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Cheap FNV-1a over 8-byte words; header included, so a resize is always a change.
+fn frame_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut words = bytes.chunks_exact(8);
+    for w in &mut words {
+        h = (h ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x0100_0000_01b3);
+    }
+    for &b in words.remainder() {
+        h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    h | 1
+}
+
+/// `SetWindowDisplayAffinity` must run on the thread that owns the window (the UI thread).
+fn set_capture_exclusion(app: &AppHandle, hwnd: isize, exclude: bool) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let scheduled = app
+        .run_on_main_thread(move || {
+            let _ = tx.send(crate::platform::win32::Win32Platform::set_exclude_from_capture(
+                hwnd, exclude,
+            ));
+        })
+        .is_ok();
+    scheduled
+        && rx
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .unwrap_or(false)
+}
+
+/// Liquid Glass lens: returns the desktop pixels directly behind the glass, for the overlay to
+/// refract and frost like Apple's Liquid Glass. `x, y, width, height` is the glass rect in CSS px
+/// of the overlay viewport; `scale` (0.1..1) downsamples the physical pixels. Binary response:
+/// `[w: u32 LE, h: u32 LE, RGBA...]`, or the header alone when the frame is unchanged. Excludes the island window from screen capture first.
+#[tauri::command]
+pub async fn capture_island_backdrop(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+    fresh: Option<bool>,
+) -> AppResult<tauri::ipc::Response> {
+    use std::sync::atomic::Ordering;
+    if fresh.unwrap_or(false) {
+        // New canvas: it holds nothing yet, so the next frame must carry pixels.
+        LENS_LAST_HASH.store(0, Ordering::SeqCst);
+    }
+    use tauri::Manager;
+    let Some(win) = app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+    else {
+        return Err(AppError::Internal("island window is closed".into()));
+    };
+    let hwnd = win.hwnd().map_err(|e| AppError::Internal(e.to_string()))?.0 as isize;
+    if LENS_EXCLUDED_HWND.load(Ordering::SeqCst) != hwnd {
+        let handle = app.clone();
+        let ok = tauri::async_runtime::spawn_blocking(move || set_capture_exclusion(&handle, hwnd, true))
+            .await
+            .unwrap_or(false);
+        if !ok {
+            return Err(AppError::WindowsApi("WDA_EXCLUDEFROMCAPTURE is not supported".into()));
+        }
+        LENS_EXCLUDED_HWND.store(hwnd, Ordering::SeqCst);
+    }
+    let sf = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let pos = win.inner_position().map_err(|e| AppError::Internal(e.to_string()))?;
+    let px = pos.x + (x * sf).round() as i32;
+    let py = pos.y + (y * sf).round() as i32;
+    let pw = (width * sf).round().max(1.0) as i32;
+    let ph = (height * sf).round().max(1.0) as i32;
+    let k = scale.clamp(0.1, 1.0);
+    let ow = ((pw as f64 * k).round() as i32).clamp(1, 1024);
+    let oh = ((ph as f64 * k).round() as i32).clamp(1, 512);
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::backdrop_sampler::capture_rect(px, py, pw, ph, ow, oh)
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(|| AppError::WindowsApi("backdrop capture failed".into()))?;
+    // Static desktop: send only the 8-byte header so the webview skips the upload and the
+    // canvas (and its lens filters) are not re-rasterized.
+    let hash = frame_hash(&bytes);
+    if LENS_LAST_HASH.swap(hash, Ordering::SeqCst) == hash {
+        return Ok(tauri::ipc::Response::new(bytes[..8].to_vec()));
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Turns the lens off: the island shows up in screenshots / screen sharing again.
+#[tauri::command]
+pub async fn release_island_backdrop(app: AppHandle) -> AppResult<()> {
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL) {
+        let hwnd = win.hwnd().ok().map(|h| h.0 as isize);
+        if let Some(hwnd) = hwnd {
+            let handle = app.clone();
+            let ok = tauri::async_runtime::spawn_blocking(move || set_capture_exclusion(&handle, hwnd, false))
+                .await
+                .unwrap_or(false);
+            if !ok {
+                tracing::warn!("release_island_backdrop: could not clear WDA_EXCLUDEFROMCAPTURE");
+            }
+        }
+    }
+    LENS_EXCLUDED_HWND.store(0, Ordering::SeqCst);
+    LENS_LAST_HASH.store(0, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Returns the current cursor position in logical CSS coordinates relative to the Dynamic Island
+/// overlay viewport, or `None` if outside/closed. Used to verify stationary hover even when
+/// `WS_EX_NOACTIVATE` or window resizing causes WebView2 to miss mouseenter/mouseleave.
+#[tauri::command]
+pub async fn get_island_cursor_pos(app: AppHandle) -> AppResult<Option<(f64, f64)>> {
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::Manager;
+        use windows::Win32::Foundation::{HWND, POINT, RECT};
+        use windows::Win32::Graphics::Gdi::ScreenToClient;
+        use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
+
+        let Some(win) = app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+        else {
+            return Ok(None);
+        };
+        let Ok(hwnd) = win.hwnd() else {
+            return Ok(None);
+        };
+        let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+        let hwnd_win = HWND(hwnd.0 as *mut std::ffi::c_void);
+        let mut pt = POINT::default();
+        let mut rect = RECT::default();
+        let inside = unsafe {
+            GetCursorPos(&mut pt).is_ok()
+                && GetClientRect(hwnd_win, &mut rect).is_ok()
+                && ScreenToClient(hwnd_win, &mut pt).as_bool()
+                && pt.x >= rect.left
+                && pt.x <= rect.right
+                && pt.y >= rect.top
+                && pt.y <= rect.bottom
+        };
+        if inside {
+            return Ok(Some((pt.x as f64 / scale, pt.y as f64 / scale)));
+        }
+        Ok(None)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Ok(None)
+    }
 }

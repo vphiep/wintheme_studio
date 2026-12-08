@@ -77,6 +77,12 @@ impl IslandService {
             .map_err(|e| AppError::Internal(format!("Island state mutex poisoned: {e}")))
     }
 
+    /// Fast in-memory snapshot of `(config, mode)` without polling WinRT media or telemetry.
+    pub fn cached_config_and_mode(&self) -> AppResult<(DynamicIslandConfig, DynamicIslandMode)> {
+        let guard = self.lock_state()?;
+        Ok((guard.config.clone(), guard.mode))
+    }
+
     pub fn snapshot(&self) -> AppResult<DynamicIslandState> {
         let mut guard = self.lock_state()?;
         guard.telemetry = TelemetryPlatform::sample_telemetry();
@@ -180,14 +186,10 @@ impl IslandService {
         let next = {
             let mut guard = self.lock_state()?;
             guard.config = config.clone();
-            guard.telemetry = TelemetryPlatform::sample_telemetry();
             guard.clone()
         };
 
-        let mut ws: LiquidGlassWorkspace = db.get_liquid_glass_workspace()?;
-        ws.island = config.clone();
-        db.save_liquid_glass_workspace(&ws)?;
-
+        // Drive the overlay window immediately so tray/button toggles have zero SQLite latency.
         if config.overlay_window_open && config.enabled {
             IslandWindowManager::open_or_update(app, &config, next.mode)?;
         } else {
@@ -196,6 +198,10 @@ impl IslandService {
         }
 
         emit_island_state(app, &next);
+
+        let mut ws: LiquidGlassWorkspace = db.get_liquid_glass_workspace()?;
+        ws.island = config;
+        db.save_liquid_glass_workspace(&ws)?;
         Ok(next)
     }
 

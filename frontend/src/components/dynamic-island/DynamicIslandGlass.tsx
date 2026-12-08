@@ -17,6 +17,10 @@ import {
   type IslandGlassMaterialSettings,
 } from '../../design-system/liquid-glass';
 import { useIslandBackdrop } from './useIslandBackdrop';
+import { useLiveBackdropLens } from './useLiveBackdropLens';
+
+/** Extra scene captured around the glass so the rim can bend in what lies just beyond it. */
+const LENS_MARGIN_PX = 10;
 import {
   EntranceAnimationController,
   type ContentChoreographyMode,
@@ -79,7 +83,13 @@ interface DynamicIslandGlassProps {
   /** Entrance animation settings; undefined = never play an entrance (e.g. static previews). */
   entrance?: Partial<EntranceAnimationSettings> | null;
   /** Bump `nonce` to replay the entrance on the real surface (settings preview). */
-  entranceReplay?: { nonce: number; preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null };
+  entranceReplay?: {
+    nonce: number;
+    preset?: EntrancePresetId | null;
+    surface?: 'notch' | 'dynamic_island' | null;
+    /** The overlay window is being shown again (unparked): wait for the compositor; honour `enabled`. */
+    reveal?: boolean;
+  };
   onEntranceStage?: (stage: EntranceStage) => void;
   /** Bump `nonce` to play the exit (the entrance backwards) before the overlay window closes. */
   exitRequest?: { nonce: number } | null;
@@ -93,7 +103,7 @@ interface DynamicIslandGlassProps {
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onMouseMove: () => void;
-  onClick: () => void;
+  onClick: (e: ReactMouseEvent<HTMLDivElement>) => void;
 }
 
 /**
@@ -149,6 +159,11 @@ export function DynamicIslandGlass({
 
   const materialSettings = useMemo(() => normalizeIslandGlassSettings(material), [material]);
   const backdrop = useIslandBackdrop(isDesktopOverlay && materialSettings.adaptive_backdrop);
+  // Live lens: the real desktop behind the glass, streamed natively into a canvas inside the
+  // surface so it can be refracted & frosted (a transparent window cannot see the desktop).
+  const lensCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lensWanted = isDesktopOverlay && materialSettings.backdrop_lensing;
+  const liveLens = useLiveBackdropLens(lensWanted, lensCanvasRef);
   const resolvedPolarity = resolveIslandSurfacePolarity({
     variant,
     tone,
@@ -292,8 +307,8 @@ export function DynamicIslandGlass({
   // per-mode difference.
   const hasAmbientSource = ambientActiveForMedia || visualizerActive;
   const materialConfig = useMemo(
-    () => materialConfigFromSettings(materialSettings, effectiveAmbientHex),
-    [materialSettings, effectiveAmbientHex]
+    () => materialConfigFromSettings(materialSettings, effectiveAmbientHex, variant),
+    [materialSettings, effectiveAmbientHex, variant]
   );
   const optics = useMemo(
     () =>
@@ -305,10 +320,25 @@ export function DynamicIslandGlass({
         // Only the in-app preview has real HTML behind it; a transparent top-level WebView2
         // window cannot see the desktop, so backdrop sampling there is done natively instead.
         canSampleBackdrop: !isDesktopOverlay,
+        liveLens,
         hasAmbientSource,
         quality: resolved.config.performanceQuality,
+        silhouette,
+        variant,
       }),
-    [materialConfig, isLight, backdrop, hovered, pressed, isDesktopOverlay, hasAmbientSource, resolved.config.performanceQuality]
+    [
+      materialConfig,
+      isLight,
+      backdrop,
+      hovered,
+      pressed,
+      isDesktopOverlay,
+      liveLens,
+      hasAmbientSource,
+      resolved.config.performanceQuality,
+      silhouette,
+      variant,
+    ]
   );
 
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -368,6 +398,11 @@ export function DynamicIslandGlass({
   const sweepGradRef = useRef<SVGLinearGradientElement | null>(null);
   const sweepUseRef = useRef<SVGUseElement | null>(null);
   const specGradRef = useRef<SVGRadialGradientElement | null>(null);
+  const rimGradRef = useRef<SVGLinearGradientElement | null>(null);
+  const bodyGradRef = useRef<SVGLinearGradientElement | null>(null);
+  const baseBackdropRef = useRef<HTMLDivElement | null>(null);
+  const lensRimRef = useRef<HTMLDivElement | null>(null);
+  const backdropMeshRef = useRef<HTMLDivElement | null>(null);
   const isNotchRef = useRef(isNotchSilhouette);
   isNotchRef.current = isNotchSilhouette;
   const targetAttachRef = useRef(isNotchSilhouette ? 1 : 0);
@@ -382,10 +417,12 @@ export function DynamicIslandGlass({
   const backdropOpticsRef = useRef({
     backdrop: optics.backdrop,
     backdropFilter: optics.backdropFilter,
+    lensRim: optics.lensRim,
   });
   backdropOpticsRef.current = {
     backdrop: optics.backdrop,
     backdropFilter: optics.backdropFilter,
+    lensRim: optics.lensRim,
   };
   const deformRef = useRef(optics.motion.deformation);
   deformRef.current = reducedMotion ? 0 : optics.motion.deformation;
@@ -530,29 +567,33 @@ export function DynamicIslandGlass({
     const clipEl = clipContainerRef.current;
     if (clipEl) {
       clipEl.style.opacity = body >= 0.999 ? '' : body.toFixed(3);
-      const { backdrop: b, backdropFilter } = backdropOpticsRef.current;
-      if (b.enabled) {
+      const { backdrop: b, backdropFilter, lensRim } = backdropOpticsRef.current;
+      const baseBdEl = baseBackdropRef.current;
+      if (baseBdEl && b.enabled) {
         const blurScalar = mode === 'light_sweep' && maskP >= 0 ? Math.max(0.35, maskP) : m;
         if (blurScalar >= 0.999) {
-          clipEl.style.backdropFilter = backdropFilter;
-          clipEl.style.setProperty('-webkit-backdrop-filter', backdropFilter);
+          baseBdEl.style.backdropFilter = backdropFilter;
+          baseBdEl.style.setProperty('-webkit-backdrop-filter', backdropFilter);
         } else {
           const bf = `blur(${(b.blurPx * blurScalar).toFixed(1)}px) saturate(${Math.round(100 + (b.saturation - 100) * blurScalar)}%) brightness(${(1 + (b.brightness - 1) * blurScalar).toFixed(2)})`;
-          clipEl.style.backdropFilter = bf;
-          clipEl.style.setProperty('-webkit-backdrop-filter', bf);
+          baseBdEl.style.backdropFilter = bf;
+          baseBdEl.style.setProperty('-webkit-backdrop-filter', bf);
         }
+      }
+      if (lensRimRef.current) {
+        lensRimRef.current.style.opacity = lensRim.enabled ? (m >= 0.999 ? '1' : m.toFixed(3)) : '0';
       }
       if (maskP >= 0 && maskP < 0.999) {
         const edgePct = maskP * 114 - 4;
         const mask = `linear-gradient(108deg, rgba(0,0,0,1) ${(edgePct - 14).toFixed(1)}%, rgba(0,0,0,0.45) ${(edgePct - 2).toFixed(1)}%, transparent ${(edgePct + 6).toFixed(1)}%)`;
-        for (const layer of [bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+        for (const layer of [baseBackdropRef.current, backdropMeshRef.current, bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
           if (!layer) continue;
           layer.style.maskImage = mask;
           layer.style.setProperty('-webkit-mask-image', mask);
         }
       } else {
         // clipEl's own mask is the backdrop shape mask, owned by syncGeometryToDom.
-        for (const layer of [bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+        for (const layer of [baseBackdropRef.current, backdropMeshRef.current, bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
           if (!layer) continue;
           layer.style.maskImage = '';
           layer.style.removeProperty('-webkit-mask-image');
@@ -706,9 +747,30 @@ export function DynamicIslandGlass({
       clipEl.style.setProperty('-webkit-mask-size', '100% 100%');
       clipEl.style.maskRepeat = 'no-repeat';
       clipEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
+
+      const rimEl = lensRimRef.current;
+      const lr = backdropOpticsRef.current.lensRim;
+      if (rimEl && lr.enabled) {
+        // Feathered ring: a hard-edged stroke left the core visibly duller than the saturated
+        // bezel, which read as a dark bar across thin islands. The blur makes the lens ramp up
+        // smoothly from the core to the edge, like real glass thickening toward the rim.
+        const feather = Math.max(1.5, lr.widthPx * 0.55);
+        const rimSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w.toFixed(2)} ${h.toFixed(2)}' preserveAspectRatio='none'><filter id='f' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='${feather.toFixed(1)}'/></filter><path d='${fillPath}' fill='none' stroke='white' stroke-width='${(lr.widthPx * 2.4).toFixed(1)}' stroke-linejoin='round' filter='url(#f)'/></svg>`;
+        const rimMask = `url("data:image/svg+xml,${encodeURIComponent(rimSvg)}")`;
+        rimEl.style.maskImage = rimMask;
+        rimEl.style.setProperty('-webkit-mask-image', rimMask);
+        rimEl.style.maskSize = '100% 100%';
+        rimEl.style.setProperty('-webkit-mask-size', '100% 100%');
+        rimEl.style.maskRepeat = 'no-repeat';
+        rimEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
+      }
     } else if (clipEl.style.maskImage) {
       clipEl.style.maskImage = '';
       clipEl.style.removeProperty('-webkit-mask-image');
+      if (lensRimRef.current?.style.maskImage) {
+        lensRimRef.current.style.maskImage = '';
+        lensRimRef.current.style.removeProperty('-webkit-mask-image');
+      }
     }
     const vb = `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`;
     for (const svg of svgRefs.current) svg.setAttribute('viewBox', vb);
@@ -865,17 +927,65 @@ export function DynamicIslandGlass({
   silhouetteRef.current = silhouette;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
+  const entrancePlaySeqRef = useRef(0);
 
-  const runEntrance = (presetOverride?: EntrancePresetId | null) => {
+  const waitForCompositorSettled = (seq: number, maxWaitMs = 1500): Promise<boolean> =>
+    new Promise((resolve) => {
+      if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        resolve(seq === entrancePlaySeqRef.current);
+        return;
+      }
+      const start = performance.now();
+      let lastTs: number | null = null;
+      let steadyFrames = 0;
+
+      const step = (ts: number) => {
+        if (seq !== entrancePlaySeqRef.current) {
+          resolve(false);
+          return;
+        }
+        const elapsed = ts - start;
+        if (document.visibilityState === 'visible') {
+          if (lastTs !== null && ts - lastTs < 65) {
+            steadyFrames += 1;
+          } else {
+            steadyFrames = 0;
+          }
+          lastTs = ts;
+        } else {
+          lastTs = null;
+          steadyFrames = 0;
+        }
+        if (steadyFrames >= 1 || elapsed >= maxWaitMs) {
+          resolve(true);
+          return;
+        }
+        window.requestAnimationFrame(step);
+      };
+
+      window.requestAnimationFrame(step);
+    });
+
+  const runEntrance = (
+    presetOverride?: EntrancePresetId | null,
+    opts: { waitForCompositor?: boolean } = {}
+  ) => {
     const controller = controllerRef.current!;
     const cfg = resolveEntranceConfig(entranceSettingsRef.current, silhouetteRef.current, {
       reducedMotion: reducedMotionRef.current,
       presetOverride: presetOverride ?? null,
     });
+    const seq = ++entrancePlaySeqRef.current;
     entranceRunningRef.current = true;
     controller.prime(cfg); // synchronous initial pose -> no flash of the final glass
-    void controller.play(cfg, { primed: true }).then((completed) => {
-      if (!completed) return;
+
+    const startPlayback = async () => {
+      if (opts.waitForCompositor) {
+        const ok = await waitForCompositorSettled(seq);
+        if (!ok || seq !== entrancePlaySeqRef.current) return;
+      }
+      const completed = await controller.play(cfg, { primed: true });
+      if (!completed || seq !== entrancePlaySeqRef.current) return;
       entranceRunningRef.current = false;
       syncGeometryToDom();
       // Geometry may have changed during the entrance (state arrived): settle onto it.
@@ -886,13 +996,16 @@ export function DynamicIslandGlass({
       animate(attachMv, targetAttachRef.current, shapeSpringRef.current);
       animate(bulgeMv, 0, shapeSpringRef.current);
       animate(deformMv, 0, shapeSpringRef.current);
-    });
+    };
+
+    void startPlayback();
   };
 
   // Exit: the entrance played backwards, then the owner closes the window.
   const onExitCompleteRef = useRef(onExitComplete);
   onExitCompleteRef.current = onExitComplete;
   const runExit = (nonce: number) => {
+    entrancePlaySeqRef.current += 1;
     const controller = controllerRef.current!;
     const settings = normalizeEntranceSettings(entranceSettingsRef.current);
     if (!settings.enabled) {
@@ -919,8 +1032,11 @@ export function DynamicIslandGlass({
   // Plays ONLY when the surface is created (window creation / first mount), never on re-render.
   useLayoutEffect(() => {
     const settings = normalizeEntranceSettings(entranceSettingsRef.current);
-    if (playEntranceOnMount && settings.enabled) runEntrance();
+    if (playEntranceOnMount && settings.enabled) {
+      runEntrance(null, { waitForCompositor: true });
+    }
     return () => {
+      entrancePlaySeqRef.current += 1;
       entranceRunningRef.current = false;
       controllerRef.current?.cancel();
     };
@@ -933,11 +1049,30 @@ export function DynamicIslandGlass({
     if (nonce === lastReplayNonce.current) return;
     lastReplayNonce.current = nonce;
     if (entranceReplay?.surface && entranceReplay.surface !== silhouette) return;
+    if (entranceReplay?.reveal) {
+      // Window shown again after an exit: play the entrance like a fresh window would.
+      if (!normalizeEntranceSettings(entranceSettingsRef.current).enabled) {
+        entrancePlaySeqRef.current += 1;
+        entranceRunningRef.current = false;
+        controllerRef.current?.finish(); // no entrance: just the resting surface (undo the exit)
+        return;
+      }
+      runEntrance(null, { waitForCompositor: true });
+      return;
+    }
     runEntrance(entranceReplay?.preset ?? null);
   }, [entranceReplay?.nonce]);
 
+  const prevGeomRef = useRef({ w: targetOuterW, h: height });
   useEffect(() => {
     if (entranceRunningRef.current) return; // the entrance timeline owns geometry right now
+    const geomChanged =
+      Math.abs(prevGeomRef.current.w - targetOuterW) > 6 ||
+      Math.abs(prevGeomRef.current.h - height) > 4;
+    prevGeomRef.current = { w: targetOuterW, h: height };
+    if (geomChanged && !reducedMotion && materialConfig.fluidMotion > 0.15) {
+      bulgeMv.set(Math.min(0.22, 0.16 * materialConfig.fluidMotion));
+    }
     const c1 = animate(wMv, targetOuterW, shapeSpring);
     const c2 = animate(hMv, height, shapeSpring);
     const c3 = animate(rMv, radius, shapeSpring);
@@ -957,14 +1092,21 @@ export function DynamicIslandGlass({
   useEffect(() => {
     syncGeometryToDom(); // backdrop mask follows backdrop enablement
     if (materialMv.get() >= 0.999) applyMaterial();
-  }, [optics.backdropFilter, optics.backdrop.enabled, optics.refraction.scale, targetOuterW]);
+  }, [
+    optics.backdropFilter,
+    optics.backdrop.enabled,
+    optics.lensRim.enabled,
+    optics.lensRim.widthPx,
+    optics.refraction.scale,
+    targetOuterW,
+  ]);
 
   useEffect(() => {
     const targetScale =
       pressed && !reducedMotion
-        ? 0.975
+        ? 0.972
         : hovered && !reducedMotion && !isNotchSilhouette
-        ? 1.012
+        ? 1.015
         : 1;
     const c = animate(scaleMv, targetScale, spring);
     return () => c.stop();
@@ -989,25 +1131,92 @@ export function DynamicIslandGlass({
     }, 140);
     return () => window.clearTimeout(t);
   }, [optics.refraction.enabled, isNotchSilhouette, width, targetOuterW, height, radius, materialConfig.thickness]);
-  const refractActive = optics.refraction.enabled && refractionMap !== null && ambientActiveForMedia;
 
-  // Light follows the pointer subtly (environmental interaction), written imperatively.
+  const hasOverlaySpatialBackdrop = isDesktopOverlay && Boolean(backdrop?.paletteGrid?.length === 8);
+  const refractActive =
+    optics.refraction.enabled &&
+    refractionMap !== null &&
+    (ambientActiveForMedia || hasOverlaySpatialBackdrop || liveLens);
+
+  const spatialBackdropBackground = useMemo(() => {
+    const g = backdrop?.paletteGrid;
+    if (!isDesktopOverlay || liveLens || !g || g.length < 8) return undefined;
+    // g = [tl, tcl, tcr, tr, bl, bcl, bcr, br]
+    return [
+      `radial-gradient(ellipse 46% 78% at 10% 18%, ${g[0]}cc 0%, transparent 72%)`,
+      `radial-gradient(ellipse 42% 74% at 38% 16%, ${g[1]}bb 0%, transparent 72%)`,
+      `radial-gradient(ellipse 42% 74% at 64% 16%, ${g[2]}bb 0%, transparent 72%)`,
+      `radial-gradient(ellipse 46% 78% at 90% 18%, ${g[3]}cc 0%, transparent 72%)`,
+      `radial-gradient(ellipse 46% 78% at 10% 82%, ${g[4]}cc 0%, transparent 72%)`,
+      `radial-gradient(ellipse 42% 74% at 38% 84%, ${g[5]}bb 0%, transparent 72%)`,
+      `radial-gradient(ellipse 42% 74% at 64% 84%, ${g[6]}bb 0%, transparent 72%)`,
+      `radial-gradient(ellipse 46% 78% at 90% 82%, ${g[7]}cc 0%, transparent 72%)`,
+      `linear-gradient(135deg, ${g[0]} 0%, ${g[2]} 50%, ${g[7]} 100%)`,
+    ].join(', ');
+  }, [isDesktopOverlay, liveLens, backdrop?.paletteGrid]);
+
+  // Light follows the pointer fluidly: specular hotspot + rim light axis glide along the glass contour.
   const handlePointerMove = (e: ReactMouseEvent<HTMLDivElement>) => {
     onMouseMove();
     const el = motionOuterRef.current;
     const g = specGradRef.current;
     if (!el || !g || reducedMotion) return;
     const rect = el.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / Math.max(1, rect.width);
-    const py = (e.clientY - rect.top) / Math.max(1, rect.height);
-    const m = 0.35 * materialConfig.fluidMotion;
-    g.setAttribute('cx', (optics.specular.cx * (1 - m) + px * m).toFixed(3));
-    g.setAttribute('cy', (optics.specular.cy * (1 - m) + py * m).toFixed(3));
+    const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    const m = 0.65 * materialConfig.fluidMotion;
+    const cx = optics.specular.cx * (1 - m) + px * m;
+    const cy = optics.specular.cy * (1 - m) + py * m;
+    g.setAttribute('cx', cx.toFixed(3));
+    g.setAttribute('cy', cy.toFixed(3));
+    g.setAttribute(
+      'gradientTransform',
+      `translate(${cx.toFixed(3)} ${cy.toFixed(3)}) scale(${(optics.specular.rx * 2).toFixed(3)} ${(optics.specular.ry * 2).toFixed(3)}) translate(${(-cx).toFixed(3)} ${(-cy).toFixed(3)})`
+    );
+
+    const dx = px - 0.5;
+    const dy = py - 0.5;
+    const dLen = Math.hypot(dx, dy);
+    if (dLen > 0.04) {
+      const pLightX = dx / dLen;
+      const pLightY = dy / dLen;
+      const mRim = 0.48 * materialConfig.fluidMotion;
+      const blx = optics.light.x * (1 - mRim) + pLightX * mRim;
+      const bly = optics.light.y * (1 - mRim) + pLightY * mRim;
+      const bLen = Math.hypot(blx, bly) || 1;
+      const nx = blx / bLen;
+      const ny = bly / bLen;
+      const x1 = (0.5 + nx * 0.5).toFixed(3);
+      const y1 = (0.5 + ny * 0.5).toFixed(3);
+      const x2 = (0.5 - nx * 0.5).toFixed(3);
+      const y2 = (0.5 - ny * 0.5).toFixed(3);
+      for (const grad of [rimGradRef.current, bodyGradRef.current]) {
+        if (!grad) continue;
+        grad.setAttribute('x1', x1);
+        grad.setAttribute('y1', y1);
+        grad.setAttribute('x2', x2);
+        grad.setAttribute('y2', y2);
+      }
+    }
   };
   const handlePointerLeave = () => {
     onMouseLeave();
-    specGradRef.current?.setAttribute('cx', optics.specular.cx.toFixed(3));
-    specGradRef.current?.setAttribute('cy', optics.specular.cy.toFixed(3));
+    const g = specGradRef.current;
+    if (g) {
+      g.setAttribute('cx', optics.specular.cx.toFixed(3));
+      g.setAttribute('cy', optics.specular.cy.toFixed(3));
+      g.setAttribute(
+        'gradientTransform',
+        `translate(${optics.specular.cx} ${optics.specular.cy}) scale(${(optics.specular.rx * 2).toFixed(3)} ${(optics.specular.ry * 2).toFixed(3)}) translate(${-optics.specular.cx} ${-optics.specular.cy})`
+      );
+    }
+    for (const grad of [rimGradRef.current, bodyGradRef.current]) {
+      if (!grad) continue;
+      grad.setAttribute('x1', String(optics.lightAxis.x1));
+      grad.setAttribute('y1', String(optics.lightAxis.y1));
+      grad.setAttribute('x2', String(optics.lightAxis.x2));
+      grad.setAttribute('y2', String(optics.lightAxis.y2));
+    }
   };
 
   const colorTransitionMs = Math.max(
@@ -1083,8 +1292,6 @@ export function DynamicIslandGlass({
         style={{
           width: '100%',
           height: '100%',
-          backdropFilter: optics.backdropFilter,
-          WebkitBackdropFilter: optics.backdropFilter,
           color: resolved.textColor,
           isolation: 'isolate',
           overflow: 'hidden',
@@ -1093,6 +1300,100 @@ export function DynamicIslandGlass({
         }}
         className="relative"
       >
+        {/* Desktop Overlay live lens: the real desktop behind the glass, bent at the curved rim
+            (displacement map); the backdrop blur / lens ring layers below frost and sharpen it. */}
+        {lensWanted && (
+          <canvas
+            ref={lensCanvasRef}
+            aria-hidden
+            className="pointer-events-none absolute z-0"
+            style={{
+              // Captured with a margin: the rim refracts the scene just OUTSIDE the glass inward.
+              left: -LENS_MARGIN_PX,
+              top: -LENS_MARGIN_PX,
+              width: `calc(100% + ${LENS_MARGIN_PX * 2}px)`,
+              height: `calc(100% + ${LENS_MARGIN_PX * 2}px)`,
+              opacity: liveLens ? 1 : 0,
+              filter: liveLens && refractionMap ? `url(#${ids.refract}-lens)` : undefined,
+            }}
+          />
+        )}
+        {liveLens && refractionMap && (
+          <svg aria-hidden width="0" height="0" className="absolute">
+            {/* Pixel-space lens: equal bend on the short (top/bottom) and long rims, sampling
+                outward so the scene beyond the edge wraps into the glass like Liquid Glass. */}
+            <filter
+              id={`${ids.refract}-lens`}
+              x="0"
+              y="0"
+              width={targetOuterW + LENS_MARGIN_PX * 2}
+              height={height + LENS_MARGIN_PX * 2}
+              filterUnits="userSpaceOnUse"
+              primitiveUnits="userSpaceOnUse"
+              colorInterpolationFilters="sRGB"
+            >
+              <feImage
+                href={refractionMap}
+                x={LENS_MARGIN_PX}
+                y={LENS_MARGIN_PX}
+                width={targetOuterW}
+                height={height}
+                preserveAspectRatio="none"
+                result="map"
+              />
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="map"
+                scale={-Math.min(LENS_MARGIN_PX * 2, Math.max(6, optics.refraction.scale * 1.1))}
+                xChannelSelector="R"
+                yChannelSelector="G"
+              />
+            </filter>
+          </svg>
+        )}
+
+        {/* In-app Stage backdrop blur (sits as a sibling before lensRimRef so neither forms a backdrop root over the other) */}
+        {optics.backdrop.enabled && (
+          <div
+            ref={baseBackdropRef}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-0"
+            style={{
+              backdropFilter: optics.backdropFilter,
+              WebkitBackdropFilter: optics.backdropFilter,
+            }}
+          />
+        )}
+
+        {/* Fresnel Perimeter Lens Ring: sharpens, saturates, and brightens the curved glass bezel */}
+        {(!isDesktopOverlay || liveLens) && optics.lensRim.enabled && (
+          <div
+            ref={lensRimRef}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-0"
+            style={{
+              backdropFilter: `blur(${optics.lensRim.blurPx}px) saturate(${optics.lensRim.saturation}%) brightness(${optics.lensRim.brightness}) contrast(1.06)`,
+              WebkitBackdropFilter: `blur(${optics.lensRim.blurPx}px) saturate(${optics.lensRim.saturation}%) brightness(${optics.lensRim.brightness}) contrast(1.06)`,
+            }}
+          />
+        )}
+
+        {/* Desktop Overlay spatial backdrop field: blurred & displaced by the curved lens map */}
+        {spatialBackdropBackground && (
+          <div
+            ref={backdropMeshRef}
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-0"
+            style={{
+              backgroundImage: spatialBackdropBackground,
+              filter: `${refractActive ? `url(#${ids.refract}) ` : ''}blur(${Math.max(6, Math.round(optics.backdrop.blurPx * 0.65))}px) saturate(${optics.backdrop.saturation}%) brightness(${optics.backdrop.brightness})`,
+              transform: 'scale(1.08)',
+              opacity: 0.92,
+              transition: `filter 320ms ease, opacity 320ms ease`,
+            }}
+          />
+        )}
+
         {/* Shared paint servers + geometry (one path element per contour, reused via <use>) */}
         <svg
           ref={(el) => {
@@ -1101,7 +1402,7 @@ export function DynamicIslandGlass({
           }}
           aria-hidden
           viewBox={vb0}
-          className={`${svgLayer} z-0`}
+          className={`${svgLayer} z-[1]`}
         >
           <defs>
             <path id={ids.fill} ref={fillPathRef} d={initialPaths.fillPath} />
@@ -1110,7 +1411,7 @@ export function DynamicIslandGlass({
               <use href={`#${ids.fill}`} />
             </clipPath>
             {/* Thickness shading: lit face -> body -> shaded face along the light axis */}
-            <linearGradient id={ids.body} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
+            <linearGradient id={ids.body} ref={bodyGradRef} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
               {stop(0, optics.body.litColor, optics.body.alpha)}
               {stop(0.42, optics.body.baseColor, optics.body.alpha)}
               {stop(1, optics.body.shadeColor, Math.min(1, optics.body.alpha + 0.04))}
@@ -1131,10 +1432,13 @@ export function DynamicIslandGlass({
         <div
           ref={interiorRef}
           aria-hidden
-          className="pointer-events-none absolute inset-0 z-0"
-          style={refractActive ? { filter: `url(#${ids.refract})` } : undefined}
+          className="pointer-events-none absolute inset-0 z-[2]"
+          style={refractActive && ambientActiveForMedia ? { filter: `url(#${ids.refract})` } : undefined}
         >
           {ambientActiveForMedia && (
+            // With the real scene behind the glass (live lens) the media ambient is a hint, not
+            // a coat of paint. (interiorRef's own opacity belongs to the material reveal.)
+            <div className="absolute inset-0" style={liveLens ? { opacity: 0.38 } : undefined}>
             <DynamicAmbientLighting
               visuals={ambient.visuals}
               hovered={hovered}
@@ -1146,6 +1450,7 @@ export function DynamicIslandGlass({
                 playing: isPlaying,
               }}
             />
+            </div>
           )}
         </div>
         {optics.refraction.enabled && refractionMap && (
@@ -1208,11 +1513,12 @@ export function DynamicIslandGlass({
           className={`${svgLayer} z-[5]`}
         >
           <defs>
-            {/* Light-facing rim bright, side rims fall off, far rim catches a Fresnel reflection */}
-            <linearGradient id={ids.rim} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
+            {/* Light-facing rim bright, mid-sides clear, opposite corner catches strong Fresnel reflection */}
+            <linearGradient id={ids.rim} ref={rimGradRef} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
               {stop(0, optics.edge.color, optics.edge.litAlpha)}
-              {stop(0.3, optics.edge.color, optics.edge.falloffAlpha * 1.6)}
-              {stop(0.55, optics.edge.color, optics.edge.falloffAlpha)}
+              {stop(0.22, optics.edge.color, optics.edge.falloffAlpha * 1.45)}
+              {stop(0.5, optics.edge.color, optics.edge.falloffAlpha)}
+              {stop(0.78, optics.edge.color, optics.edge.falloffAlpha * 1.55)}
               {stop(1, optics.edge.color, optics.edge.farAlpha)}
             </linearGradient>
             {/* Inner shadow pools on the side facing AWAY from the light */}
@@ -1277,34 +1583,36 @@ export function DynamicIslandGlass({
                   style={{ transition: paintTransition }}
                 />
               )}
-              {/* Chromatic dispersion fringes at the rim, offset along the light axis */}
+              {/* Chromatic dispersion fringes at the rim, softened like spectral glass caustics */}
               {optics.dispersion.enabled && (
                 <>
                   <use
                     href={`#${ids.edge}`}
                     fill="none"
-                    stroke="rgb(120, 200, 255)"
+                    stroke="rgb(112, 206, 255)"
                     strokeOpacity={optics.dispersion.alpha}
-                    strokeWidth={2.2}
+                    strokeWidth={3}
+                    filter={optics.innerShadow.blur > 0 ? `url(#${ids.soft})` : undefined}
                     style={{ transform: `translate(${(lx * optics.dispersion.offset).toFixed(2)}px, ${(ly * optics.dispersion.offset).toFixed(2)}px)` }}
                   />
                   <use
                     href={`#${ids.edge}`}
                     fill="none"
-                    stroke="rgb(255, 176, 128)"
-                    strokeOpacity={optics.dispersion.alpha * 0.8}
-                    strokeWidth={2.2}
-                    style={{ transform: `translate(${(-lx * optics.dispersion.offset).toFixed(2)}px, ${(ly * optics.dispersion.offset).toFixed(2)}px)` }}
+                    stroke="rgb(255, 178, 122)"
+                    strokeOpacity={optics.dispersion.alpha * 0.85}
+                    strokeWidth={3}
+                    filter={optics.innerShadow.blur > 0 ? `url(#${ids.soft})` : undefined}
+                    style={{ transform: `translate(${(-lx * optics.dispersion.offset).toFixed(2)}px, ${(-ly * optics.dispersion.offset).toFixed(2)}px)` }}
                   />
                 </>
               )}
-              {/* Outer edge reflection: hairline drawn on the contour, clipped to its inner half
+              {/* Outer edge reflection: crisp hairline drawn on the contour, clipped to its inner half
                   so it never bleeds a halo outside the silhouette. */}
               <use
                 href={`#${ids.edge}`}
                 fill="none"
                 stroke={`url(#${ids.rim})`}
-                strokeWidth={2.3}
+                strokeWidth={2.6}
                 strokeLinejoin="round"
               />
               {/* Top-bezel rim closure: hidden when attached as Notch (opacity 0), fades in as it detaches */}
@@ -1313,7 +1621,7 @@ export function DynamicIslandGlass({
                 d={initialPaths.topEdgePath}
                 fill="none"
                 stroke={`url(#${ids.rim})`}
-                strokeWidth={2.3}
+                strokeWidth={2.6}
                 style={{ opacity: initialPaths.topEdgeOpacity }}
               />
             </g>

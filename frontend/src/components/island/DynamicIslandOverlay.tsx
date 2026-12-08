@@ -20,6 +20,7 @@ import type { CurrentAppearanceSnapshot } from '../../types/settings';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
 import { NotchServices } from '../dynamic-island/notch/NotchServices';
 import {
+  ISLAND_UNPARK_EVENT,
   ISLAND_EXIT_CANCEL_EVENT,
   ISLAND_EXIT_EVENT,
   ISLAND_REPLAY_ENTRANCE_EVENT,
@@ -37,12 +38,28 @@ export function DynamicIslandOverlay() {
     nonce: number;
     preset?: EntrancePresetId | null;
     surface?: 'notch' | 'dynamic_island' | null;
+    reveal?: boolean;
   }>({ nonce: 0 });
   // Exit requested by the backend before it closes this window; `generation` identifies the request.
   const [exitRequest, setExitRequest] = useState<{ nonce: number; generation: number } | null>(null);
   const exitGenerationRef = useRef<Map<number, number>>(new Map());
   const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const lastPopoverRef = useRef<boolean | null>(null);
+  const revealedRef = useRef(false);
+
+  // Reveal the overlay window only after React has mounted and DynamicIslandGlass
+  // has synchronously primed its entrance pose, avoiding any unprimed flash or cold-start skip.
+  useEffect(() => {
+    if (!islandState || revealedRef.current) return;
+    revealedRef.current = true;
+    void tauriClient.revealIslandWindow();
+  }, [islandState]);
+
+  // Unparked (shown again from the tray / Studio without recreating the window): the replay above
+  // has primed the entrance pose in its layout effect by now, so the window can become visible.
+  useEffect(() => {
+    if (entranceReplay.reveal) void tauriClient.revealIslandWindow();
+  }, [entranceReplay.nonce]);
 
   const handleLayoutBoundsChange = useCallback((width: number, height: number) => {
     const rw = Math.round(width);
@@ -91,6 +108,15 @@ export function DynamicIslandOverlay() {
     let unlistenEntrance: (() => void) | undefined;
     let unlistenExit: (() => void) | undefined;
     let unlistenExitCancel: (() => void) | undefined;
+    let unlistenUnpark: (() => void) | undefined;
+
+    // The backend kept this window hidden + asleep after the exit and now shows it again.
+    void listen(ISLAND_UNPARK_EVENT, () => {
+      exitGenerationRef.current.clear();
+      setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null, reveal: true }));
+    }).then((fn) => {
+      unlistenUnpark = fn;
+    });
 
     // Hiding: play the entrance backwards, then tell the backend it may close the window.
     void listen<{ generation: number }>(ISLAND_EXIT_EVENT, (event) => {
@@ -175,6 +201,7 @@ export function DynamicIslandOverlay() {
       unlistenEntrance?.();
       unlistenExit?.();
       unlistenExitCancel?.();
+      unlistenUnpark?.();
       window.removeEventListener('storage', onStorage);
     };
   }, []);

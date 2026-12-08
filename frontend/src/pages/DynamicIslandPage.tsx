@@ -286,15 +286,27 @@ export function DynamicIslandPage() {
             aria-hidden
             className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
           >
+            {/* Subtle Apple WWDC-style reference grid to reveal optical blur, translucency & lens rim */}
             <div
-              className={`absolute left-1/2 top-10 h-28 w-72 -translate-x-1/2 rounded-full blur-2xl ${
+              className="absolute inset-0"
+              style={{
+                backgroundImage:
+                  activeBackdrop.tone === 'light'
+                    ? 'linear-gradient(to right, rgba(15,23,42,0.09) 1px, transparent 1px), linear-gradient(to bottom, rgba(15,23,42,0.09) 1px, transparent 1px)'
+                    : 'linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)',
+                backgroundSize: '44px 44px',
+                backgroundPosition: 'center top',
+              }}
+            />
+            <div
+              className={`absolute left-1/2 top-5 h-24 w-80 -translate-x-1/2 rounded-full blur-xl ${
                 backdropId === 'obsidian'
-                  ? 'bg-gradient-to-r from-indigo-500/20 via-slate-400/15 to-sky-500/20'
+                  ? 'bg-gradient-to-r from-indigo-500/35 via-slate-300/20 to-sky-400/35'
                   : backdropId === 'sunset'
-                  ? 'bg-gradient-to-r from-orange-400/35 via-rose-400/25 to-purple-500/35'
+                  ? 'bg-gradient-to-r from-orange-400/65 via-rose-400/50 to-purple-500/60'
                   : backdropId === 'daylight'
-                  ? 'bg-gradient-to-r from-sky-300/35 via-white/30 to-violet-300/35'
-                  : 'bg-gradient-to-r from-cyan-400/35 via-sky-300/25 to-teal-300/35'
+                  ? 'bg-gradient-to-r from-sky-400/55 via-amber-200/45 to-violet-400/55'
+                  : 'bg-gradient-to-r from-cyan-400/55 via-sky-300/40 to-teal-300/55'
               }`}
             />
           </div>

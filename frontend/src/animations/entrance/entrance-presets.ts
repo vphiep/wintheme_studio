@@ -42,6 +42,8 @@ export const ISLAND_REPLAY_ENTRANCE_EVENT = 'island:replay-entrance';
 export const ISLAND_EXIT_EVENT = 'island:exit';
 /** Backend -> overlay: the pending exit was cancelled (re-enabled meanwhile): show again. */
 export const ISLAND_EXIT_CANCEL_EVENT = 'island:exit-cancel';
+/** Backend -> overlay: the parked (hidden, asleep) window is shown again: replay the entrance. */
+export const ISLAND_UNPARK_EVENT = 'island:unpark';
 
 export interface EntranceAnimationConfig {
   preset: EntrancePresetId;

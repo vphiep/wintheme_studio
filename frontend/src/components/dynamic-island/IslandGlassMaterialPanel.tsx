@@ -8,11 +8,11 @@ import {
 } from '../../design-system/liquid-glass';
 import type { DynamicIslandConfig } from '../../types/liquidGlass';
 
-type NumericKey = Exclude<keyof IslandGlassMaterialSettings, 'adaptive_backdrop'>;
+type NumericKey = Exclude<keyof IslandGlassMaterialSettings, 'adaptive_backdrop' | 'backdrop_lensing'>;
 
 const SLIDERS: Array<{ key: NumericKey; label: string; min: number; max: number; step: number; unit?: string; pct?: boolean }> = [
   { key: 'thickness', label: 'thickness', min: 0, max: 1, step: 0.05, pct: true },
-  { key: 'opacity', label: 'opacity', min: 0.3, max: 1, step: 0.02, pct: true },
+  { key: 'opacity', label: 'opacity', min: 0.05, max: 1, step: 0.02, pct: true },
   { key: 'blur', label: 'blur', min: 0, max: 40, step: 1, unit: 'px' },
   { key: 'refraction', label: 'refraction', min: 0, max: 1, step: 0.05, pct: true },
   { key: 'specular_intensity', label: 'specular', min: 0, max: 1, step: 0.05, pct: true },
@@ -82,6 +82,12 @@ export function IslandGlassMaterialPanel({
         onChange={(checked) => set({ adaptive_backdrop: checked })}
         label={t('dynamic-island:glassMaterial.adaptive')}
         description={t('dynamic-island:glassMaterial.adaptiveDesc')}
+      />
+      <GlassToggle
+        checked={m.backdrop_lensing}
+        onChange={(checked) => set({ backdrop_lensing: checked })}
+        label={t('dynamic-island:glassMaterial.lensing')}
+        description={t('dynamic-island:glassMaterial.lensingDesc')}
       />
     </GlassPanel>
   );

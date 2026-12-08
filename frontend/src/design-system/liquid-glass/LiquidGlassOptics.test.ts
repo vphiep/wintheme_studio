@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyVariantToGlassSettings,
   buildIslandPath,
   lightDirectionFromAngle,
   materialConfigFromSettings,
@@ -138,4 +139,58 @@ test('idle glass without media/studio stays neutral or follows desktop backdrop 
   });
   const [wr, , wb] = idleWarmBackdrop.body.tintColor.match(/\d+/g)!.map(Number);
   assert.ok(wr > wb, 'idle tint follows warm desktop backdrop rather than cyan');
+});
+
+test('Apple Liquid Glass body stays translucent on visible backdrops and enables perimeter lensRim', () => {
+  const legacyCfg = materialConfigFromSettings({ opacity: 0.78 }, '#38BDF8');
+  const stage = resolveLiquidGlassOptics(legacyCfg, {
+    isLightSurface: false,
+    canSampleBackdrop: true,
+    silhouette: 'dynamic_island',
+  });
+  assert.ok(stage.body.alpha < 0.45, `expected translucent body alpha, got ${stage.body.alpha}`);
+  assert.equal(stage.lensRim.enabled, true);
+  assert.ok(stage.lensRim.blurPx < stage.backdrop.blurPx, 'lens rim stays sharper than interior blur');
+  assert.ok(stage.lensRim.saturation > stage.backdrop.saturation, 'lens rim boosts color saturation');
+
+  const spatialOverlay = resolveLiquidGlassOptics(cfg, {
+    isLightSurface: false,
+    canSampleBackdrop: false,
+    backdrop: {
+      luminance: 0.3,
+      color: '#334155',
+      contrast: 0.4,
+      paletteGrid: ['#0f172a', '#1e293b', '#ea580c', '#f97316', '#0f172a', '#334155', '#fb923c', '#f59e0b'],
+    },
+  });
+  assert.equal(spatialOverlay.lensRim.enabled, true);
+  assert.ok(spatialOverlay.body.alpha < 0.45);
+});
+
+test('glass material presets differentiate translucency and thickness', () => {
+  const base = normalizeIslandGlassSettings();
+  const ultra = applyVariantToGlassSettings(base, 'ultra-thin');
+  const thick = applyVariantToGlassSettings(base, 'thick');
+  assert.ok(ultra.opacity < base.opacity);
+  assert.ok(thick.opacity > base.opacity);
+  assert.ok(thick.blur > ultra.blur);
+});
+
+test('live lens: transmissive like Liquid Glass, lightly frosted, dims bright scenes', () => {
+  const heavy = materialConfigFromSettings({ opacity: 0.78 }, '#38BDF8', 'dark');
+  const env = (luminance: number) => ({
+    isLightSurface: false,
+    liveLens: true,
+    silhouette: 'dynamic_island' as const,
+    backdrop: { luminance, color: '#808080', contrast: 0.2 },
+  });
+  const painted = resolveLiquidGlassOptics(heavy, { isLightSurface: false, canSampleBackdrop: true });
+  const onWhite = resolveLiquidGlassOptics(heavy, env(0.95));
+  const onDark = resolveLiquidGlassOptics(heavy, env(0.05));
+  assert.ok(onWhite.body.alpha <= 0.36, `body stays see-through (${onWhite.body.alpha})`);
+  assert.ok(onWhite.body.alpha < painted.body.alpha);
+  assert.ok(onWhite.backdrop.enabled && onWhite.backdrop.blurPx >= 3 && onWhite.backdrop.blurPx <= 12);
+  assert.ok(onWhite.backdrop.brightness < onDark.backdrop.brightness, 'bright scenes are dimmed more');
+  assert.ok(onWhite.refraction.scale > painted.refraction.scale, 'real content gets full rim lensing');
+  assert.equal(normalizeIslandGlassSettings({}).backdrop_lensing, true);
 });

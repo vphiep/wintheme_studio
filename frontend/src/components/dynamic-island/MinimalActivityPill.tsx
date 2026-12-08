@@ -38,7 +38,10 @@ export function MinimalActivityPill({
     appearance: tone,
     borderRadius: 999,
     tint: accentHex,
-    opacity: isDesktopOverlay ? 0.56 : undefined,
+    opacity: isDesktopOverlay ? 0.34 : undefined,
+    highlightIntensity: 0.72,
+    reflectionIntensity: 0.56,
+    borderOpacity: 0.42,
     shadowIntensity: 0.45,
   });
 

@@ -42,8 +42,8 @@ impl ApplicationStateManager {
 
     pub fn is_dynamic_island_active(app: &AppHandle) -> bool {
         if let Some(st) = app.try_state::<AppState>() {
-            if let Ok(snap) = st.island.snapshot() {
-                return snap.config.enabled && snap.config.overlay_window_open;
+            if let Ok((cfg, _)) = st.island.cached_config_and_mode() {
+                return cfg.enabled && cfg.overlay_window_open;
             }
         }
         IslandWindowManager::is_open(app)
@@ -84,24 +84,22 @@ impl ApplicationStateManager {
         let Some(st) = app.try_state::<AppState>() else {
             return Ok(false);
         };
-        let mut ws = st.db.get_liquid_glass_workspace()?;
-        // Toggle from the live config (what the tray menu shows) rather than the stored copy, so the
-        // tray never flips to a state the Studio does not display.
-        if let Ok(snap) = st.island.snapshot() {
-            ws.island = snap.config;
-        }
-        let next_active = !Self::is_dynamic_island_active(app);
-        ws.island.enabled = next_active;
-        ws.island.overlay_window_open = next_active;
+        let (mut island_cfg, _) = st.island.cached_config_and_mode()?;
+        let next_active = !(island_cfg.enabled && island_cfg.overlay_window_open);
+        island_cfg.enabled = next_active;
+        island_cfg.overlay_window_open = next_active;
 
+        st.island.update_config(app, &st.db, island_cfg.clone())?;
         st.audio_viz.configure(
-            ws.island.audio_visualization_enabled,
-            ws.island.visualization_fps,
+            island_cfg.audio_visualization_enabled,
+            island_cfg.visualization_fps,
         );
         st.osd
-            .configure(ws.island.system_hud_enabled, ws.island.hide_windows_osd);
-        st.island.update_config(app, &st.db, ws.island.clone())?;
-        emit_workspace_updated(app, &ws);
+            .configure(island_cfg.system_hud_enabled, island_cfg.hide_windows_osd);
+        if let Ok(mut ws) = st.db.get_liquid_glass_workspace() {
+            ws.island = island_cfg;
+            emit_workspace_updated(app, &ws);
+        }
         Ok(next_active)
     }
 
@@ -115,13 +113,8 @@ impl ApplicationStateManager {
                 st.island.update_config(app, &st.db, ws.island.clone())?;
                 emit_workspace_updated(app, &ws);
             }
-            if let Ok(snap) = st.island.snapshot() {
-                let _ = IslandWindowManager::set_quick_popover_open(
-                    app,
-                    &snap.config,
-                    snap.mode,
-                    true,
-                );
+            if let Ok((cfg, mode)) = st.island.cached_config_and_mode() {
+                let _ = IslandWindowManager::set_quick_popover_open(app, &cfg, mode, true);
             }
         }
 

@@ -19,6 +19,11 @@ pub fn set_main_dormant<R: Runtime>(window: &WebviewWindow<R>, dormant: bool) {
     set_dormant(window, dormant);
 }
 
+/// Puts any webview (e.g. the hidden, parked Dynamic Island) to sleep or wakes it.
+pub fn set_webview_dormant<R: Runtime>(window: &WebviewWindow<R>, dormant: bool) {
+    set_dormant(window, dormant);
+}
+
 pub fn reset_main_dormant_flag() {
     MAIN_DORMANT.store(false, Ordering::SeqCst);
 }

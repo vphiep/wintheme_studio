@@ -225,6 +225,8 @@
     "fluidMotion": "Chuyển động lỏng",
     "adaptive": "Thích ứng với nền desktop",
     "adaptiveDesc": "Lấy mẫu desktop cạnh island để điều chỉnh độ trong, ám màu và ánh sáng viền.",
+    "lensing": "Khúc xạ kính thật",
+    "lensingDesc": "Khúc xạ và làm nhòe nội dung desktop thật phía sau island như Apple Liquid Glass. Khi bật, island sẽ không xuất hiện trong ảnh chụp, quay màn hình và chia sẻ màn hình.",
     "reset": "Khôi phục mặc định"
   },
   "entrance": {

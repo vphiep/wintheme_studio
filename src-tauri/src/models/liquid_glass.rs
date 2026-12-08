@@ -136,24 +136,28 @@ pub struct IslandGlassMaterial {
     pub fluid_motion: f32,
     /// Sample desktop pixels around the island to adapt transparency & tint.
     pub adaptive_backdrop: bool,
+    /// Live lens: refract & frost the real desktop behind the glass (like Apple's Liquid Glass).
+    /// Hides the island from screenshots / screen sharing while on.
+    pub backdrop_lensing: bool,
 }
 
 impl Default for IslandGlassMaterial {
     fn default() -> Self {
         Self {
-            thickness: 0.6,
-            opacity: 0.78,
+            thickness: 0.65,
+            opacity: 0.34,
             blur: 18.0,
-            refraction: 0.45,
-            specular_intensity: 0.6,
-            edge_lighting_intensity: 0.65,
-            inner_shadow_intensity: 0.5,
-            dispersion: 0.25,
-            depth: 0.6,
-            ambient_tint: 0.45,
+            refraction: 0.72,
+            specular_intensity: 0.82,
+            edge_lighting_intensity: 0.86,
+            inner_shadow_intensity: 0.28,
+            dispersion: 0.48,
+            depth: 0.62,
+            ambient_tint: 0.48,
             light_angle: -35.0,
-            fluid_motion: 0.6,
+            fluid_motion: 0.72,
             adaptive_backdrop: true,
+            backdrop_lensing: true,
         }
     }
 }

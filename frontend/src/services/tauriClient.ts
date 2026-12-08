@@ -787,6 +787,9 @@ export const tauriClient = {
   setIslandLayoutBounds: (width: number, height: number) =>
     call<void>('set_island_layout_bounds', { width, height }, () => undefined),
 
+  revealIslandWindow: () =>
+    call<void>('reveal_island_window', undefined, () => undefined),
+
   /** The overlay finished its exit animation: the backend may now close the window. */
   finishIslandExit: (generation: number) =>
     call<void>('finish_island_exit', { generation }, () => undefined),
@@ -822,11 +825,20 @@ export const tauriClient = {
     }),
 
   sampleIslandBackdrop: () =>
-    call<{ luminance: number; color: [number, number, number]; contrast: number; valid: boolean }>(
+    call<{
+      luminance: number;
+      color: [number, number, number];
+      contrast: number;
+      palette_grid?: [number, number, number][];
+      valid: boolean;
+    }>(
       'sample_island_backdrop',
       undefined,
       () => ({ luminance: 0.22, color: [11, 18, 32], contrast: 0, valid: false })
     ),
+
+  getIslandCursorPos: () =>
+    call<[number, number] | null>('get_island_cursor_pos', undefined, () => null),
 
   listDisplayBounds: () =>
     call<DisplayBounds[]>('list_display_bounds', undefined, () => [

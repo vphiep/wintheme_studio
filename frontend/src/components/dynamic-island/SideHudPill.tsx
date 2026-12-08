@@ -42,7 +42,10 @@ export function SideHudPill({
     borderRadius: 999,
     appearance: isLightSurface ? 'light' : 'dark',
     tint: tintHex,
-    opacity: isDesktopOverlay ? 0.52 : undefined,
+    opacity: isDesktopOverlay ? 0.34 : undefined,
+    highlightIntensity: 0.72,
+    reflectionIntensity: 0.56,
+    borderOpacity: 0.42,
     shadowIntensity: 0.45,
   });
 

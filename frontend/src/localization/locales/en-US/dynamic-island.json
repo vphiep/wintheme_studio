@@ -225,6 +225,8 @@
     "fluidMotion": "Fluid motion",
     "adaptive": "Adapt to desktop backdrop",
     "adaptiveDesc": "Samples the desktop beside the island to tune transparency, tint and rim lighting.",
+    "lensing": "Real glass lensing",
+    "lensingDesc": "Refracts and frosts the real desktop behind the island like Apple Liquid Glass. While on, the island is hidden from screenshots, recordings and screen sharing.",
     "reset": "Reset to defaults"
   },
   "entrance": {

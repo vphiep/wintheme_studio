@@ -585,6 +585,20 @@ impl Win32Platform {
         }
     }
 
+    /// Hides the window from every screen capture (BitBlt, Graphics Capture, screen sharing)
+    /// while keeping it on the monitor (`WDA_EXCLUDEFROMCAPTURE`, Windows 10 2004+). The Liquid
+    /// Glass lens needs this to capture the desktop BEHIND the island without capturing itself.
+    #[cfg(target_os = "windows")]
+    pub fn set_exclude_from_capture(hwnd_raw: isize, exclude: bool) -> bool {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        };
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        let affinity = if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        unsafe { SetWindowDisplayAffinity(hwnd, affinity).is_ok() }
+    }
+
     #[cfg(target_os = "windows")]
     pub fn apply_rounded_overlay_region(
         hwnd_raw: isize,
@@ -612,6 +626,11 @@ impl Win32Platform {
 
     #[cfg(not(target_os = "windows"))]
     pub fn configure_overlay_hwnd(_hwnd_raw: isize) {}
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn set_exclude_from_capture(_hwnd_raw: isize, _exclude: bool) -> bool {
+        false
+    }
 
     /// Opens native Windows IFileOpenDialog for choosing a wallpaper image.
     #[cfg(target_os = "windows")]

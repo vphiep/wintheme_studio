@@ -164,7 +164,13 @@ interface DynamicIslandProps {
   onOpenFullLightingStudio?: () => void;
   openQuickSettingsNonce?: number;
   /** Replay request for the entrance animation on the real glass surface. */
-  entranceReplay?: { nonce: number; preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null };
+  entranceReplay?: {
+    nonce: number;
+    preset?: EntrancePresetId | null;
+    surface?: 'notch' | 'dynamic_island' | null;
+    /** The overlay window is being shown again (unparked): wait for the compositor; honour `enabled`. */
+    reveal?: boolean;
+  };
   /** Exit request (overlay closing): plays the entrance backwards, then `onExitComplete`. */
   exitRequest?: { nonce: number } | null;
   onExitComplete?: (nonce: number) => void;
@@ -582,16 +588,28 @@ function DynamicIslandView({
   useEffect(() => {
     if (!activeNotifId && state.mode !== 'notification') return;
     if (hovered) return;
+    let cancelled = false;
     const durationMs = Math.max(1200, state.config.notification_duration_ms ?? 4500);
     const timer = window.setTimeout(() => {
-      dispatchMachine({ type: 'DISMISS_NOTIFICATION' });
-      if (onDismissNotification) {
-        onDismissNotification(activeNotifId ?? null);
-      } else if (state.mode === 'notification') {
-        onModeChange('compact');
-      }
+      void isPointerOverIsland().then((over) => {
+        if (cancelled) return;
+        if (over) {
+          setHovered(true);
+          bumpActivity();
+          return;
+        }
+        dispatchMachine({ type: 'DISMISS_NOTIFICATION' });
+        if (onDismissNotification) {
+          onDismissNotification(activeNotifId ?? null);
+        } else if (state.mode === 'notification') {
+          onModeChange('compact');
+        }
+      });
     }, durationMs);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
     activeNotifId,
     state.mode,
@@ -607,10 +625,22 @@ function DynamicIslandView({
     if (hovered || quickSettingsOpen || inLightingStudio) return;
     if (state.mode === 'media' && state.media.is_playing) return;
 
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      onModeChange('compact');
+      void isPointerOverIsland().then((over) => {
+        if (cancelled) return;
+        if (over) {
+          setHovered(true);
+          bumpActivity();
+          return;
+        }
+        onModeChange('compact');
+      });
     }, Math.max(1500, (state.config.auto_collapse_seconds || 3.5) * 1000));
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
     state.mode,
     state.config.auto_collapse_seconds,
@@ -621,6 +651,50 @@ function DynamicIslandView({
     interactionTick,
     onModeChange,
   ]);
+
+  // Re-sync stationary cursor hover after mode/layout transitions on the desktop overlay.
+  useEffect(() => {
+    if (state.mode === 'compact' || hovered || !isDesktopOverlay || !isTauriRuntime()) return;
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      void isPointerOverIsland().then((over) => {
+        if (!cancelled && over) setHovered(true);
+      });
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [state.mode, hovered, isDesktopOverlay]);
+
+  const hoveredRef = useRef(hovered);
+  hoveredRef.current = hovered;
+
+  const isDomHovered = () =>
+    Boolean(
+      rootWrapperRef.current?.matches(':hover') ||
+        islandAnchorRef.current?.matches(':hover')
+    );
+
+  const isPointerOverIsland = async (): Promise<boolean> => {
+    if (isDomHovered()) return true;
+    if (!isDesktopOverlay || !isTauriRuntime()) return false;
+    try {
+      const pos = await tauriClient.getIslandCursorPos();
+      if (!pos) return false;
+      const rect = (rootWrapperRef.current ?? islandAnchorRef.current)?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+      const [cx, cy] = pos;
+      return (
+        cx >= rect.left - 4 &&
+        cx <= rect.right + 4 &&
+        cy >= rect.top - 4 &&
+        cy <= rect.bottom + 4
+      );
+    } catch {
+      return false;
+    }
+  };
 
   const bumpActivity = () => setInteractionTick((n) => n + 1);
   const fade = {
@@ -686,16 +760,43 @@ function DynamicIslandView({
     }
   };
 
+  const handleGroupPointerMove = () => {
+    if (leaveGraceTimer.current !== null) {
+      window.clearTimeout(leaveGraceTimer.current);
+      leaveGraceTimer.current = null;
+    }
+    if (!hoveredRef.current) {
+      setHovered(true);
+      dispatchMachine({
+        type: 'POINTER_ENTER',
+        enableHoverExpansion: state.config.enable_hover_expansion !== false,
+      });
+    }
+    bumpActivity();
+  };
+
   const handleGroupPointerLeave = () => {
     if (hoverExpandTimer.current !== null) {
       window.clearTimeout(hoverExpandTimer.current);
       hoverExpandTimer.current = null;
     }
-    // 180ms grace period so pointer moving between Center Music Card & Left/Right Pills never triggers premature blur/collapse
+    // 180ms grace period so pointer moving between Center Music Card & Left/Right Pills
+    // or across an atomic window resize never triggers premature blur/collapse.
+    if (leaveGraceTimer.current !== null) {
+      window.clearTimeout(leaveGraceTimer.current);
+    }
     leaveGraceTimer.current = window.setTimeout(() => {
-      setHovered(false);
-      setPressed(false);
-      dispatchMachine({ type: 'POINTER_LEAVE' });
+      leaveGraceTimer.current = null;
+      void isPointerOverIsland().then((over) => {
+        if (over) {
+          setHovered(true);
+          bumpActivity();
+          return;
+        }
+        setHovered(false);
+        setPressed(false);
+        dispatchMachine({ type: 'POINTER_LEAVE' });
+      });
     }, 180);
   };
 
@@ -793,7 +894,7 @@ function DynamicIslandView({
       ref={rootWrapperRef}
       onMouseEnter={handleGroupPointerEnter}
       onMouseLeave={handleGroupPointerLeave}
-      onMouseMove={bumpActivity}
+      onMouseMove={handleGroupPointerMove}
       className="relative flex items-center justify-center gap-4 select-none"
     >
       {/* Left Floating Brightness HUD Pill (Music Hero Layout, inspired by attached screenshot) */}
@@ -847,8 +948,9 @@ function DynamicIslandView({
           spectrum={spectrum}
           onMouseEnter={handleGroupPointerEnter}
           onMouseLeave={() => {}}
-          onMouseMove={bumpActivity}
-          onClick={() => {
+          onMouseMove={handleGroupPointerMove}
+          onClick={(e) => {
+            e.stopPropagation();
             bumpActivity();
             if (inLightingStudio) return;
             if (state.mode === 'compact') {

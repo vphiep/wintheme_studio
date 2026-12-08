@@ -9,6 +9,7 @@ use tauri::{
 use crate::errors::{AppError, AppResult};
 use crate::models::liquid_glass::{DynamicIslandConfig, DynamicIslandMode, IslandHorizontalAnchor};
 use crate::platform::displays::DisplayPlatform;
+use crate::platform::webview_power;
 use crate::platform::win32::Win32Platform;
 
 pub const DYNAMIC_ISLAND_LABEL: &str = "dynamic-island";
@@ -35,6 +36,14 @@ static EXIT_GENERATION: AtomicU32 = AtomicU32::new(0);
 static EXIT_PENDING: AtomicBool = AtomicBool::new(false);
 /// Close anyway if the overlay never reports back (longest exit ≈ 2.1 s; frozen webview, etc.).
 const EXIT_FALLBACK: Duration = Duration::from_millis(4000);
+/// After the exit the window is parked (hidden + dormant WebView2) instead of destroyed: destroying
+/// the last webview (Studio closed to the tray) shuts the whole WebView2 browser + GPU process down,
+/// so the next show from the tray paid a cold start (~1-2 s). Parked longer than this, it is closed
+/// for real to give the memory back.
+const PARK_TTL: Duration = Duration::from_secs(10 * 60);
+static PARKED: AtomicBool = AtomicBool::new(false);
+static PARK_GENERATION: AtomicU32 = AtomicU32::new(0);
+pub const ISLAND_UNPARK_EVENT: &str = "island:unpark";
 pub const ISLAND_EXIT_EVENT: &str = "island:exit";
 pub const ISLAND_EXIT_CANCEL_EVENT: &str = "island:exit-cancel";
 
@@ -47,7 +56,7 @@ pub struct IslandWindowManager;
 
 impl IslandWindowManager {
     pub fn is_open(app: &AppHandle) -> bool {
-        app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some()
+        app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some() && !PARKED.load(Ordering::SeqCst)
     }
 
     pub fn dimensions_for_mode(mode: DynamicIslandMode) -> (f64, f64, f64) {
@@ -180,6 +189,15 @@ impl IslandWindowManager {
 
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
+            if PARKED.swap(false, Ordering::SeqCst) {
+                // Warm re-show: wake the webview; the overlay primes its entrance pose and calls
+                // `reveal_island_window` (same handshake as a fresh window, minus the cold start).
+                PARK_GENERATION.fetch_add(1, Ordering::SeqCst);
+                webview_power::set_webview_dormant(&existing, false);
+                let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_UNPARK_EVENT, ());
+                Self::spawn_reveal_fallback(app, Duration::from_millis(1200));
+                return Ok(());
+            }
             let _ = existing.show();
             if EXIT_PENDING.swap(false, Ordering::SeqCst) {
                 // Re-enabled while the exit was playing: keep the window, bring the island back.
@@ -202,6 +220,7 @@ impl IslandWindowManager {
         .resizable(false)
         .shadow(false)
         .focused(false)
+        .visible(false)
         .inner_size(win_w, win_h)
         .position(win_x, win_y)
         .build()
@@ -212,7 +231,32 @@ impl IslandWindowManager {
             Win32Platform::configure_overlay_hwnd(hwnd.0 as isize);
         }
 
+        // Safety fallback so a slow/stalled webview never stays invisible indefinitely.
+        Self::spawn_reveal_fallback(app, Duration::from_millis(2500));
+
         Ok(())
+    }
+
+    fn spawn_reveal_fallback(app: &AppHandle, after: Duration) {
+        let handle = app.clone();
+        std::thread::Builder::new()
+            .name("island-reveal-fallback".into())
+            .spawn(move || {
+                std::thread::sleep(after);
+                Self::reveal(&handle);
+            })
+            .ok();
+    }
+
+    pub fn reveal(app: &AppHandle) {
+        if PARKED.load(Ordering::SeqCst) {
+            return; // hidden on purpose (exit finished); never resurrect a parked window
+        }
+        if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+            if !window.is_visible().unwrap_or(true) {
+                let _ = window.show();
+            }
+        }
     }
 
     /// Hides the overlay with its exit animation (the entrance played backwards): the overlay is
@@ -222,6 +266,9 @@ impl IslandWindowManager {
         let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
             return Ok(());
         };
+        if PARKED.load(Ordering::SeqCst) {
+            return Ok(()); // already hidden and asleep
+        }
         if !window.is_visible().unwrap_or(false) {
             return Self::close_if_open(app);
         }
@@ -247,18 +294,47 @@ impl IslandWindowManager {
         Ok(())
     }
 
-    /// Closes the window if `generation` is still the pending exit (ignored once superseded).
+    /// Parks the window if `generation` is still the pending exit (ignored once superseded).
     pub fn finish_exit(app: &AppHandle, generation: u32) -> AppResult<()> {
         if EXIT_GENERATION.load(Ordering::SeqCst) != generation
             || !EXIT_PENDING.swap(false, Ordering::SeqCst)
         {
             return Ok(());
         }
-        Self::close_if_open(app)
+        Self::park(app)
+    }
+
+    /// Hides the window and puts its WebView2 to sleep (no painting, trimmed memory) so the next
+    /// show is instant; closes it for real after [`PARK_TTL`].
+    fn park(app: &AppHandle) -> AppResult<()> {
+        let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+            return Ok(());
+        };
+        QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
+        PARKED.store(true, Ordering::SeqCst);
+        window
+            .hide()
+            .map_err(|e| AppError::WindowsApi(format!("Failed to hide Dynamic Island: {e}")))?;
+        webview_power::set_webview_dormant(&window, true);
+        let generation = PARK_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+        let handle = app.clone();
+        std::thread::Builder::new()
+            .name("island-park-ttl".into())
+            .spawn(move || {
+                std::thread::sleep(PARK_TTL);
+                if PARKED.load(Ordering::SeqCst)
+                    && PARK_GENERATION.load(Ordering::SeqCst) == generation
+                {
+                    let _ = Self::close_if_open(&handle);
+                }
+            })
+            .ok();
+        Ok(())
     }
 
     pub fn close_if_open(app: &AppHandle) -> AppResult<()> {
         EXIT_PENDING.store(false, Ordering::SeqCst);
+        PARKED.store(false, Ordering::SeqCst);
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
         LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
@@ -321,6 +397,34 @@ impl IslandWindowManager {
                 return Ok(());
             }
             *guard = Some(key);
+        }
+
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = win.hwnd() {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+            };
+            let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+            let px = (x * scale).round() as i32;
+            let py = (y * scale).round() as i32;
+            let pw = (width * scale).round().max(1.0) as i32;
+            let ph = (height * scale).round().max(1.0) as i32;
+            let ok = unsafe {
+                SetWindowPos(
+                    HWND(hwnd.0 as *mut std::ffi::c_void),
+                    None,
+                    px,
+                    py,
+                    pw,
+                    ph,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                .is_ok()
+            };
+            if ok {
+                return Ok(());
+            }
         }
 
         win.set_size(LogicalSize::new(width, height))
