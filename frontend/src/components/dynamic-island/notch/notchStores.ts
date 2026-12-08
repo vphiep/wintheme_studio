@@ -24,12 +24,20 @@ export interface ClipboardHistoryItem {
   meta: string;
   createdAt: number;
   fileCount?: number;
+  imageDataUrl?: string;
+  imagePath?: string;
+  imageWidth?: number;
+  imageHeight?: number;
 }
 
 interface ClipboardEntryPayload {
-  kind: 'text' | 'files';
+  kind: 'text' | 'files' | 'image';
   text: string;
   files: string[];
+  image_data_url?: string;
+  image_path?: string;
+  image_width?: number;
+  image_height?: number;
 }
 
 const CLIPBOARD_KEY = 'wintheme.notch.clipboard.v2';
@@ -40,6 +48,25 @@ const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|heic|svg)$/i;
 
 function entryToItem(entry: ClipboardEntryPayload): ClipboardHistoryItem | null {
   const now = Date.now();
+  if (entry.kind === 'image' && entry.image_data_url) {
+    const dims =
+      entry.image_width && entry.image_height
+        ? `${entry.image_width}×${entry.image_height}`
+        : 'PNG';
+    return {
+      id: `cb-${now}`,
+      category: 'image',
+      title: `Screenshot ${dims}`,
+      preview: dims,
+      content: entry.text || `img:${now}:${dims}`,
+      meta: `${dims} px · PNG`,
+      createdAt: now,
+      imageDataUrl: entry.image_data_url,
+      imagePath: entry.image_path,
+      imageWidth: entry.image_width,
+      imageHeight: entry.image_height,
+    };
+  }
   if (entry.kind === 'files' && entry.files.length > 0) {
     const first = entry.files[0];
     const allImages = entry.files.every((f) => IMAGE_EXT.test(f));

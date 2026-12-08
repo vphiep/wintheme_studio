@@ -141,6 +141,10 @@ export function useNotchUtilities() {
   }));
   const syncSystemClipboard = useCallback(() => captureClipboardNow(), []);
   const copyItemBack = useCallback(async (item: ClipboardHistoryItem) => {
+    if (item.category === 'image' && (item.imagePath || item.imageDataUrl)) {
+      await tauriClient.writeClipboardImage(item.imagePath, item.imageDataUrl).catch(() => undefined);
+      return;
+    }
     await tauriClient.writeClipboardText(item.content).catch(() => undefined);
   }, []);
 

@@ -224,12 +224,18 @@ export function NotchWidgetsView({
                 setAddingTodo(false);
               }}
               onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
               className="flex items-center gap-1"
             >
               <input
                 value={draftTodo}
                 autoFocus
                 onChange={(e) => setDraftTodo(e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Escape') setAddingTodo(false);
+                }}
                 placeholder={t('dynamic-island:notchHub.taskPlaceholder')}
                 className="min-w-0 flex-1 rounded-lg bg-white/10 px-2 py-1 text-[10.5px] text-white placeholder-white/40 outline-none ring-1 ring-white/15"
               />

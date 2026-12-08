@@ -1,0 +1,95 @@
+{
+  "home": {
+    "title": "Tổng quan",
+    "subtitle": "Quản lý Dynamic Island runtime, bộ xử lý ánh sáng, nhận diện media và tùy chọn ứng dụng.",
+    "metrics": {
+      "runtime": "Trạng thái Island",
+      "runtimeEnabled": "Dịch vụ nền đang sẵn sàng",
+      "runtimeDisabled": "Runtime đang tắt",
+      "appearance": "Chế độ Hiển thị",
+      "media": "Media Đang phát",
+      "hotkeyDisplay": "Phím tắt & Màn hình"
+    },
+    "quickAccessTitle": "Cấu hình Nhanh",
+    "quickAccessDesc": "Truy cập trực tiếp giao diện, Studio ánh sáng, media, hành vi hoặc cài đặt hệ thống.",
+    "cards": {
+      "appearance": "Chế độ Notch/Island, chất liệu Liquid Glass, kích thước và giao diện Sáng/Tối.",
+      "lighting": "Preset Three.js visualizer, phản ứng âm thanh WASAPI và màu Ambient.",
+      "media": "Nhận diện nguồn phát, phân loại nhạc/video/livestream và chuyển phiên phát.",
+      "behavior": "Độ trễ di chuột, theo dõi màn hình đang dùng, phím tắt toàn cục và thông báo.",
+      "preferences": "Ngôn ngữ giao diện, khởi động cùng Windows và hành vi khay hệ thống."
+    },
+    "healthTitle": "Hệ thống & Runtime",
+    "healthDesc": "Tình trạng hoạt động và tích hợp Windows trực tiếp.",
+    "health": {
+      "os": "Môi trường",
+      "telemetry": "Tài nguyên Máy",
+      "audioEngine": "Phân tích Âm thanh",
+      "tray": "Khay Hệ thống"
+    },
+    "previewTitle": "Sân khấu Thử nghiệm Tách biệt",
+    "previewDesc": "Khung xem trước cục bộ tùy chọn, tách riêng hoàn toàn khỏi Dynamic Island trên màn hình.",
+    "showPreview": "Mở Sân khấu",
+    "hidePreview": "Ẩn Sân khấu",
+    "previewCollapsedNote": "Đang thu gọn. Nhấn \"Mở Sân khấu\" ở trên khi cần thử nghiệm tương tác trực tiếp trong cửa sổ Studio."
+  },
+  "appearance": {
+    "title": "Giao diện",
+    "subtitle": "Thiết lập kiểu dáng tai thỏ/viên thuốc, chất liệu Liquid Glass, kích thước và chế độ Sáng/Tối.",
+    "materialSection": "Chất liệu & Chủ đề",
+    "materialSectionDesc": "Áp dụng trực tiếp lên Dynamic Island runtime ngoài desktop.",
+    "enableRuntime": "Bật Động cơ Dynamic Island",
+    "enableRuntimeDesc": "Cho phép chạy Dynamic Island nổi và các dịch vụ theo dõi nền.",
+    "windowsTheme": "Giao diện Hệ thống Windows",
+    "windowsThemeDesc": "Chuyển nhanh chế độ Sáng hoặc Tối cho Windows và ứng dụng.",
+    "geometryDesc": "Tinh chỉnh kích thước lúc nghỉ, khung Hub mở rộng và bán kính bo góc."
+  },
+  "lighting": {
+    "title": "Studio Ánh sáng",
+    "subtitle": "Trình kết xuất shader Three.js thời gian thực, FFT WASAPI và động cơ tách màu Ambient.",
+    "liveCanvasTitle": "Bộ kết xuất Three.js Trực tiếp",
+    "liveCanvasDesc": "Dùng chung pipeline shader và bộ cân bằng tương phản thích ứng với Dynamic Island.",
+    "presetsDesc": "Bộ cấu hình cân chỉnh sẵn giữa hiệu ứng 3D, độ nhạy và độ tương phản.",
+    "modesDesc": "Chọn hình khối 3D hiển thị trong thẻ trình phát nhạc."
+  },
+  "media": {
+    "title": "Media",
+    "subtitle": "Kiểm tra phiên Windows GSMTC, phân loại nội dung và danh sách ứng dụng hỗ trợ.",
+    "detectionTitle": "Nhận diện Nguồn phát Trực tiếp",
+    "detectionDesc": "Phân tích kết hợp dữ liệu Windows SMTC và ngữ cảnh trình duyệt.",
+    "activeSource": "Ứng dụng Đang phát",
+    "trackTitle": "Tên Bài / Video",
+    "browserIntegration": "Ngữ cảnh Trình duyệt",
+    "browserHint": "Không có ngữ cảnh trình duyệt",
+    "smtcOnly": "SMTC Gốc",
+    "overrideCurrent": "Ép Phân loại Thủ công",
+    "autoClassify": "Tự động",
+    "preferencesTitle": "Tùy chọn Phát lại",
+    "preferencesDesc": "Chọn cách Dynamic Island trình bày trình phát nhạc và HUD hệ thống.",
+    "sessionsDesc": "Nhấn vào phiên Windows đang mở để ưu tiên hiển thị trên Island.",
+    "overridesTitle": "Quy tắc Đã lưu theo Ứng dụng / Tên miền",
+    "overridesDesc": "Các lựa chọn phân loại thủ công được lưu cục bộ.",
+    "noOverrides": "Chưa có quy tắc phân loại thủ công nào.",
+    "supportedAppsTitle": "Ứng dụng Hỗ trợ & Tích hợp Trình duyệt",
+    "supportedAppsDesc": "Hỗ trợ Windows Global System Media Transport Controls và telemetry trình duyệt.",
+    "types": {
+      "music": "Nhạc",
+      "video": "Video",
+      "livestream": "Livestream",
+      "unknown": "Tự động / Khác"
+    }
+  },
+  "behavior": {
+    "title": "Hành vi",
+    "subtitle": "Điều chỉnh phản hồi di chuột, tự theo màn hình, phím tắt toàn cục và thông báo.",
+    "hoverSection": "Di chuột & Tự thu gọn",
+    "hoverSectionDesc": "Cân chỉnh độ nhạy khi đưa chuột vào hoặc rời khỏi Dynamic Island.",
+    "autoCollapseSeconds": "Thời gian Tự thu gọn",
+    "placementDesc": "Chọn màn hình hiển thị, căn lề ngang và tự ẩn khi toàn màn hình.",
+    "notificationsDesc": "Tùy chọn HUD âm lượng/độ sáng và thử nghiệm gửi thông báo."
+  },
+  "preferences": {
+    "environmentTitle": "Môi trường Ứng dụng",
+    "overlayState": "Trạng thái Overlay Desktop"
+  }
+}

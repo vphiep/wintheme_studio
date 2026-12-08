@@ -1,22 +1,9 @@
-use std::path::Path;
-
 use crate::errors::{AppError, AppResult};
-use crate::models::settings::{
-    CurrentAppearanceSnapshot, MonitorWallpaperInfo, ThirdPartyToolStatus, WindowsVersionInfo,
-};
-use crate::models::theme::{
-    IconsConfig, MultiMonitorTaskbarMode, StartMenuConfig, StartMenuLayout, TaskbarAlignment,
-    TaskbarConfig, TaskbarSearchMode, ThemeMode, WallpaperMode, WindowCornerPreference,
-};
+use crate::models::settings::{CurrentAppearanceSnapshot, ThemeMode, WindowsVersionInfo};
 use crate::platform::registry::RegistryPlatform;
 
 const PERSONALIZE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const DWM_KEY: &str = r"Software\Microsoft\Windows\DWM";
-const EXPLORER_ACCENT_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
-const EXPLORER_ADVANCED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
-const SEARCH_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Search";
-const DESKTOP_ICONS_KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel";
 
 pub struct Win32Platform;
 
@@ -65,68 +52,6 @@ impl Win32Platform {
         }
     }
 
-    pub fn detect_third_party_tools() -> (Vec<ThirdPartyToolStatus>, Vec<String>) {
-        let windhawk_installed = Path::new(r"C:\Program Files\Windhawk\windhawk.exe").exists()
-            || Path::new(r"C:\ProgramData\Windhawk").exists();
-        let translucent_installed = Path::new(r"C:\Program Files\TranslucentTB\TranslucentTB.exe")
-            .exists()
-            || std::env::var_os("LOCALAPPDATA")
-                .map(|d| Path::new(&d).join(r"Microsoft\WindowsApps\TranslucentTB.exe").exists())
-                .unwrap_or(false);
-        let startallback_installed =
-            Path::new(r"C:\Program Files\StartAllBack\StartAllBackCfg.exe").exists();
-        let explorerpatcher_installed =
-            Path::new(r"C:\Program Files\ExplorerPatcher\ep_setup.exe").exists();
-
-        let tools = vec![
-            ThirdPartyToolStatus {
-                id: "windhawk".into(),
-                name: "Windhawk".into(),
-                installed: windhawk_installed,
-                running: false,
-                role: "Modular XAML Taskbar & Start Menu Styler".into(),
-                conflicts_with: vec!["translucenttb".into(), "startallback".into(), "explorerpatcher".into()],
-            },
-            ThirdPartyToolStatus {
-                id: "translucenttb".into(),
-                name: "TranslucentTB".into(),
-                installed: translucent_installed,
-                running: false,
-                role: "Stock Taskbar Clear / Acrylic Transparency".into(),
-                conflicts_with: vec!["windhawk".into(), "startallback".into(), "explorerpatcher".into()],
-            },
-            ThirdPartyToolStatus {
-                id: "startallback".into(),
-                name: "StartAllBack".into(),
-                installed: startallback_installed,
-                running: false,
-                role: "Classic Taskbar & Start Menu Replacement".into(),
-                conflicts_with: vec!["explorerpatcher".into(), "translucenttb".into()],
-            },
-            ThirdPartyToolStatus {
-                id: "explorerpatcher".into(),
-                name: "ExplorerPatcher".into(),
-                installed: explorerpatcher_installed,
-                running: false,
-                role: "Legacy Shell & Taskbar Patcher".into(),
-                conflicts_with: vec!["startallback".into(), "translucenttb".into()],
-            },
-        ];
-
-        let mut conflicts = Vec::new();
-        if startallback_installed && explorerpatcher_installed {
-            conflicts.push(
-                "Both StartAllBack and ExplorerPatcher appear installed; running both causes shell instability.".into(),
-            );
-        }
-        if translucent_installed && (startallback_installed || explorerpatcher_installed) {
-            conflicts.push(
-                "TranslucentTB conflicts with StartAllBack / ExplorerPatcher taskbar hooks.".into(),
-            );
-        }
-        (tools, conflicts)
-    }
-
     pub fn read_current_appearance() -> AppResult<CurrentAppearanceSnapshot> {
         let mut snap = CurrentAppearanceSnapshot::default();
 
@@ -138,106 +63,15 @@ impl Win32Platform {
         }
         if let Some(v) = RegistryPlatform::read_hkcu_dword(PERSONALIZE_KEY, "EnableTransparency")? {
             snap.transparency_enabled = v != 0;
-            snap.taskbar.transparency = v != 0;
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(PERSONALIZE_KEY, "ColorPrevalence")? {
-            snap.colorize_taskbar = v != 0;
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(DWM_KEY, "ColorPrevalence")? {
-            snap.colorize_titlebars = v != 0;
         }
         if let Some(abgr) = RegistryPlatform::read_hkcu_dword(DWM_KEY, "AccentColor")? {
             snap.accent_color = RegistryPlatform::dwm_abgr_to_hex(abgr);
         }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(EXPLORER_ADVANCED_KEY, "TaskbarAl")? {
-            snap.taskbar.alignment = if v == 0 {
-                TaskbarAlignment::Left
-            } else {
-                TaskbarAlignment::Center
-            };
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(EXPLORER_ADVANCED_KEY, "TaskbarDa")? {
-            snap.taskbar.show_widgets = Some(v != 0);
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(EXPLORER_ADVANCED_KEY, "ShowTaskViewButton")? {
-            snap.taskbar.show_task_view = Some(v != 0);
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(SEARCH_KEY, "SearchboxTaskbarMode")? {
-            snap.taskbar.search_mode = Some(match v {
-                0 => TaskbarSearchMode::Hidden,
-                2 => TaskbarSearchMode::SearchBox,
-                3 => TaskbarSearchMode::IconAndLabel,
-                _ => TaskbarSearchMode::IconOnly,
-            });
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(EXPLORER_ADVANCED_KEY, "MMTaskbarMode")? {
-            snap.taskbar.multi_monitor_mode = Some(match v {
-                1 => MultiMonitorTaskbarMode::MainAndOpen,
-                2 => MultiMonitorTaskbarMode::OpenOnly,
-                _ => MultiMonitorTaskbarMode::All,
-            });
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(EXPLORER_ADVANCED_KEY, "Start_Layout")? {
-            snap.start_menu.layout = match v {
-                1 => StartMenuLayout::MorePins,
-                2 => StartMenuLayout::MoreRecommendations,
-                _ => StartMenuLayout::Default,
-            };
-        }
-        if let Some(v) = RegistryPlatform::read_hkcu_dword(EXPLORER_ADVANCED_KEY, "Start_TrackDocs")? {
-            snap.start_menu.show_recommendations = v != 0;
-        }
-
-        snap.icons = IconsConfig {
-            show_this_pc: RegistryPlatform::read_hkcu_dword(
-                DESKTOP_ICONS_KEY,
-                "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
-            )?
-            .map(|v| v == 0)
-            .unwrap_or(false),
-            show_recycle_bin: RegistryPlatform::read_hkcu_dword(
-                DESKTOP_ICONS_KEY,
-                "{645FF040-5081-101B-9F08-00AA002F954E}",
-            )?
-            .map(|v| v == 0)
-            .unwrap_or(true),
-            show_user_files: RegistryPlatform::read_hkcu_dword(
-                DESKTOP_ICONS_KEY,
-                "{59031a47-3f72-44a7-89c5-5595fe6b30ee}",
-            )?
-            .map(|v| v == 0)
-            .unwrap_or(false),
-            show_network: RegistryPlatform::read_hkcu_dword(
-                DESKTOP_ICONS_KEY,
-                "{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}",
-            )?
-            .map(|v| v == 0)
-            .unwrap_or(false),
-            show_control_panel: RegistryPlatform::read_hkcu_dword(
-                DESKTOP_ICONS_KEY,
-                "{5399E694-6CE5-4D6C-8FCE-1D8870FDCCA0}",
-            )?
-            .map(|v| v == 0)
-            .unwrap_or(false),
-            overrides: Default::default(),
-        };
-
-        snap.wallpaper_path = Self::get_primary_wallpaper().ok().flatten();
-        snap.window_corners = WindowCornerPreference::Rounded;
-        snap.wallpaper_mode = WallpaperMode::Fill;
-
         Ok(snap)
     }
 
-    pub fn apply_appearance(
-        app_mode: ThemeMode,
-        system_mode: ThemeMode,
-        accent_color: &str,
-        transparency: bool,
-        colorize_titlebars: bool,
-        colorize_taskbar: bool,
-    ) -> AppResult<()> {
-        let abgr = RegistryPlatform::hex_to_dwm_abgr(accent_color)?;
+    /// Writes only the light/dark switches; accent, transparency and colorization stay as the user set them.
+    pub fn apply_theme_mode(app_mode: ThemeMode, system_mode: ThemeMode) -> AppResult<()> {
         RegistryPlatform::write_hkcu_dword(
             PERSONALIZE_KEY,
             "AppsUseLightTheme",
@@ -248,273 +82,8 @@ impl Win32Platform {
             "SystemUsesLightTheme",
             if system_mode == ThemeMode::Light { 1 } else { 0 },
         )?;
-        RegistryPlatform::write_hkcu_dword(
-            PERSONALIZE_KEY,
-            "EnableTransparency",
-            if transparency { 1 } else { 0 },
-        )?;
-        RegistryPlatform::write_hkcu_dword(
-            PERSONALIZE_KEY,
-            "ColorPrevalence",
-            if colorize_taskbar { 1 } else { 0 },
-        )?;
-        RegistryPlatform::write_hkcu_dword(DWM_KEY, "AccentColor", abgr)?;
-        RegistryPlatform::write_hkcu_dword(DWM_KEY, "ColorizationColor", abgr)?;
-        let _ = RegistryPlatform::write_hkcu_dword(EXPLORER_ACCENT_KEY, "AccentColorMenu", abgr);
-        let _ = RegistryPlatform::write_hkcu_dword(EXPLORER_ACCENT_KEY, "StartColorMenu", abgr);
-        RegistryPlatform::write_hkcu_dword(
-            DWM_KEY,
-            "ColorPrevalence",
-            if colorize_titlebars { 1 } else { 0 },
-        )?;
         Self::broadcast_settings_change();
         Ok(())
-    }
-
-    pub fn apply_taskbar(config: &TaskbarConfig) -> AppResult<Vec<String>> {
-        let mut warnings = Vec::new();
-        RegistryPlatform::write_hkcu_dword(
-            EXPLORER_ADVANCED_KEY,
-            "TaskbarAl",
-            match config.alignment {
-                TaskbarAlignment::Left => 0,
-                TaskbarAlignment::Center => 1,
-            },
-        )?;
-        RegistryPlatform::write_hkcu_dword(
-            PERSONALIZE_KEY,
-            "EnableTransparency",
-            if config.transparency { 1 } else { 0 },
-        )?;
-        if let Some(widgets) = config.show_widgets {
-            if let Err(err) = RegistryPlatform::write_hkcu_dword(
-                EXPLORER_ADVANCED_KEY,
-                "TaskbarDa",
-                if widgets { 1 } else { 0 },
-            ) {
-                match err {
-                    AppError::PermissionDenied(_) => {
-                        let msg = "Windows 11 protected TaskbarDa (Widgets) from direct Registry modification (WIN32_ERROR 5); other taskbar settings applied.".to_string();
-                        tracing::warn!("{}", msg);
-                        warnings.push(msg);
-                    }
-                    other => return Err(other),
-                }
-            }
-        }
-        if let Some(task_view) = config.show_task_view {
-            if let Err(err) = RegistryPlatform::write_hkcu_dword(
-                EXPLORER_ADVANCED_KEY,
-                "ShowTaskViewButton",
-                if task_view { 1 } else { 0 },
-            ) {
-                if matches!(err, AppError::PermissionDenied(_)) {
-                    warnings.push("ShowTaskViewButton is locked by Windows policy.".into());
-                } else {
-                    return Err(err);
-                }
-            }
-        }
-        if let Some(search) = config.search_mode {
-            let val = match search {
-                TaskbarSearchMode::Hidden => 0,
-                TaskbarSearchMode::IconOnly => 1,
-                TaskbarSearchMode::SearchBox => 2,
-                TaskbarSearchMode::IconAndLabel => 3,
-            };
-            RegistryPlatform::write_hkcu_dword(SEARCH_KEY, "SearchboxTaskbarMode", val)?;
-        }
-        if let Some(mm) = config.multi_monitor_mode {
-            let val = match mm {
-                MultiMonitorTaskbarMode::All => 0,
-                MultiMonitorTaskbarMode::MainAndOpen => 1,
-                MultiMonitorTaskbarMode::OpenOnly => 2,
-            };
-            RegistryPlatform::write_hkcu_dword(EXPLORER_ADVANCED_KEY, "MMTaskbarEnabled", 1)?;
-            RegistryPlatform::write_hkcu_dword(EXPLORER_ADVANCED_KEY, "MMTaskbarMode", val)?;
-        }
-        Self::broadcast_settings_change();
-        Ok(warnings)
-    }
-
-    pub fn apply_start_menu(config: &StartMenuConfig) -> AppResult<()> {
-        let info = Self::probe_windows_version();
-        if !info.supports_start_layout {
-            return Err(AppError::UnsupportedFeature(
-                "Start Menu layout density requires Windows 11 22H2 (Build 22621+)".into(),
-            ));
-        }
-        let val = match config.layout {
-            StartMenuLayout::Default => 0,
-            StartMenuLayout::MorePins => 1,
-            StartMenuLayout::MoreRecommendations => 2,
-        };
-        RegistryPlatform::write_hkcu_dword(EXPLORER_ADVANCED_KEY, "Start_Layout", val)?;
-        RegistryPlatform::write_hkcu_dword(
-            EXPLORER_ADVANCED_KEY,
-            "Start_TrackDocs",
-            if config.show_recommendations { 1 } else { 0 },
-        )?;
-        Self::broadcast_settings_change();
-        Ok(())
-    }
-
-    pub fn apply_desktop_icons(icons: &IconsConfig) -> AppResult<()> {
-        let pairs = [
-            ("{20D04FE0-3AEA-1069-A2D8-08002B30309D}", icons.show_this_pc),
-            ("{645FF040-5081-101B-9F08-00AA002F954E}", icons.show_recycle_bin),
-            ("{59031a47-3f72-44a7-89c5-5595fe6b30ee}", icons.show_user_files),
-            ("{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", icons.show_network),
-            ("{5399E694-6CE5-4D6C-8FCE-1D8870FDCCA0}", icons.show_control_panel),
-        ];
-        for (guid, visible) in pairs {
-            RegistryPlatform::write_hkcu_dword(
-                DESKTOP_ICONS_KEY,
-                guid,
-                if visible { 0 } else { 1 },
-            )?;
-        }
-        Self::notify_shell_assoc_changed();
-        Ok(())
-    }
-
-    #[cfg(target_os = "windows")]
-    pub fn list_monitors() -> AppResult<Vec<MonitorWallpaperInfo>> {
-        use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-        };
-        use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
-
-        unsafe {
-            let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let should_uninit = hr_init.is_ok();
-
-            let result = (|| -> AppResult<Vec<MonitorWallpaperInfo>> {
-                let dw: IDesktopWallpaper =
-                    CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)
-                        .map_err(|e| AppError::WindowsApi(format!("IDesktopWallpaper init failed: {e}")))?;
-                let count = dw
-                    .GetMonitorDevicePathCount()
-                    .map_err(|e| AppError::WindowsApi(format!("GetMonitorDevicePathCount failed: {e}")))?;
-
-                let mut monitors = Vec::with_capacity(count as usize);
-                for idx in 0..count {
-                    let id_pwstr = dw
-                        .GetMonitorDevicePathAt(idx)
-                        .map_err(|e| AppError::WindowsApi(format!("GetMonitorDevicePathAt failed: {e}")))?;
-                    let monitor_id = id_pwstr.to_string().unwrap_or_default();
-                    let wp = dw
-                        .GetWallpaper(windows::core::PCWSTR(id_pwstr.0))
-                        .ok()
-                        .and_then(|s| s.to_string().ok())
-                        .filter(|s| !s.is_empty());
-                    let rect = dw.GetMonitorRECT(windows::core::PCWSTR(id_pwstr.0)).ok();
-                    let (width, height) = rect
-                        .map(|r| ((r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32))
-                        .unwrap_or((1920, 1080));
-
-                    monitors.push(MonitorWallpaperInfo {
-                        monitor_id,
-                        device_name: format!("Display {}", idx + 1),
-                        wallpaper_path: wp,
-                        width,
-                        height,
-                        is_primary: idx == 0,
-                    });
-                }
-                Ok(monitors)
-            })();
-
-            if should_uninit {
-                CoUninitialize();
-            }
-            result
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    pub fn list_monitors() -> AppResult<Vec<MonitorWallpaperInfo>> {
-        Ok(vec![MonitorWallpaperInfo {
-            monitor_id: "DISPLAY1".into(),
-            device_name: "Display 1 (Simulated)".into(),
-            wallpaper_path: None,
-            width: 2560,
-            height: 1440,
-            is_primary: true,
-        }])
-    }
-
-    #[cfg(target_os = "windows")]
-    pub fn set_wallpaper(path: &Path, monitor_id: Option<&str>, mode: WallpaperMode) -> AppResult<()> {
-        use std::ffi::OsStr;
-        use std::os::windows::ffi::OsStrExt;
-        use windows::core::PCWSTR;
-        use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-        };
-        use windows::Win32::UI::Shell::{
-            DesktopWallpaper, IDesktopWallpaper, DESKTOP_WALLPAPER_POSITION, DWPOS_CENTER,
-            DWPOS_FILL, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE,
-        };
-
-        if !path.is_file() {
-            return Err(AppError::NotFound(format!(
-                "Wallpaper image not found: {}",
-                path.display()
-            )));
-        }
-
-        let pos: DESKTOP_WALLPAPER_POSITION = match mode {
-            WallpaperMode::Fill => DWPOS_FILL,
-            WallpaperMode::Fit => DWPOS_FIT,
-            WallpaperMode::Stretch => DWPOS_STRETCH,
-            WallpaperMode::Tile => DWPOS_TILE,
-            WallpaperMode::Center => DWPOS_CENTER,
-            WallpaperMode::Span => DWPOS_SPAN,
-        };
-
-        let wp_wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let monitor_wide: Option<Vec<u16>> =
-            monitor_id.map(|m| OsStr::new(m).encode_wide().chain(Some(0)).collect());
-
-        unsafe {
-            let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let should_uninit = hr_init.is_ok();
-            let res = (|| -> AppResult<()> {
-                let dw: IDesktopWallpaper =
-                    CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)
-                        .map_err(|e| AppError::WindowsApi(format!("IDesktopWallpaper init failed: {e}")))?;
-                dw.SetPosition(pos)
-                    .map_err(|e| AppError::WindowsApi(format!("SetPosition failed: {e}")))?;
-                let monitor_ptr = monitor_wide
-                    .as_ref()
-                    .map(|v| PCWSTR(v.as_ptr()))
-                    .unwrap_or(PCWSTR::null());
-                dw.SetWallpaper(monitor_ptr, PCWSTR(wp_wide.as_ptr()))
-                    .map_err(|e| AppError::WindowsApi(format!("SetWallpaper failed: {e}")))?;
-                Ok(())
-            })();
-            if should_uninit {
-                CoUninitialize();
-            }
-            res
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    pub fn set_wallpaper(path: &Path, _monitor_id: Option<&str>, _mode: WallpaperMode) -> AppResult<()> {
-        if !path.is_file() {
-            return Err(AppError::NotFound(format!(
-                "Wallpaper image not found: {}",
-                path.display()
-            )));
-        }
-        Ok(())
-    }
-
-    pub fn get_primary_wallpaper() -> AppResult<Option<String>> {
-        let monitors = Self::list_monitors()?;
-        Ok(monitors.into_iter().find_map(|m| m.wallpaper_path))
     }
 
     #[cfg(target_os = "windows")]
@@ -613,64 +182,35 @@ impl Win32Platform {
     #[cfg(not(target_os = "windows"))]
     pub fn configure_overlay_hwnd(_hwnd_raw: isize) {}
 
-    /// Opens native Windows IFileOpenDialog for choosing a wallpaper image.
+    /// Temporarily toggles `WS_EX_NOACTIVATE` and focuses the overlay window so editable
+    /// `<input>` fields inside Dynamic Island (e.g. To-do, city editor) receive keyboard input.
     #[cfg(target_os = "windows")]
-    pub fn pick_image_file() -> AppResult<Option<String>> {
-        use std::ffi::OsStr;
-        use std::os::windows::ffi::OsStrExt;
-        use windows::core::PCWSTR;
-        use windows::Win32::Foundation::ERROR_CANCELLED;
-        use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-        };
-        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-        use windows::Win32::UI::Shell::{
-            FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, SIGDN_FILESYSPATH,
+    pub fn set_overlay_input_focus(hwnd_raw: isize, active: bool) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, GWL_EXSTYLE,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         };
 
-        let name_w: Vec<u16> = OsStr::new("Wallpaper Images").encode_wide().chain(Some(0)).collect();
-        let spec_w: Vec<u16> = OsStr::new("*.jpg;*.jpeg;*.png;*.webp;*.bmp")
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         unsafe {
-            let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let should_uninit = hr.is_ok();
-            let res = (|| -> AppResult<Option<String>> {
-                let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)
-                    .map_err(|e| AppError::WindowsApi(format!("FileOpenDialog failed: {e}")))?;
-                let filter = [COMDLG_FILTERSPEC {
-                    pszName: PCWSTR(name_w.as_ptr()),
-                    pszSpec: PCWSTR(spec_w.as_ptr()),
-                }];
-                let _ = dialog.SetFileTypes(&filter);
-                let _ = dialog.SetOptions(FOS_FILEMUSTEXIST);
-                match dialog.Show(None) {
-                    Ok(()) => {
-                        let item = dialog
-                            .GetResult()
-                            .map_err(|e| AppError::WindowsApi(format!("GetResult failed: {e}")))?;
-                        let path_pwstr = item
-                            .GetDisplayName(SIGDN_FILESYSPATH)
-                            .map_err(|e| AppError::WindowsApi(format!("GetDisplayName failed: {e}")))?;
-                        Ok(path_pwstr.to_string().ok())
-                    }
-                    Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Ok(None),
-                    Err(e) => Err(AppError::WindowsApi(format!("File dialog error: {e}"))),
-                }
-            })();
-            if should_uninit {
-                CoUninitialize();
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next_ex = if active {
+                (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_NOACTIVATE.0 as isize)
+            } else {
+                ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize)
+            };
+            if next_ex != ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
             }
-            res
+            if active {
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
     }
 
     #[cfg(not(target_os = "windows"))]
-    pub fn pick_image_file() -> AppResult<Option<String>> {
-        Ok(None)
-    }
+    pub fn set_overlay_input_focus(_hwnd_raw: isize, _active: bool) {}
 
     /// Launches an allowlisted Windows application, folder, or ms-settings: URI safely via ShellExecuteW.
     #[cfg(target_os = "windows")]
@@ -686,7 +226,7 @@ impl Win32Platform {
             "explorer.exe" | "wt.exe" | "cmd.exe" | "notepad.exe" | "calc.exe" | "taskmgr.exe"
         );
         let is_settings_uri = target.starts_with("ms-settings:");
-        let is_start_lnk = target.to_ascii_lowercase().ends_with(".lnk") && Path::new(target).is_file();
+        let is_start_lnk = target.to_ascii_lowercase().ends_with(".lnk") && std::path::Path::new(target).is_file();
 
         if !allowed_builtin && !is_settings_uri && !is_start_lnk {
             return Err(AppError::SecurityViolation(format!(
@@ -719,52 +259,6 @@ impl Win32Platform {
     #[cfg(not(target_os = "windows"))]
     pub fn launch_shell_target(_target: &str) -> AppResult<()> {
         Ok(())
-    }
-
-    /// Discovers installed Start Menu shortcuts (.lnk) safely without modifying files.
-    pub fn discover_start_menu_apps(limit: usize) -> Vec<(String, String)> {
-        let mut results = Vec::new();
-        let roots = [
-            std::env::var_os("ProgramData")
-                .map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs")),
-            std::env::var_os("APPDATA")
-                .map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs")),
-        ];
-
-        fn walk(dir: &Path, out: &mut Vec<(String, String)>, limit: usize) {
-            if out.len() >= limit || !dir.is_dir() {
-                return;
-            }
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for entry in entries.flatten() {
-                    if out.len() >= limit {
-                        break;
-                    }
-                    let path = entry.path();
-                    if path.is_dir() {
-                        walk(&path, out, limit);
-                    } else if path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.eq_ignore_ascii_case("lnk"))
-                        .unwrap_or(false)
-                    {
-                        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                            if !stem.to_ascii_lowercase().contains("uninstall") {
-                                out.push((stem.to_string(), path.to_string_lossy().to_string()));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for root in roots.into_iter().flatten() {
-            walk(&root, &mut results, limit);
-        }
-        results.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-        results.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
-        results
     }
 
     #[cfg(target_os = "windows")]
@@ -805,17 +299,6 @@ impl Win32Platform {
 
     #[cfg(not(target_os = "windows"))]
     pub fn broadcast_settings_change() {}
-
-    #[cfg(target_os = "windows")]
-    pub fn notify_shell_assoc_changed() {
-        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-        unsafe {
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    pub fn notify_shell_assoc_changed() {}
 
     #[cfg(target_os = "windows")]
     pub fn restore_and_focus_hwnd(hwnd_raw: isize) {
@@ -924,6 +407,139 @@ impl Win32Platform {
     pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
         Some(SingleInstanceGuard::default())
     }
+
+    /// Returns true if a window rect covers the entire physical monitor rect (allowing +/- 2px
+    /// border tolerance used by borderless-fullscreen apps and games).
+    pub fn rect_covers_monitor(win: (i32, i32, i32, i32), mon: (i32, i32, i32, i32)) -> bool {
+        let (wl, wt, wr, wb) = win;
+        let (ml, mt, mr, mb) = mon;
+        if mr <= ml || mb <= mt || wr <= wl || wb <= wt {
+            return false;
+        }
+        const TOL: i32 = 2;
+        wl <= ml + TOL && wt <= mt + TOL && wr >= mr - TOL && wb >= mb - TOL
+    }
+
+    /// Returns true if a visible, non-shell foreground window currently covers `mon_rect`
+    /// fullscreen (e.g. YouTube fullscreen, VLC, games), ignoring WinTheme Studio itself.
+    #[cfg(target_os = "windows")]
+    pub fn is_foreground_fullscreen_on_monitor(mon_rect: (i32, i32, i32, i32)) -> bool {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+            IsIconic, IsWindowVisible,
+        };
+
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+                return false;
+            }
+
+            let mut fg_pid: u32 = 0;
+            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            if fg_pid == 0 || fg_pid == GetCurrentProcessId() {
+                return false;
+            }
+
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                fg,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+            {
+                return false;
+            }
+
+            let mut class_buf = [0u16; 128];
+            let len = GetClassNameW(fg, &mut class_buf);
+            if len > 0 {
+                let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
+                if matches!(
+                    class_name.as_str(),
+                    "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+                ) {
+                    return false;
+                }
+            }
+
+            let mut rect = RECT::default();
+            if GetWindowRect(fg, &mut rect).is_err() {
+                return false;
+            }
+
+            Self::rect_covers_monitor((rect.left, rect.top, rect.right, rect.bottom), mon_rect)
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn is_foreground_fullscreen_on_monitor(_mon_rect: (i32, i32, i32, i32)) -> bool {
+        false
+    }
+
+    pub fn find_matching_monitor_index(
+        fg_mon: (i32, i32, i32, i32),
+        monitors: &[(i32, i32, i32, i32)],
+    ) -> Option<usize> {
+        monitors.iter().position(|&m| m == fg_mon)
+    }
+
+    /// Returns the monitor index of the current foreground window (ignoring our own overlay
+    /// window so interacting with the Dynamic Island never causes it to jump away).
+    #[cfg(target_os = "windows")]
+    pub fn active_foreground_monitor_index(
+        monitors: &[(i32, i32, i32, i32)],
+        own_overlay_hwnd: isize,
+    ) -> Option<usize> {
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, IsIconic, IsWindowVisible,
+        };
+
+        if monitors.len() <= 1 {
+            return None;
+        }
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null()
+                || (own_overlay_hwnd != 0 && fg.0 as isize == own_overlay_hwnd)
+                || !IsWindowVisible(fg).as_bool()
+                || IsIconic(fg).as_bool()
+            {
+                return None;
+            }
+            let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            if hmon.0.is_null() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(hmon, &mut info).as_bool() {
+                let r = info.rcMonitor;
+                Self::find_matching_monitor_index((r.left, r.top, r.right, r.bottom), monitors)
+            } else {
+                None
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn active_foreground_monitor_index(
+        _monitors: &[(i32, i32, i32, i32)],
+        _own_overlay_hwnd: isize,
+    ) -> Option<usize> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -981,5 +597,41 @@ impl Drop for SingleInstanceGuard {
                 let _ = CloseHandle(HANDLE(self.mutex_handle as *mut std::ffi::c_void));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Win32Platform;
+
+    #[test]
+    fn rect_covers_monitor_handles_exact_borderless_and_partial_windows() {
+        let mon = (0, 0, 1920, 1080);
+        assert!(Win32Platform::rect_covers_monitor((0, 0, 1920, 1080), mon));
+        assert!(Win32Platform::rect_covers_monitor((-1, 0, 1921, 1080), mon));
+        assert!(Win32Platform::rect_covers_monitor((2, 2, 1918, 1078), mon));
+        // Normal maximized window stops above taskbar (e.g. 1032 or 1040 + 8px frame = 1048)
+        assert!(!Win32Platform::rect_covers_monitor((-7, -7, 1927, 1048), mon));
+        // Secondary monitor fullscreen window does not cover primary monitor
+        assert!(!Win32Platform::rect_covers_monitor((1920, 0, 3840, 1080), mon));
+        // Degenerate rects are rejected
+        assert!(!Win32Platform::rect_covers_monitor((0, 0, 0, 0), mon));
+    }
+
+    #[test]
+    fn find_matching_monitor_index_locates_active_display() {
+        let monitors = vec![(0, 0, 1920, 1080), (1920, 0, 4480, 1440)];
+        assert_eq!(
+            Win32Platform::find_matching_monitor_index((1920, 0, 4480, 1440), &monitors),
+            Some(1)
+        );
+        assert_eq!(
+            Win32Platform::find_matching_monitor_index((0, 0, 1920, 1080), &monitors),
+            Some(0)
+        );
+        assert_eq!(
+            Win32Platform::find_matching_monitor_index((-1920, 0, 0, 1080), &monitors),
+            None
+        );
     }
 }

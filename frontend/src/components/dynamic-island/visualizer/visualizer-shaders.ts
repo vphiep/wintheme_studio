@@ -439,20 +439,27 @@ export const DUO_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 /**
- * Flowing Silk Wave (Image 2 inspired) — multi-layer frosted-glass undulating ribbons
- * sculpted directly by real-time audio waveform & 24-band FFT spectrum, synchronized
- * dynamically to AdaptiveVisualizerPalette with specular highlights & contrast edge rim.
+ * Sóng lượn 3D / Silk Wave — five translucent rolling dunes anchored to the bottom edge.
+ * Each dune is a smooth product of broad sines whose height follows one audio band
+ * (SubBass → Treble) plus the local FFT bin under it. Single dunes keep a saturated hue
+ * (blue, magenta, cyan, lime, yellow cycle, tinted by the adaptive palette), overlaps
+ * and the bottom edge burn toward white, and every crest carries a thin coloured rim
+ * with a soft halo above it. `uFlow` is a phase accumulated on the CPU, so the drift
+ * speeds up with the music without jumping.
  */
 export const SILK_WAVE_FRAGMENT_SHADER = /* glsl */ `
   ${SAMPLE_GLSL_HELPERS}
   uniform float uTime;
+  uniform float uFlow;
   uniform float uSubBass;
   uniform float uBass;
   uniform float uMid;
+  uniform float uHighMid;
   uniform float uTreble;
   uniform float uBeat;
   uniform float uTransient;
   uniform float uAmplitude;
+  uniform float uEnergy;
   uniform float uAspect;
   uniform float uDistortion;
   uniform float uGlow;
@@ -463,68 +470,127 @@ export const SILK_WAVE_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uAccent;
   uniform vec3 uHighlight;
   uniform vec3 uGlowColor;
-  uniform vec3 uOutline;
 
   varying vec2 vUv;
 
-  float silkHash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  vec3 vividStop(float i) {
+    if (i < 0.5) return vec3(0.12, 0.34, 1.00);   // blue
+    if (i < 1.5) return vec3(0.80, 0.20, 1.00);   // magenta
+    if (i < 2.5) return vec3(0.08, 0.86, 1.00);   // cyan
+    if (i < 3.5) return vec3(0.32, 1.00, 0.16);   // lime
+    return vec3(1.00, 0.88, 0.10);                // yellow
+  }
+
+  // Mostly-pure hue with a short crossfade, renormalised so mixes never turn grey.
+  vec3 vividHue(float h) {
+    float x = fract(h) * 5.0;
+    float i = floor(x);
+    vec3 a = vividStop(i);
+    vec3 b = vividStop(mod(i + 1.0, 5.0));
+    vec3 c = mix(a, b, smoothstep(0.62, 0.98, fract(x)));
+    c /= max(max(c.r, c.g), max(c.b, 0.001));
+    // Stops are authored in sRGB; the output pass re-encodes from linear.
+    return pow(c, vec3(2.2));
+  }
+
+  vec3 paletteStop(float k) {
+    if (k < 0.5) return uPrimary;
+    if (k < 1.5) return uAccent;
+    if (k < 2.5) return uSecondary;
+    if (k < 3.5) return uGlowColor;
+    return uPrimary;
+  }
+
+  float bandEnergy(float k) {
+    if (k < 0.5) return uSubBass;
+    if (k < 1.5) return uBass;
+    if (k < 2.5) return uMid;
+    if (k < 3.5) return uHighMid;
+    return uTreble;
+  }
+
+  float smoothSpectrum(float t) {
+    return (sampleSpectrum(t - 0.04) + sampleSpectrum(t) * 2.0 + sampleSpectrum(t + 0.04)) * 0.25;
+  }
+
+  float duneHeight(float x, float k, float drive) {
+    float seed = k * 1.618;
+    float flow = uFlow * (0.55 + k * 0.12);
+    float a = 0.5 + 0.5 * sin(x * (4.2 + k * 0.9) + flow + seed * 2.3);
+    float b = 0.55 + 0.45 * sin(x * (2.6 + k * 0.55) - flow * 0.71 + seed * 4.1);
+    float shape = a * b;
+    shape = shape * shape * (3.0 - 2.0 * shape);
+
+    float band = bandEnergy(k);
+    float spec = smoothSpectrum(0.08 + k * 0.17 + x * 0.22);
+    float amp = (0.15 + drive * 0.10 + band * 0.14 + spec * 0.06) * (0.7 + uDistortion * 0.6);
+    float base = 0.05 + mod(k * 3.0, 5.0) * 0.016;
+    return base + amp * shape + uBeat * 0.025;
   }
 
   void main() {
     vec2 uv = vUv;
-    float audioDrive = clamp(uAmplitude * 0.65 + uBass * 0.4 + uBeat * 0.25, 0.0, 1.35);
-    float t = uTime * (0.22 + audioDrive * 0.85);
-    float ampScale = (0.28 + uDistortion * 0.72) * (0.22 + audioDrive * 1.15);
+    float y = uv.y;
+    // Keep roughly one broad hill per ~2.2 units of width, so wide islands get more hills.
+    float x = uv.x * clamp(uAspect, 1.5, 6.0) * 0.42;
+    float drive = clamp(uAmplitude * 0.7 + uEnergy * 0.35 + uBass * 0.25, 0.0, 1.2);
 
-    // Real time-domain PCM & localized FFT energy along X
-    float pcm = sampleWaveform(uv.x);
-    float specLow = sampleSpectrum(uv.x * 0.45);
-    float specMid = sampleSpectrum(0.25 + uv.x * 0.55);
-    float specHigh = sampleSpectrum(0.45 + uv.x * 0.55);
+    // Pass 1: dune bodies. Light adds up like stacked gels, so overlaps brighten toward white.
+    float hs[5];
+    vec3 hues[5];
+    vec3 light = vec3(0.0);
+    float coverage = 0.0;
+    vec3 haloSum = vec3(0.0);
 
-    // Layered smooth silk hills driven by Bass, Mid, Treble & real PCM displacement
-    float w1 = 0.14
-      + (0.045 * ampScale + uSubBass * 0.10 + specLow * 0.11) * (0.65 + 0.35 * sin(uv.x * 4.8 - t * 1.05 + 0.3))
-      + pcm * (0.045 + uBass * 0.075);
+    for (int i = 0; i < 5; i++) {
+      float k = float(i);
+      float h = duneHeight(x, k, drive);
+      vec3 hue = vividHue(k * 0.2 + uFlow * 0.018 + uv.x * 0.06);
+      hue = mix(hue, paletteStop(k), 0.15);
+      hs[i] = h;
+      hues[i] = hue;
 
-    float w2 = 0.18
-      + (0.055 * ampScale + uMid * 0.11 + specMid * 0.12) * (0.65 + 0.35 * cos(uv.x * 4.2 + t * 0.88 + 1.8))
-      + pcm * (0.035 + uMid * 0.06);
+      // Back dunes (higher k) are softer, front dunes crisp — cheap depth cue.
+      float soft = 0.008 + k * 0.004;
+      float body = smoothstep(h + soft, h - soft, y);
 
-    float w3 = 0.11
-      + (0.035 * ampScale + uTreble * 0.09 + specHigh * 0.10) * (0.6 + 0.4 * sin(uv.x * 7.6 - t * 1.35 + 1.1));
+      // Saturated just under the crest, paler toward the floor (volume shading).
+      float depth = clamp((h - y) / max(h, 0.05), 0.0, 1.0);
+      light += mix(hue, vec3(0.5), depth * 0.12) * body * (1.0 - k * 0.06);
+      coverage += body;
 
-    float d1 = smoothstep(w1 + 0.048, w1 - 0.055, uv.y);
-    float d2 = smoothstep(w2 + 0.068, w2 - 0.05, uv.y);
-    float d3 = smoothstep(w3 + 0.04, w3 - 0.04, uv.y);
+      float above = max(y - h, 0.0);
+      haloSum += hue * exp(-above * 24.0) * (1.0 - body);
+    }
 
-    float ridge1 = exp(-abs(uv.y - w1) * 34.0) * (0.38 + uBeat * 0.55 + uTreble * 0.35);
-    float ridge2 = exp(-abs(uv.y - w2) * 28.0) * (0.28 + uTransient * 0.45);
-    float outlineMask = exp(-abs(uv.y - max(w1, w2)) * 54.0) * (0.2 + uContrastStrength * 0.48);
+    vec3 col = vec3(1.0) - exp(-light * (1.9 + uGlow * 0.6));
+    float floorWhite = smoothstep(0.10, 0.0, y) * min(coverage, 1.0) * 0.55;
+    col = mix(col, vec3(1.0), floorWhite);
 
-    // Multi-layer adaptive palette sweep across wave ribbons
-    vec3 grad = mix(uAccent, uPrimary, smoothstep(0.06, 0.54, uv.x));
-    grad = mix(grad, uSecondary, smoothstep(0.50, 0.96, uv.x));
+    // Pass 2: thin coloured rims, hidden where a dune in front already covers the crest.
+    vec3 rimCol = vec3(0.0);
+    float rimAmt = 0.0;
+    float rimWidth = 0.004 + uHighlightIntensity * 0.0035;
+    for (int i = 0; i < 5; i++) {
+      float d = (y - hs[i]) / rimWidth;
+      float rim = exp(-d * d);
+      float others = coverage - 0.5;
+      rim *= 1.0 - smoothstep(0.15, 0.9, others);
+      rimCol += hues[i] * rim;
+      rimAmt += rim;
+    }
+    float rimMix = clamp(rimAmt, 0.0, 1.0) * (0.75 + uTreble * 0.15 + uTransient * 0.2);
+    col = mix(col, (rimCol / max(rimAmt, 0.001)) * (1.1 + uBeat * 0.25), rimMix * 0.8);
 
-    vec3 waveCol = grad * (d2 * 0.68 + d1 * 0.85)
-      + mix(uPrimary, uSecondary, uv.x) * d3 * 0.45;
+    float haloStrength = 0.16 + uGlow * 0.22 + uBeat * 0.12;
+    col += haloSum * haloStrength * (1.0 - min(coverage, 1.0));
 
-    // Specular crest highlight & beat bloom in contrast-safe uHighlight / uGlowColor
-    float crestBloom = exp(-pow((uv.x - (0.32 + uMid * 0.25)) * 2.8, 2.0)) * smoothstep(0.32, 0.0, uv.y);
-    waveCol += uHighlight * (ridge1 * (0.55 + uHighlightIntensity * 0.65) + ridge2 * 0.42 + crestBloom * 0.55);
-    waveCol += uGlowColor * (uBeat * 0.25 + specLow * 0.16) * d1;
-    waveCol = mix(waveCol, uOutline, outlineMask * 0.35);
+    float alpha = min(coverage, 1.0) * (0.9 + uGlow * 0.08)
+      + rimMix * 0.6
+      + dot(haloSum, vec3(0.333)) * haloStrength * 0.9;
+    alpha = clamp(alpha, 0.0, 0.97);
 
-    // Subtle frosted grain near outer rim
-    float grain = (silkHash(floor(uv * vec2(240.0, 128.0))) - 0.5) * 0.032;
-    waveCol += grain * (d1 + d2 * 0.5);
-
-    float visFloor = 0.26 + audioDrive * 0.74;
-    float alpha = clamp((d1 * 0.78 + d2 * 0.60 + d3 * 0.42 + ridge1 * 0.55 + outlineMask * 0.3) * visFloor * (0.68 + uGlow * 0.45), 0.0, 0.96);
-    alpha *= smoothstep(0.74, 0.12, uv.y);
-
-    gl_FragColor = vec4(min(waveCol, vec3(1.0)), alpha);
+    gl_FragColor = vec4(min(col, vec3(1.0)), alpha);
     #include <colorspace_fragment>
   }
 `;

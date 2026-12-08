@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { create } from 'zustand';
 
 export interface NotchTodoItem {
   id: string;
@@ -14,6 +15,7 @@ const CITY_STORAGE_KEY = 'wintheme.notch.weatherCity.v1';
 const DEFAULT_TODOS: NotchTodoItem[] = [];
 
 function loadTodos(): NotchTodoItem[] {
+  if (typeof window === 'undefined') return DEFAULT_TODOS;
   try {
     const raw = window.localStorage.getItem(TODO_STORAGE_KEY);
     if (raw === null) return DEFAULT_TODOS;
@@ -24,45 +26,73 @@ function loadTodos(): NotchTodoItem[] {
   }
 }
 
-export function useNotchTodos() {
-  const [todos, setTodos] = useState<NotchTodoItem[]>(loadTodos);
+function saveTodos(todos: NotchTodoItem[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(todos));
+  } catch {
+    // Ignore quota errors
+  }
+}
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(TODO_STORAGE_KEY, JSON.stringify(todos));
-    } catch {
-      // Ignore quota errors
-    }
-  }, [todos]);
+interface NotchTodoStoreState {
+  todos: NotchTodoItem[];
+  toggleTodo: (id: string) => void;
+  addTodo: (title: string, timeRange?: string) => void;
+  deleteTodo: (id: string) => void;
+  clearAllTodos: () => void;
+}
 
-  const toggleTodo = (id: string) => {
-    setTodos((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, completed: !item.completed } : item))
+export const useNotchTodoStore = create<NotchTodoStoreState>((set, get) => ({
+  todos: loadTodos(),
+  toggleTodo: (id) => {
+    const next = get().todos.map((item) =>
+      item.id === id ? { ...item, completed: !item.completed } : item
     );
-  };
-
-  const addTodo = (title: string, timeRange = 'Today') => {
+    saveTodos(next);
+    set({ todos: next });
+  },
+  addTodo: (title, timeRange = 'Today') => {
     const clean = title.trim();
     if (!clean) return;
-    setTodos((prev) => [
-      ...prev,
+    const next: NotchTodoItem[] = [
+      ...get().todos,
       {
-        id: `todo-${Date.now()}`,
+        id: `todo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: clean,
         timeRange: timeRange.trim() || 'Anytime',
         completed: false,
         ringTone: 'amber',
       },
-    ]);
-  };
+    ];
+    saveTodos(next);
+    set({ todos: next });
+  },
+  deleteTodo: (id) => {
+    const next = get().todos.filter((item) => item.id !== id);
+    saveTodos(next);
+    set({ todos: next });
+  },
+  clearAllTodos: () => {
+    saveTodos([]);
+    set({ todos: [] });
+  },
+}));
 
-  const deleteTodo = (id: string) => {
-    setTodos((prev) => prev.filter((item) => item.id !== id));
-  };
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === TODO_STORAGE_KEY) {
+      useNotchTodoStore.setState({ todos: loadTodos() });
+    }
+  });
+}
 
-  const clearAllTodos = () => {
-    setTodos([]);
-  };
+export function useNotchTodos() {
+  const todos = useNotchTodoStore((s) => s.todos);
+  const toggleTodo = useNotchTodoStore((s) => s.toggleTodo);
+  const addTodo = useNotchTodoStore((s) => s.addTodo);
+  const deleteTodo = useNotchTodoStore((s) => s.deleteTodo);
+  const clearAllTodos = useNotchTodoStore((s) => s.clearAllTodos);
 
   const completedCount = todos.filter((t) => t.completed).length;
   const remainingCount = todos.length - completedCount;

@@ -138,3 +138,21 @@ test('analyzeVisualizerBackground weighs multi-stop gradient luminance accuratel
   assert.equal(analysis.isDark, true);
   assert.ok(analysis.luminance > 0 && analysis.luminance < 0.36);
 });
+
+test('a preset keeps its own colours even while ambient album colours are active', async () => {
+  const { presetPatch } = await import('./visualizer-presets.ts');
+  const patch = presetPatch('ocean-flow');
+  assert.equal(patch.color_mode, 'custom');
+  assert.equal('label' in patch, false);
+  assert.equal('description' in patch, false);
+
+  const palette = resolveAdaptiveVisualizerPalette({
+    config: { ...BASE_CONFIG, ...patch, custom_contrast_protection: false },
+    // Vivid orange album art that would otherwise seed the visualizer.
+    ambientPalette: sampleAmbient({ primary: '#F97316', secondary: '#EA580C', accent: '#FDBA74' }),
+    ambientEnabled: true,
+    background: { baseBgHex: '#0F172A', gradientStops: ['#0F172A'], isLightSurface: false },
+  });
+  assert.equal(palette.primary.toUpperCase(), String(patch.primary_color).toUpperCase());
+  assert.equal(palette.secondary.toUpperCase(), String(patch.secondary_color).toUpperCase());
+});

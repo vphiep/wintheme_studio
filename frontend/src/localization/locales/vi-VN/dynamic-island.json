@@ -6,8 +6,8 @@
     "lighting": "Studio Ánh sáng"
   },
   "overlay": {
-    "open": "Bật Island Nổi Desktop",
-    "close": "Tắt Island Nổi Desktop"
+    "open": "Hiện island trên màn hình",
+    "close": "Ẩn island khỏi màn hình"
   },
   "stage": {
     "title": "Sân khấu Tương tác Trực tiếp",
@@ -39,7 +39,9 @@
       "right": "Phải"
     },
     "material": "Chất liệu Kính",
-    "topOffset": "Cách mép trên (px)"
+    "topOffset": "Cách mép trên (px)",
+    "followActiveMonitor": "Theo dõi màn hình đang thao tác",
+    "followActiveMonitorDesc": "Tự động chuyển Dynamic Island sang màn hình đang có cửa sổ hoạt động (hữu ích khi dùng nhiều màn hình)."
   },
   "expanded": {
     "micOn": "Mic Bật",
@@ -82,6 +84,8 @@
     "hudDesc": "Hiện HUD kiểu MediaMate trên Island khi âm lượng hoặc độ sáng thay đổi.",
     "hideOsd": "Ẩn OSD âm lượng của Windows (thử nghiệm)",
     "hideOsdDesc": "Ẩn OSD kiểu cũ của Windows. Flyout mới của Windows 11 không cho ứng dụng ẩn.",
+    "respectFullscreen": "Tự ẩn khi mở toàn màn hình",
+    "respectFullscreenDesc": "Tự động ẩn Dynamic Island khi xem video toàn màn hình hoặc chơi game trên màn hình đó.",
     "shelfDrop": "Thả file để giữ trên kệ",
     "shelfEmpty": "Kéo thả file vào Island để giữ tạm ở đây.",
     "shelfCount": "{{count}} file",
@@ -107,6 +111,14 @@
     "hoverExpansionDesc": "Hiện đồng hồ, pin, mạng hoặc trình phát thu gọn khi đưa trỏ chuột qua.",
     "autoActivitySwitching": "Tự động Chuyển Hoạt động",
     "autoActivitySwitchingDesc": "Tự đổi bố cục theo nhạc, phim, livestream và thông báo đến.",
+    "globalHotkey": "Phím tắt Toàn cục",
+    "globalHotkeyDesc": "Kích hoạt nhanh Dynamic Island từ bất kỳ ứng dụng nào trên Windows.",
+    "hotkeyShortcut": "Tổ hợp phím",
+    "hotkeyAction": "Hành động",
+    "hotkeyActions": {
+      "toggle_expand": "Mở rộng / Thu gọn Hub",
+      "toggle_visibility": "Hiện / Ẩn Dynamic Island"
+    },
     "hoverDelay": "Độ trễ Di chuột (ms)",
     "notificationDuration": "Thời lượng Thông báo (ms)",
     "animationSpeed": "Tốc độ Chuyển động",

@@ -1,35 +1,27 @@
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import {
   DEFAULT_LIQUID_GLASS_THEME,
   type LiquidGlassThemeConfig,
 } from '../design-system/liquid-glass/LiquidGlassEngine';
-import { tauriClient } from '../services/tauriClient';
+import { isTauriRuntime, tauriClient } from '../services/tauriClient';
+import { createPatchReconciler } from './patchReconciler';
 import type {
   AppPreferences,
-  AuditLogEntry,
-  BackupRecord,
   CurrentAppearanceSnapshot,
-  MonitorWallpaperInfo,
   NavSection,
   SystemDiagnostics,
+  ThemeMode,
 } from '../types/settings';
 import type {
   DisplayBounds,
   DynamicIslandConfig,
   DynamicIslandMode,
   DynamicIslandState,
+  LightingStudioConfig,
   LiquidGlassWorkspace,
   MediaSessionInfo,
 } from '../types/liquidGlass';
-import type {
-  IconsConfig,
-  StartMenuConfig,
-  TaskbarConfig,
-  ThemeApplyPlan,
-  ThemeMode,
-  ThemeRecord,
-  WallpaperMode,
-} from '../types/theme';
 
 interface AppStoreState {
   activeNav: NavSection;
@@ -39,16 +31,10 @@ interface AppStoreState {
   toastMessage: string | null;
   diagnostics: SystemDiagnostics | null;
   appearance: CurrentAppearanceSnapshot | null;
-  themes: ThemeRecord[];
-  monitors: MonitorWallpaperInfo[];
-  backups: BackupRecord[];
-  auditLogs: AuditLogEntry[];
   preferences: AppPreferences | null;
-  pendingPlan: ThemeApplyPlan | null;
   workspace: LiquidGlassWorkspace | null;
   islandState: DynamicIslandState | null;
   displays: DisplayBounds[];
-  desktopShellOpen: boolean;
   liquidGlassTheme: LiquidGlassThemeConfig;
   requestedIslandTab: 'stage' | 'lighting' | null;
 
@@ -56,27 +42,13 @@ interface AppStoreState {
   setRequestedIslandTab: (tab: 'stage' | 'lighting' | null) => void;
   clearError: () => void;
   clearToast: () => void;
-  clearPendingPlan: () => void;
   bootstrap: () => Promise<void>;
-  previewTheme: (themeId: string) => Promise<void>;
-  applyTheme: (themeId: string) => Promise<void>;
-  updateAppearance: (payload: {
-    app_mode: ThemeMode;
-    system_mode: ThemeMode;
-    accent_color: string;
-    transparency_enabled: boolean;
-    colorize_titlebars: boolean;
-    colorize_taskbar: boolean;
-  }) => Promise<void>;
-  updateTaskbar: (config: TaskbarConfig) => Promise<void>;
-  updateStartMenu: (config: StartMenuConfig) => Promise<void>;
-  setWallpaper: (path: string, monitorId: string | undefined, mode: WallpaperMode) => Promise<void>;
-  updateDesktopIcons: (icons: IconsConfig) => Promise<void>;
-  createBackup: (label: string) => Promise<void>;
-  restoreBackup: (backupId: string) => Promise<void>;
-  restoreDefaults: () => Promise<void>;
+  setThemeMode: (mode: ThemeMode) => Promise<void>;
   savePreferences: (prefs: AppPreferences) => Promise<void>;
-  saveWorkspace: (workspace: LiquidGlassWorkspace) => Promise<void>;
+  /** Sends a partial lighting change; the backend merges it and broadcasts the result. */
+  updateLighting: (patch: Partial<LightingStudioConfig>) => Promise<void>;
+  /** Replaces local copies with the backend's authoritative objects (from events). */
+  applyBackendWorkspace: (workspace: LiquidGlassWorkspace) => void;
   setIslandMode: (mode: DynamicIslandMode) => Promise<void>;
   updateIslandConfig: (config: DynamicIslandConfig) => Promise<void>;
   pushIslandNotification: (title: string, body: string) => Promise<void>;
@@ -85,12 +57,9 @@ interface AppStoreState {
   controlMediaSession: (action: 'play' | 'pause' | 'toggle' | 'next' | 'previous') => Promise<void>;
   seekMediaSession: (positionSeconds: number) => Promise<boolean>;
   selectMediaSession: (sessionId: string | null) => Promise<void>;
-  launchDesktopShell: (monitorIndex?: number) => Promise<void>;
-  closeDesktopShell: () => Promise<void>;
   setSystemVolume: (percent: number) => Promise<void>;
   setSystemMute: (muted: boolean) => Promise<void>;
   setSystemBrightness: (percent: number) => Promise<void>;
-  pickWallpaperFile: () => Promise<string | null>;
   setLiquidGlassTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
   resetLiquidGlassTheme: () => void;
 }
@@ -125,6 +94,9 @@ function persistLiquidGlassTheme(cfg: LiquidGlassThemeConfig) {
   }
 }
 
+// Lighting patches sent from this window whose responses have not arrived yet.
+const pendingLighting = createPatchReconciler<LightingStudioConfig>();
+
 function formatError(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'message' in err) {
     return String((err as { message: unknown }).message);
@@ -132,24 +104,40 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
+export function normalizeNavSection(
+  section?: string | null,
+  tab?: string | null
+): NavSection {
+  if (tab === 'lighting') return 'lighting';
+  switch (section) {
+    case 'home':
+    case 'appearance':
+    case 'lighting':
+    case 'media':
+    case 'behavior':
+    case 'preferences':
+      return section;
+    case 'settings':
+      return 'preferences';
+    case 'dynamic-island':
+      return 'appearance';
+    default:
+      return 'home';
+  }
+}
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
-  activeNav: 'dashboard',
+  activeNav: 'home',
   loading: true,
   busyAction: null,
   errorBanner: null,
   toastMessage: null,
   diagnostics: null,
   appearance: null,
-  themes: [],
-  monitors: [],
-  backups: [],
-  auditLogs: [],
   preferences: null,
-  pendingPlan: null,
   workspace: null,
   islandState: null,
   displays: [],
-  desktopShellOpen: false,
   liquidGlassTheme: loadStoredLiquidGlassTheme(),
   requestedIslandTab: null,
 
@@ -157,48 +145,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setRequestedIslandTab: (requestedIslandTab) => set({ requestedIslandTab }),
   clearError: () => set({ errorBanner: null }),
   clearToast: () => set({ toastMessage: null }),
-  clearPendingPlan: () => set({ pendingPlan: null }),
 
   bootstrap: async () => {
     set({ loading: true, errorBanner: null });
     try {
-      const [
-        diagnostics,
-        appearance,
-        themes,
-        monitors,
-        backups,
-        auditLogs,
-        preferences,
-        workspace,
-        islandState,
-        displays,
-        desktopShellOpen,
-      ] = await Promise.all([
-        tauriClient.getSystemDiagnostics(),
-        tauriClient.getCurrentAppearance(),
-        tauriClient.listThemes(),
-        tauriClient.listMonitors(),
-        tauriClient.listBackups(),
-        tauriClient.listAuditLogs(),
-        tauriClient.getPreferences(),
-        tauriClient.getLiquidGlassWorkspace(),
-        tauriClient.getIslandState(),
-        tauriClient.listDisplayBounds(),
-        tauriClient.getDesktopShellStatus(),
-      ]);
+      const [diagnostics, appearance, preferences, workspace, islandState, displays] =
+        await Promise.all([
+          tauriClient.getSystemDiagnostics(),
+          tauriClient.getCurrentAppearance(),
+          tauriClient.getPreferences(),
+          tauriClient.getLiquidGlassWorkspace(),
+          tauriClient.getIslandState(),
+          tauriClient.listDisplayBounds(),
+        ]);
       set({
         diagnostics,
         appearance,
-        themes,
-        monitors,
-        backups,
-        auditLogs,
         preferences,
         workspace,
         islandState,
         displays,
-        desktopShellOpen,
         loading: false,
       });
     } catch (err) {
@@ -206,177 +172,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  previewTheme: async (themeId) => {
-    set({ busyAction: 'Previewing theme plan...', errorBanner: null });
+  setThemeMode: async (mode) => {
     try {
-      const pendingPlan = await tauriClient.previewTheme(themeId);
-      set({ pendingPlan, busyAction: null });
+      const appearance = await tauriClient.setThemeMode({ app_mode: mode, system_mode: mode });
+      set({ appearance });
     } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  applyTheme: async (themeId) => {
-    set({ busyAction: 'Backing up & applying theme...', errorBanner: null });
-    try {
-      await tauriClient.applyTheme(themeId);
-      await get().bootstrap();
-      set({
-        busyAction: null,
-        pendingPlan: null,
-        toastMessage: 'Theme applied safely with automatic snapshot backup.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  updateAppearance: async (payload) => {
-    set({ busyAction: 'Updating Windows appearance...', errorBanner: null });
-    try {
-      const appearance = await tauriClient.updateAppearance(payload);
-      const [backups, auditLogs] = await Promise.all([
-        tauriClient.listBackups(),
-        tauriClient.listAuditLogs(),
-      ]);
-      set({
-        appearance,
-        backups,
-        auditLogs,
-        busyAction: null,
-        toastMessage: 'Appearance updated.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  updateTaskbar: async (config) => {
-    set({ busyAction: 'Updating taskbar configuration...', errorBanner: null });
-    try {
-      const result = await tauriClient.updateTaskbar(config);
-      const current = get().appearance;
-      const [backups, auditLogs] = await Promise.all([
-        tauriClient.listBackups(),
-        tauriClient.listAuditLogs(),
-      ]);
-      set({
-        appearance: current ? { ...current, taskbar: result.config } : current,
-        backups,
-        auditLogs,
-        busyAction: null,
-        toastMessage:
-          result.warnings.length > 0
-            ? `Taskbar applied with note: ${result.warnings[0]}`
-            : 'Taskbar configuration applied.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  updateStartMenu: async (config) => {
-    set({ busyAction: 'Updating Start Menu settings...', errorBanner: null });
-    try {
-      const updated = await tauriClient.updateStartMenu(config);
-      const current = get().appearance;
-      set({
-        appearance: current ? { ...current, start_menu: updated } : current,
-        busyAction: null,
-        toastMessage: 'Start Menu layout updated.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  setWallpaper: async (path, monitorId, mode) => {
-    set({ busyAction: 'Setting desktop wallpaper...', errorBanner: null });
-    try {
-      const monitors = await tauriClient.setWallpaper(path, monitorId, mode);
-      const current = get().appearance;
-      set({
-        monitors,
-        appearance: current ? { ...current, wallpaper_path: path, wallpaper_mode: mode } : current,
-        busyAction: null,
-        toastMessage: 'Wallpaper updated.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  updateDesktopIcons: async (icons) => {
-    set({ busyAction: 'Updating desktop icons...', errorBanner: null });
-    try {
-      const updated = await tauriClient.updateDesktopIcons(icons);
-      const current = get().appearance;
-      set({
-        appearance: current ? { ...current, icons: updated } : current,
-        busyAction: null,
-        toastMessage: 'Desktop icons updated.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  createBackup: async (label) => {
-    set({ busyAction: 'Creating snapshot...', errorBanner: null });
-    try {
-      await tauriClient.createBackup(label);
-      const [backups, auditLogs] = await Promise.all([
-        tauriClient.listBackups(),
-        tauriClient.listAuditLogs(),
-      ]);
-      set({
-        backups,
-        auditLogs,
-        busyAction: null,
-        toastMessage: `Snapshot '${label}' created.`,
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  restoreBackup: async (backupId) => {
-    set({ busyAction: 'Restoring backup snapshot...', errorBanner: null });
-    try {
-      const appearance = await tauriClient.restoreBackup(backupId);
-      const [backups, auditLogs] = await Promise.all([
-        tauriClient.listBackups(),
-        tauriClient.listAuditLogs(),
-      ]);
-      set({
-        appearance,
-        backups,
-        auditLogs,
-        busyAction: null,
-        toastMessage: 'Snapshot restored safely.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
-    }
-  },
-
-  restoreDefaults: async () => {
-    set({ busyAction: 'Restoring Windows 11 defaults...', errorBanner: null });
-    try {
-      const appearance = await tauriClient.restoreWindowsDefaults();
-      const [backups, auditLogs] = await Promise.all([
-        tauriClient.listBackups(),
-        tauriClient.listAuditLogs(),
-      ]);
-      set({
-        appearance,
-        backups,
-        auditLogs,
-        busyAction: null,
-        toastMessage: 'Windows 11 default appearance restored.',
-      });
-    } catch (err) {
-      set({ busyAction: null, errorBanner: formatError(err) });
+      set({ errorBanner: formatError(err) });
     }
   },
 
@@ -389,21 +190,31 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  saveWorkspace: async (workspace) => {
-    set({ workspace });
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem('wintheme.workspace.v1', JSON.stringify(workspace));
-      } catch {
-        // Ignore storage write errors.
-      }
+  updateLighting: async (patch) => {
+    const current = get().workspace;
+    if (current) {
+      set({ workspace: { ...current, lighting: { ...current.lighting, ...patch } } });
     }
+    const id = pendingLighting.begin(patch);
     try {
-      const saved = await tauriClient.saveLiquidGlassWorkspace(workspace);
-      set({ workspace: saved, toastMessage: 'Liquid Glass workspace updated.' });
+      const saved = await tauriClient.updateLightingConfig(patch);
+      pendingLighting.end(id);
+      get().applyBackendWorkspace(saved);
     } catch (err) {
+      pendingLighting.end(id);
       set({ errorBanner: formatError(err) });
+      // Roll the optimistic value back to what the backend actually holds.
+      void tauriClient
+        .getLiquidGlassWorkspace()
+        .then((ws) => get().applyBackendWorkspace(ws))
+        .catch(() => undefined);
     }
+  },
+
+  applyBackendWorkspace: (workspace) => {
+    set({
+      workspace: { ...workspace, lighting: pendingLighting.overlay(workspace.lighting) },
+    });
   },
 
   setIslandMode: async (mode) => {
@@ -486,24 +297,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  launchDesktopShell: async (monitorIndex = 0) => {
-    try {
-      const open = await tauriClient.launchDesktopShell(monitorIndex);
-      set({ desktopShellOpen: open, toastMessage: 'Liquid Glass Desktop Environment launched.' });
-    } catch (err) {
-      set({ errorBanner: formatError(err) });
-    }
-  },
-
-  closeDesktopShell: async () => {
-    try {
-      const open = await tauriClient.closeDesktopShell();
-      set({ desktopShellOpen: open, toastMessage: 'Returned to standard Windows desktop.' });
-    } catch (err) {
-      set({ errorBanner: formatError(err) });
-    }
-  },
-
   setSystemVolume: async (percent) => {
     try {
       const telemetry = await tauriClient.setSystemVolume(percent);
@@ -534,15 +327,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
-  pickWallpaperFile: async () => {
-    try {
-      return await tauriClient.pickWallpaperFile();
-    } catch (err) {
-      set({ errorBanner: formatError(err) });
-      return null;
-    }
-  },
-
   setLiquidGlassTheme: (patch) => {
     const cur = get().liquidGlassTheme;
     const next: LiquidGlassThemeConfig = {
@@ -562,3 +346,31 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ liquidGlassTheme: DEFAULT_LIQUID_GLASS_THEME });
   },
 }));
+
+/**
+ * Keeps the Studio's copies of island state, workspace, appearance and preferences in step with
+ * the backend, which is the single writer. Without this, the island or tray could change a
+ * setting and the next Studio save would write the stale copy back.
+ */
+export function subscribeToBackendState(): () => void {
+  if (!isTauriRuntime()) return () => undefined;
+  const pending: Array<Promise<UnlistenFn>> = [
+    listen<DynamicIslandState>('island:state-changed', (ev) => {
+      useAppStore.setState({ islandState: ev.payload });
+    }),
+    listen<LiquidGlassWorkspace>('workspace:changed', (ev) => {
+      useAppStore.getState().applyBackendWorkspace(ev.payload);
+    }),
+    listen<CurrentAppearanceSnapshot>('appearance:changed', (ev) => {
+      useAppStore.setState({ appearance: ev.payload });
+    }),
+    listen<AppPreferences>('preferences:changed', (ev) => {
+      useAppStore.setState({ preferences: ev.payload });
+    }),
+  ];
+  return () => {
+    for (const p of pending) {
+      void p.then((unlisten) => unlisten()).catch(() => undefined);
+    }
+  };
+}
