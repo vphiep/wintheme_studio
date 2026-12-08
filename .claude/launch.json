@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "frontend",
-      "runtimeExecutable": "pnpm.cmd",
+      "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--dir", "frontend", "dev"],
       "port": 1420
     }

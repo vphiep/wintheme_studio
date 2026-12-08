@@ -49,6 +49,10 @@ export interface DynamicIslandConfig {
   corner_radius?: number;
   auto_activity_switching?: boolean;
   default_media_presentation?: DefaultMediaPresentation;
+  /** Shared LiquidGlassMaterial optics for BOTH Notch and Dynamic Island. */
+  glass_material?: import('../design-system/liquid-glass/LiquidGlassOptics').IslandGlassMaterialSettings;
+  /** Entrance animation for Notch / Dynamic Island creation. */
+  entrance_animation?: import('../animations/entrance/entrance-presets').EntranceAnimationSettings;
 }
 
 export interface IslandHudEvent {

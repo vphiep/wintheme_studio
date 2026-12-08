@@ -191,6 +191,7 @@ pub fn run() {
             commands::island::open_studio_section,
             commands::island::open_shelf_item,
             commands::island::list_display_bounds,
+            commands::island::sample_island_backdrop,
             commands::desktop::launch_desktop_shell,
             commands::desktop::close_desktop_shell,
             commands::desktop::get_desktop_shell_status,

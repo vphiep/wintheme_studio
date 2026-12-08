@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { motion } from 'framer-motion';
 import { Bell, Monitor, Sliders, Sparkles, Wand2 } from 'lucide-react';
 import { DynamicIsland } from '../components/dynamic-island/DynamicIsland';
 import { LightingStudioPanel } from '../components/dynamic-island/LightingStudioPanel';
+import { IslandGlassMaterialPanel } from '../components/dynamic-island/IslandGlassMaterialPanel';
+import { EntranceAnimationPanel } from '../components/dynamic-island/EntranceAnimationPanel';
+import type { EntrancePresetId } from '../animations/entrance/entrance-presets';
 import { GlassButton, GlassPanel, GlassToggle } from '../components/glass';
 import { useI18n } from '../localization';
 import { isTauriRuntime } from '../services/tauriClient';
@@ -78,6 +82,7 @@ export function DynamicIslandPage() {
   const selectMediaSession = useAppStore((s) => s.selectMediaSession);
   const setSystemBrightness = useAppStore((s) => s.setSystemBrightness);
 
+  const [entranceReplay, setEntranceReplay] = useState<{ nonce: number; preset?: EntrancePresetId | null }>({ nonce: 0 });
   const [activeTab, setActiveTab] = useState<'stage' | 'lighting'>(() =>
     new URLSearchParams(window.location.search).get('tab') === 'lighting' ? 'lighting' : 'stage'
   );
@@ -250,15 +255,19 @@ export function DynamicIslandPage() {
           </div>
         </div>
 
-        <div
+        <motion.div
+          animate={{ paddingTop: stageSilhouette === 'notch' ? 0 : 24 }}
+          transition={
+            islandState.telemetry.reduced_motion
+              ? { duration: 0.08, ease: 'linear' }
+              : { type: 'spring', stiffness: 320, damping: 28, mass: 0.9 }
+          }
           onClick={() => {
             if (islandState.mode !== 'compact' && !stagePopoverOpen) {
               void setIslandMode('compact');
             }
           }}
-          className={`relative flex items-start justify-center rounded-2xl border border-white/10 px-4 pb-8 transition-all duration-300 ${
-            stageSilhouette === 'notch' ? 'pt-0' : 'pt-6'
-          } ${
+          className={`relative flex items-start justify-center rounded-2xl border border-white/10 px-4 pb-8 transition-[min-height] duration-300 ${
             islandState.mode === 'media'
               ? 'min-h-[520px]'
               : stagePopoverOpen
@@ -273,7 +282,17 @@ export function DynamicIslandPage() {
             aria-hidden
             className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
           >
-            <div className="absolute left-1/2 top-10 h-28 w-72 -translate-x-1/2 rounded-full bg-gradient-to-r from-cyan-400/40 via-sky-300/30 to-teal-300/40 blur-2xl" />
+            <div
+              className={`absolute left-1/2 top-10 h-28 w-72 -translate-x-1/2 rounded-full blur-2xl ${
+                backdropId === 'obsidian'
+                  ? 'bg-gradient-to-r from-indigo-500/20 via-slate-400/15 to-sky-500/20'
+                  : backdropId === 'sunset'
+                  ? 'bg-gradient-to-r from-orange-400/35 via-rose-400/25 to-purple-500/35'
+                  : backdropId === 'daylight'
+                  ? 'bg-gradient-to-r from-sky-300/35 via-white/30 to-violet-300/35'
+                  : 'bg-gradient-to-r from-cyan-400/35 via-sky-300/25 to-teal-300/35'
+              }`}
+            />
           </div>
 
           <DynamicIsland
@@ -283,6 +302,7 @@ export function DynamicIslandPage() {
             darkMode={darkMode}
             tone={activeBackdrop.tone}
             onSilhouetteChange={setStageSilhouette}
+            entranceReplay={entranceReplay}
             onDismissNotification={(id) => void dismissIslandNotification(id)}
             onModeChange={(mode) => void setIslandMode(mode)}
             onUpdateMedia={(media) => void updateIslandMedia(media)}
@@ -305,7 +325,7 @@ export function DynamicIslandPage() {
             onQuickPopoverOpenChange={setStagePopoverOpen}
             onOpenFullLightingStudio={() => setActiveTab('lighting')}
           />
-        </div>
+        </motion.div>
       </GlassPanel>
 
       {activeTab === 'lighting' ? (
@@ -702,6 +722,19 @@ export function DynamicIslandPage() {
               </div>
             </div>
           </GlassPanel>
+
+          <IslandGlassMaterialPanel
+            config={cfg}
+            onChange={(next) => void updateIslandConfig(next)}
+          />
+
+          <EntranceAnimationPanel
+            config={cfg}
+            lighting={workspace.lighting}
+            state={islandState}
+            onChange={(next) => void updateIslandConfig(next)}
+            onPreview={(preset) => setEntranceReplay((p) => ({ nonce: p.nonce + 1, preset }))}
+          />
 
           <GlassPanel variant="thin" className="space-y-4 p-5 lg:col-span-2">
             <div className="flex items-center gap-2">

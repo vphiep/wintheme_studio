@@ -34,6 +34,7 @@ import { IslandSystemHud } from './notch/IslandSystemHud';
 import { useFileShelf } from './notch/useFileShelf';
 import { useIslandHud } from './notch/useIslandHud';
 import { DynamicIslandGlass } from './DynamicIslandGlass';
+import type { EntrancePresetId } from '../../animations/entrance/entrance-presets';
 import {
   DynamicIslandPlayer,
   MUSIC_VIEW_ORDER,
@@ -161,6 +162,8 @@ interface DynamicIslandProps {
   onDismissNotification?: (notificationId?: string | null) => void;
   onOpenFullLightingStudio?: () => void;
   openQuickSettingsNonce?: number;
+  /** Replay request for the entrance animation on the real glass surface. */
+  entranceReplay?: { nonce: number; preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null };
 }
 
 /**
@@ -201,6 +204,7 @@ function DynamicIslandView({
   onDismissNotification,
   onOpenFullLightingStudio,
   openQuickSettingsNonce,
+  entranceReplay,
 }: DynamicIslandProps) {
   const { reducedMotion } = useMotionEngine();
   const { formatTime, locale, t } = useI18n();
@@ -755,7 +759,13 @@ function DynamicIslandView({
   };
 
   const sideHudTint = ambient.enabled ? ambient.palette.primary : lighting.primary_color;
-  const sideHudIsLight = tone === 'light' || (!darkMode && tone === 'adaptive');
+  const overlayPillTone: 'dark' | 'light' | 'adaptive' = isDesktopOverlay
+    ? state.config.material === 'light'
+      ? 'light'
+      : 'dark'
+    : tone;
+  const sideHudIsLight =
+    overlayPillTone === 'light' || (!darkMode && overlayPillTone === 'adaptive');
 
   return (
     <div
@@ -800,6 +810,17 @@ function DynamicIslandView({
           isPlaying={state.media.is_playing}
           visualizerActive={show3DVisualizer}
           lighting={effectiveLighting}
+          material={state.config.glass_material}
+          entrance={state.config.entrance_animation ?? null}
+          entranceReplay={entranceReplay}
+          playEntranceOnMount={isDesktopOverlay}
+          topOffsetPx={
+            silhouette === 'notch'
+              ? 0
+              : isDesktopOverlay
+              ? Math.max(8, state.config.top_offset_px ?? 16)
+              : 24
+          }
           spectrum={spectrum}
           onMouseEnter={handleGroupPointerEnter}
           onMouseLeave={() => {}}
@@ -1083,7 +1104,7 @@ function DynamicIslandView({
               key={item.id}
               item={item}
               variant={state.config.material}
-              tone={tone}
+              tone={overlayPillTone}
               accentHex={accentHex}
               height={Math.min(40, Math.max(32, dims.height - 4))}
               isDesktopOverlay={isDesktopOverlay}

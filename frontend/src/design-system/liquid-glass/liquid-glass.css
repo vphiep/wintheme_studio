@@ -26,3 +26,35 @@
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
+
+/* Staggered foreground content reveal during entrance animations.
+   Driven purely via CSS custom properties updated imperatively on the content host. */
+[data-entrance-revealing="true"] [data-entrance-slot="weather"] {
+  opacity: var(--lg-p-weather, 1);
+  transform: translate3d(0, calc((1 - var(--lg-p-weather, 1)) * 5px), 0);
+  will-change: opacity, transform;
+}
+
+[data-entrance-revealing="true"] [data-entrance-slot="clock"] {
+  opacity: var(--lg-p-clock, 1);
+  transform: translate3d(0, calc((1 - var(--lg-p-clock, 1)) * 4px), 0);
+  will-change: opacity, transform;
+}
+
+[data-entrance-revealing="true"] [data-entrance-slot="battery"] {
+  opacity: var(--lg-p-battery, 1);
+  transform: scale(calc(0.84 + var(--lg-p-battery, 1) * 0.16));
+  will-change: opacity, transform;
+}
+
+[data-entrance-revealing="true"] [data-entrance-slot="temp"] {
+  opacity: var(--lg-p-temp, 1);
+  transform: translate3d(calc((1 - var(--lg-p-temp, 1)) * 6px), 0, 0);
+  will-change: opacity, transform;
+}
+
+[data-entrance-revealing="true"] [data-entrance-slot="media"] {
+  opacity: var(--lg-p-media, 1);
+  transform: translate3d(calc((1 - var(--lg-p-media, 1)) * -8px), 0, 0);
+  will-change: opacity, transform;
+}

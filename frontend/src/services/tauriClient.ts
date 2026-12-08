@@ -817,6 +817,13 @@ export const tauriClient = {
       }
     }),
 
+  sampleIslandBackdrop: () =>
+    call<{ luminance: number; color: [number, number, number]; contrast: number; valid: boolean }>(
+      'sample_island_backdrop',
+      undefined,
+      () => ({ luminance: 0.22, color: [11, 18, 32], contrast: 0, valid: false })
+    ),
+
   listDisplayBounds: () =>
     call<DisplayBounds[]>('list_display_bounds', undefined, () => [
       { index: 0, x: 0, y: 0, width: 2560, height: 1440, is_primary: true },

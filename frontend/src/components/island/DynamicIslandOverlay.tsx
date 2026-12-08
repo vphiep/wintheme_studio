@@ -19,6 +19,10 @@ import type {
 import type { CurrentAppearanceSnapshot } from '../../types/settings';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
 import { NotchServices } from '../dynamic-island/notch/NotchServices';
+import {
+  ISLAND_REPLAY_ENTRANCE_EVENT,
+  type EntrancePresetId,
+} from '../../animations/entrance/entrance-presets';
 
 export function DynamicIslandOverlay() {
   const [islandState, setIslandState] = useState<DynamicIslandState | null>(null);
@@ -27,6 +31,11 @@ export function DynamicIslandOverlay() {
   const [accentHex, setAccentHex] = useState('#38BDF8');
   const [silhouette, setSilhouette] = useState<'notch' | 'dynamic_island'>('dynamic_island');
   const [quickSettingsNonce, setQuickSettingsNonce] = useState(0);
+  const [entranceReplay, setEntranceReplay] = useState<{
+    nonce: number;
+    preset?: EntrancePresetId | null;
+    surface?: 'notch' | 'dynamic_island' | null;
+  }>({ nonce: 0 });
   const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const lastPopoverRef = useRef<boolean | null>(null);
 
@@ -68,6 +77,21 @@ export function DynamicIslandOverlay() {
     let unlistenWorkspace: (() => void) | undefined;
     let unlistenAppearance: (() => void) | undefined;
     let unlistenTrayQuick: (() => void) | undefined;
+    let unlistenEntrance: (() => void) | undefined;
+
+    // Settings "Preview" replays the entrance on this real overlay surface (no restart needed).
+    void listen<{ preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null }>(
+      ISLAND_REPLAY_ENTRANCE_EVENT,
+      (event) => {
+        setEntranceReplay((prev) => ({
+          nonce: prev.nonce + 1,
+          preset: event.payload?.preset ?? null,
+          surface: event.payload?.surface ?? null,
+        }));
+      }
+    ).then((fn) => {
+      unlistenEntrance = fn;
+    });
 
     void listen<DynamicIslandState>('island:state-changed', (event) => {
       setIslandState(event.payload);
@@ -116,6 +140,7 @@ export function DynamicIslandOverlay() {
       unlistenWorkspace?.();
       unlistenAppearance?.();
       unlistenTrayQuick?.();
+      unlistenEntrance?.();
       window.removeEventListener('storage', onStorage);
     };
   }, []);
@@ -130,7 +155,7 @@ export function DynamicIslandOverlay() {
         <AmbientColorProvider>
           <GlassEnvironmentProvider
             value={{
-              appearance: darkMode ? 'dark' : 'light',
+              appearance: islandState.config.material === 'light' ? 'light' : 'dark',
               dominantColor: lighting.primary_color,
               accentColor: accentHex,
             }}
@@ -142,7 +167,11 @@ export function DynamicIslandOverlay() {
                   ? 0
                   : Math.max(8, islandState.config.top_offset_px ?? 16),
             }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            transition={
+              islandState.telemetry.reduced_motion
+                ? { duration: 0.08, ease: 'linear' }
+                : { type: 'spring', stiffness: 320, damping: 28, mass: 0.9 }
+            }
             className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[40px] pb-[36px]"
           >
             <div className="pointer-events-none">
@@ -152,7 +181,8 @@ export function DynamicIslandOverlay() {
                 accentHex={accentHex}
                 darkMode={darkMode}
                 openQuickSettingsNonce={quickSettingsNonce}
-                tone={darkMode ? 'dark' : 'light'}
+                entranceReplay={entranceReplay}
+                tone="adaptive"
                 isDesktopOverlay
                 dismissOnOutsideClick
                 onSilhouetteChange={setSilhouette}

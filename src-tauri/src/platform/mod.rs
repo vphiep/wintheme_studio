@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod audio_viz;
+pub mod backdrop_sampler;
 pub mod clipboard;
 pub mod displays;
 pub mod media_session;

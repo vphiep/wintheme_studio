@@ -24,8 +24,41 @@ pub fn emit_telemetry(app: &AppHandle, telemetry: &SystemTelemetry) {
     }
 }
 
+/// Rounds to 1e-4. Every band / sample is in [-1, 1] and drawn at pixel scale, so the extra
+/// f32 digits (`7.370185e-7`, `0.0045418036`) were pure IPC weight: a frame shrinks from
+/// ~970 to ~420 bytes of JSON, and it is sent at the visualiser FPS (30-60/s).
+fn quantize(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    let q = (v * 10_000.0).round() / 10_000.0;
+    if q == 0.0 {
+        0.0 // drop "-0"
+    } else {
+        q
+    }
+}
+
+fn quantized_spectrum(frame: &AudioSpectrumFrame) -> AudioSpectrumFrame {
+    AudioSpectrumFrame {
+        playing: frame.playing,
+        amplitude: quantize(frame.amplitude),
+        peak: quantize(frame.peak),
+        sub_bass: quantize(frame.sub_bass),
+        bass: quantize(frame.bass),
+        mid: quantize(frame.mid),
+        high_mid: quantize(frame.high_mid),
+        treble: quantize(frame.treble),
+        beat: quantize(frame.beat),
+        transient: quantize(frame.transient),
+        energy: quantize(frame.energy),
+        spectrum: frame.spectrum.iter().copied().map(quantize).collect(),
+        waveform: frame.waveform.iter().copied().map(quantize).collect(),
+    }
+}
+
 pub fn emit_audio_spectrum(app: &AppHandle, frame: &AudioSpectrumFrame) {
-    if let Err(err) = app.emit(EVENT_AUDIO_SPECTRUM, frame) {
+    if let Err(err) = app.emit(EVENT_AUDIO_SPECTRUM, quantized_spectrum(frame)) {
         tracing::warn!("Failed to emit {}: {}", EVENT_AUDIO_SPECTRUM, err);
     }
 }
@@ -45,5 +78,33 @@ pub fn emit_appearance_updated(app: &AppHandle, snapshot: &CurrentAppearanceSnap
 pub fn emit_island_hud(app: &AppHandle, hud: &IslandHudEvent) {
     if let Err(err) = app.emit(EVENT_ISLAND_HUD, hud) {
         tracing::warn!("Failed to emit {}: {}", EVENT_ISLAND_HUD, err);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spectrum_frames_are_quantized_for_ipc() {
+        let frame = AudioSpectrumFrame {
+            playing: true,
+            amplitude: 0.04643602,
+            mid: 0.004161962,
+            sub_bass: 0.0000019180786,
+            spectrum: vec![7.370185e-7, 0.0045418036, 0.99999],
+            waveform: vec![-0.0012406677, -0.00001, f32::NAN],
+            ..AudioSpectrumFrame::default()
+        };
+        let q = quantized_spectrum(&frame);
+        assert_eq!(q.amplitude, 0.0464);
+        assert_eq!(q.mid, 0.0042);
+        assert_eq!(q.sub_bass, 0.0);
+        assert_eq!(q.spectrum, vec![0.0, 0.0045, 1.0]);
+        assert_eq!(q.waveform, vec![-0.0012, 0.0, 0.0]);
+        let json = serde_json::to_string(&q).unwrap();
+        assert!(!json.contains("e-") && !json.contains("-0,"), "{json}");
+        let full = serde_json::to_string(&frame).unwrap_or_default();
+        assert!(json.len() < full.len());
     }
 }

@@ -12,6 +12,10 @@ static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// last window must not quit the app, and the next restore reopens the last page.
 static PARKED_IN_TRAY: AtomicBool = AtomicBool::new(false);
 
+/// `obsidian-950`, the Studio shell background. WebView2's first frame waits for the GPU process
+/// (~1 s on a cold start); with this colour the window is dark during that wait, not white.
+const MAIN_WINDOW_BACKGROUND: tauri::window::Color = tauri::window::Color(7, 10, 16, 255);
+
 fn sanitize_query_value(value: &str) -> String {
     value
         .chars()
@@ -135,6 +139,9 @@ impl WindowLifecycleManager {
                 .resizable(true)
                 .decorations(false)
                 .transparent(false)
+                // Same as `tauri.conf.json`: the window and WebView2 paint the app's dark
+                // background natively while the GPU process initialises, instead of white.
+                .background_color(MAIN_WINDOW_BACKGROUND)
                 .center()
                 .build()
             {

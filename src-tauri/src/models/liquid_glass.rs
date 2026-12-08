@@ -83,6 +83,79 @@ pub struct DynamicIslandConfig {
     pub auto_activity_switching: bool,
     #[serde(default = "default_media_presentation")]
     pub default_media_presentation: String,
+    /// Shared Liquid Glass optical material consumed by BOTH the Notch and Dynamic Island.
+    #[serde(default)]
+    pub glass_material: IslandGlassMaterial,
+    /// Entrance animation played when the island window is created (or on explicit preview).
+    #[serde(default)]
+    pub entrance_animation: IslandEntranceAnimation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IslandEntranceAnimation {
+    pub enabled: bool,
+    /// One of: top_edge_liquid_reveal, liquid_drip, liquid_drop, liquid_ink, elastic_spring,
+    /// morphing_blob, liquid_wave, glass_unfold, light_sweep, minimal_fade (validated on the frontend).
+    pub notch_preset: String,
+    pub island_preset: String,
+    pub duration_ms: u32,
+    pub intensity: f32,
+}
+
+impl Default for IslandEntranceAnimation {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            notch_preset: "top_edge_liquid_reveal".into(),
+            island_preset: "liquid_drop".into(),
+            duration_ms: 900,
+            intensity: 0.6,
+        }
+    }
+}
+
+/// Optical parameters of the shared LiquidGlassMaterial engine (all 0..1 unless noted).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IslandGlassMaterial {
+    pub thickness: f32,
+    pub opacity: f32,
+    /// Blur radius in px (0..40).
+    pub blur: f32,
+    pub refraction: f32,
+    pub specular_intensity: f32,
+    pub edge_lighting_intensity: f32,
+    pub inner_shadow_intensity: f32,
+    pub dispersion: f32,
+    pub depth: f32,
+    /// 0..1 strength of environmental (ambient / desktop) tint absorption.
+    pub ambient_tint: f32,
+    /// Light direction in degrees, 0 = from top, 90 = from right.
+    pub light_angle: f32,
+    pub fluid_motion: f32,
+    /// Sample desktop pixels around the island to adapt transparency & tint.
+    pub adaptive_backdrop: bool,
+}
+
+impl Default for IslandGlassMaterial {
+    fn default() -> Self {
+        Self {
+            thickness: 0.6,
+            opacity: 0.78,
+            blur: 18.0,
+            refraction: 0.45,
+            specular_intensity: 0.6,
+            edge_lighting_intensity: 0.65,
+            inner_shadow_intensity: 0.5,
+            dispersion: 0.25,
+            depth: 0.6,
+            ambient_tint: 0.45,
+            light_angle: -35.0,
+            fluid_motion: 0.6,
+            adaptive_backdrop: true,
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -156,6 +229,8 @@ impl Default for DynamicIslandConfig {
             corner_radius: 26,
             auto_activity_switching: true,
             default_media_presentation: "compact_pill".into(),
+            glass_material: IslandGlassMaterial::default(),
+            entrance_animation: IslandEntranceAnimation::default(),
         }
     }
 }

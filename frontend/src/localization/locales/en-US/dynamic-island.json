@@ -206,5 +206,50 @@
     "loading": "Loading…",
     "setCity": "Click to set a city",
     "acPower": "AC power"
+  },
+  "glassMaterial": {
+    "title": "Liquid Glass Material",
+    "subtitle": "One shared optical material for both the Notch and the Dynamic Island.",
+    "thickness": "Glass thickness",
+    "opacity": "Transparency (body density)",
+    "blur": "Blur intensity",
+    "refraction": "Refraction",
+    "specular": "Specular highlights",
+    "edge": "Edge lighting",
+    "innerShadow": "Inner shadow",
+    "dispersion": "Dispersion",
+    "depth": "Depth & shadow",
+    "ambientTint": "Ambient tint",
+    "lightAngle": "Light direction",
+    "fluidMotion": "Fluid motion",
+    "adaptive": "Adapt to desktop backdrop",
+    "adaptiveDesc": "Samples the desktop beside the island to tune transparency, tint and rim lighting.",
+    "reset": "Reset to defaults"
+  },
+  "entrance": {
+    "title": "Entrance Animation",
+    "subtitle": "How the Notch and Dynamic Island physically form when they appear.",
+    "enabled": "Play entrance animation",
+    "enabledDesc": "Runs when the island window is created. Reduced-motion uses a short minimal fade.",
+    "notchPreset": "Notch preset",
+    "islandPreset": "Dynamic Island preset",
+    "duration": "Duration",
+    "intensity": "Animation intensity",
+    "preview": "Preview",
+    "compareAll": "Compare All",
+    "playAll": "Play All",
+    "reset": "Reset to defaults",
+    "presets": {
+      "top_edge_liquid_reveal": "Top-Edge Liquid Reveal",
+      "liquid_drip": "Liquid Drip Curtain",
+      "liquid_drop": "Liquid Drop",
+      "liquid_ink": "Liquid Ink",
+      "elastic_spring": "Elastic Spring",
+      "morphing_blob": "Morphing Blob",
+      "liquid_wave": "Liquid Wave",
+      "glass_unfold": "Glass Unfold",
+      "light_sweep": "Light Sweep",
+      "minimal_fade": "Minimal Fade"
+    }
   }
 }

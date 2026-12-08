@@ -22,7 +22,8 @@
         "decorations": false,
         "transparent": false,
         "visible": false,
-        "center": true
+        "center": true,
+        "backgroundColor": "#070A10"
       }
     ],
     "security": {
@@ -31,6 +32,12 @@
   },
   "bundle": {
     "active": true,
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
     "targets": "all",
     "icon": [
       "icons/32x32.png",

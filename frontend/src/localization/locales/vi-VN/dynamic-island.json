@@ -206,5 +206,50 @@
     "loading": "Đang tải…",
     "setCity": "Nhấn để đặt thành phố",
     "acPower": "Điện lưới"
+  },
+  "glassMaterial": {
+    "title": "Chất liệu Liquid Glass",
+    "subtitle": "Một chất liệu quang học dùng chung cho cả Notch và Dynamic Island.",
+    "thickness": "Độ dày kính",
+    "opacity": "Độ trong suốt (mật độ thân kính)",
+    "blur": "Độ mờ",
+    "refraction": "Khúc xạ",
+    "specular": "Phản chiếu bóng",
+    "edge": "Ánh sáng viền",
+    "innerShadow": "Bóng đổ trong",
+    "dispersion": "Tán sắc",
+    "depth": "Chiều sâu & bóng",
+    "ambientTint": "Ám màu môi trường",
+    "lightAngle": "Hướng ánh sáng",
+    "fluidMotion": "Chuyển động lỏng",
+    "adaptive": "Thích ứng với nền desktop",
+    "adaptiveDesc": "Lấy mẫu desktop cạnh island để điều chỉnh độ trong, ám màu và ánh sáng viền.",
+    "reset": "Khôi phục mặc định"
+  },
+  "entrance": {
+    "title": "Hiệu ứng xuất hiện",
+    "subtitle": "Cách Notch và Dynamic Island hình thành khi xuất hiện.",
+    "enabled": "Bật hiệu ứng xuất hiện",
+    "enabledDesc": "Chạy khi cửa sổ island được tạo. Chế độ giảm chuyển động dùng hiệu ứng mờ dần ngắn.",
+    "notchPreset": "Kiểu cho Notch",
+    "islandPreset": "Kiểu cho Dynamic Island",
+    "duration": "Thời lượng",
+    "intensity": "Cường độ hiệu ứng",
+    "preview": "Xem trước",
+    "compareAll": "So sánh tất cả",
+    "playAll": "Chạy tất cả",
+    "reset": "Khôi phục mặc định",
+    "presets": {
+      "top_edge_liquid_reveal": "Mở lỏng từ mép trên",
+      "liquid_drip": "Giọt chảy rủ lỏng",
+      "liquid_drop": "Giọt nước",
+      "liquid_ink": "Mực loang",
+      "elastic_spring": "Lò xo đàn hồi",
+      "morphing_blob": "Khối biến hình",
+      "liquid_wave": "Sóng chất lỏng",
+      "glass_unfold": "Kính mở ra",
+      "light_sweep": "Quét ánh sáng",
+      "minimal_fade": "Mờ dần tối giản"
+    }
   }
 }

@@ -69,7 +69,10 @@ export function DynamicIslandCompact({
     const artist = state.media.artist || state.media.source_app_name;
     const iconSize = isNotch ? 'h-3.5 w-3.5' : 'h-4 w-4';
     return (
-      <div className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3">
+      <div
+        data-entrance-slot="media"
+        className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3"
+      >
         <VinylArtwork media={state.media} tint={tint} sizePx={isNotch ? 36 : 40} />
         <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center gap-[5px]">
           <MarqueeText
@@ -120,7 +123,10 @@ export function DynamicIslandCompact({
     const isLive = contentType === 'livestream';
 
     return (
-      <div className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3">
+      <div
+        data-entrance-slot="media"
+        className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3"
+      >
         {/* Thumbnail (16:9 poster for Video/YouTube, crisp rounded square for other active media) */}
         <div
           className={`relative z-10 shrink-0 overflow-hidden shadow-sm ring-1 ring-white/20 ${
@@ -254,13 +260,15 @@ export function DynamicIslandCompact({
           </div>
         )}
 
-        <MarqueeText
-          as="span"
-          style={TYPOGRAPHY_TOKENS['body-small']}
-          className="min-w-0 flex-1 font-medium font-tabular"
-        >
-          {state.media.has_session ? state.media.title : clockText}
-        </MarqueeText>
+        <span data-entrance-slot={state.media.has_session ? 'media' : 'clock'} className="min-w-0 flex-1">
+          <MarqueeText
+            as="span"
+            style={TYPOGRAPHY_TOKENS['body-small']}
+            className="min-w-0 flex-1 font-medium font-tabular"
+          >
+            {state.media.has_session ? state.media.title : clockText}
+          </MarqueeText>
+        </span>
       </div>
 
       {/* Media-type aware right indicator */}
@@ -309,7 +317,7 @@ export function DynamicIslandCompact({
         <div className="flex items-center gap-2 opacity-80">
           <NetworkIcon telemetry={state.telemetry} />
           {state.telemetry.battery_percent !== undefined && (
-            <span style={TYPOGRAPHY_TOKENS.caption} className="font-tabular">
+            <span data-entrance-slot="battery" style={TYPOGRAPHY_TOKENS.caption} className="font-tabular">
               {state.telemetry.battery_percent}%
             </span>
           )}

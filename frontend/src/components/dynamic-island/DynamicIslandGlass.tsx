@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { animate, useMotionValue, type ValueAnimationTransition } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
@@ -7,9 +7,28 @@ import {
   useAmbientColor,
 } from '../../design-system/ambient-color';
 import {
+  buildRefractionMap,
+  materialConfigFromSettings,
+  normalizeIslandGlassSettings,
+  resolveIslandSurfacePolarity,
+  resolveLiquidGlassOptics,
   useResolvedGlassMaterial,
   type GlassMaterialInput,
+  type IslandGlassMaterialSettings,
 } from '../../design-system/liquid-glass';
+import { useIslandBackdrop } from './useIslandBackdrop';
+import {
+  EntranceAnimationController,
+  type ContentChoreographyMode,
+  type MaterialChoreographyMode,
+} from '../../animations/entrance/EntranceAnimationController';
+import {
+  normalizeEntranceSettings,
+  resolveEntranceConfig,
+  type EntranceAnimationSettings,
+  type EntrancePresetId,
+  type EntranceStage,
+} from '../../animations/entrance/entrance-presets';
 import type {
   AudioSpectrumFrame,
   GlassMaterialVariant,
@@ -22,9 +41,21 @@ import {
   resolveAdaptiveVisualizerPalette,
   type VisualizerBackgroundSample,
 } from './visualizer/AdaptiveVisualizerColorEngine';
-import { buildNotchPaths, NOTCH_EAR_PX } from './notch/notchGeometry';
+import {
+  buildDeformedSilhouettePaths,
+  buildNotchPaths,
+  buildUnifiedSilhouettePaths,
+  NOTCH_EAR_PX,
+  type ContourDeformMode,
+} from './notch/notchGeometry';
+import '../../design-system/liquid-glass/liquid-glass.css';
 
-export { buildNotchPaths, NOTCH_EAR_PX };
+export { buildNotchPaths, buildUnifiedSilhouettePaths, NOTCH_EAR_PX };
+
+const smoothstep = (edge0: number, edge1: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-4, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+};
 
 interface DynamicIslandGlassProps {
   children: ReactNode;
@@ -43,6 +74,17 @@ interface DynamicIslandGlassProps {
   isPlaying: boolean;
   visualizerActive: boolean;
   lighting: LightingStudioConfig;
+  /** Shared LiquidGlassMaterial optics (same object for Notch and Dynamic Island). */
+  material?: Partial<IslandGlassMaterialSettings> | null;
+  /** Entrance animation settings; undefined = never play an entrance (e.g. static previews). */
+  entrance?: Partial<EntranceAnimationSettings> | null;
+  /** Bump `nonce` to replay the entrance on the real surface (settings preview). */
+  entranceReplay?: { nonce: number; preset?: EntrancePresetId | null; surface?: 'notch' | 'dynamic_island' | null };
+  onEntranceStage?: (stage: EntranceStage) => void;
+  /** Play the entrance when this surface is created (desktop overlay window). */
+  playEntranceOnMount?: boolean;
+  /** Container top offset in px when floating as Dynamic Island (0 when attached as Notch). */
+  topOffsetPx?: number;
   spectrum?: AudioSpectrumFrame;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -72,6 +114,12 @@ export function DynamicIslandGlass({
   isPlaying,
   visualizerActive,
   lighting,
+  material,
+  entrance,
+  entranceReplay,
+  onEntranceStage,
+  playEntranceOnMount = false,
+  topOffsetPx,
   spectrum,
   onMouseEnter,
   onMouseLeave,
@@ -93,11 +141,22 @@ export function DynamicIslandGlass({
   const isNotchSilhouette = silhouette === 'notch';
   const targetOuterW = isNotchSilhouette ? width + NOTCH_EAR_PX * 2 : width;
 
+  const materialSettings = useMemo(() => normalizeIslandGlassSettings(material), [material]);
+  const backdrop = useIslandBackdrop(isDesktopOverlay && materialSettings.adaptive_backdrop);
+  const resolvedPolarity = resolveIslandSurfacePolarity({
+    variant,
+    tone,
+    silhouette,
+    isDesktopOverlay,
+    backdrop,
+    adaptiveBackdrop: materialSettings.adaptive_backdrop,
+  });
+
   // First resolve base surface polarity from the shared LiquidGlassMaterial Engine
   const baseGlass = useResolvedGlassMaterial({
     preset: variant,
     borderRadius: radius,
-    appearance: tone,
+    appearance: resolvedPolarity,
     opacity: isDesktopOverlay ? 0.56 : undefined,
   });
 
@@ -125,12 +184,19 @@ export function DynamicIslandGlass({
       ambient.preset === 'apple-music-ambient');
 
   // Re-resolve ONE shared LiquidGlassMaterial optical surface across the whole container & edges
+  const idleBackdropHex = backdrop?.color ?? (resolvedPolarity === 'light' ? '#E2E8F0' : '#1E293B');
+  const effectiveAmbientHex = ambientActiveForMedia
+    ? ambient.palette.primary
+    : visualizerActive
+    ? lighting.primary_color
+    : idleBackdropHex;
+
   const integratedGlassInput: GlassMaterialInput = useMemo(
     () => ({
       preset: variant,
       borderRadius: radius,
-      appearance: tone,
-      tint: ambientActiveForMedia ? ambient.palette.primary : lighting.primary_color,
+      appearance: resolvedPolarity,
+      tint: effectiveAmbientHex,
       brightness: ambient.enabled
         ? Math.max(
             0.75,
@@ -142,12 +208,10 @@ export function DynamicIslandGlass({
     [
       variant,
       radius,
-      tone,
-      ambientActiveForMedia,
-      ambient.palette.primary,
+      resolvedPolarity,
+      effectiveAmbientHex,
       ambient.enabled,
       ambient.visuals.brightnessFactor,
-      lighting.primary_color,
       baseGlass.config.brightness,
       isDesktopOverlay,
     ]
@@ -217,77 +281,570 @@ export function DynamicIslandGlass({
     adaptivePalette.accent,
   ]);
 
-  // Imperative Motion spring driving size & continuous Notch clip-path in exact lockstep (0 React re-renders)
+  // ── Shared LiquidGlassMaterial optics ────────────────────────────────────────────────
+  // ONE material config + ONE optics resolution drive both silhouettes; geometry is the only
+  // per-mode difference.
+  const hasAmbientSource = ambientActiveForMedia || visualizerActive;
+  const materialConfig = useMemo(
+    () => materialConfigFromSettings(materialSettings, effectiveAmbientHex),
+    [materialSettings, effectiveAmbientHex]
+  );
+  const optics = useMemo(
+    () =>
+      resolveLiquidGlassOptics(materialConfig, {
+        isLightSurface: isLight,
+        backdrop,
+        hovered,
+        pressed,
+        // Only the in-app preview has real HTML behind it; a transparent top-level WebView2
+        // window cannot see the desktop, so backdrop sampling there is done natively instead.
+        canSampleBackdrop: !isDesktopOverlay,
+        hasAmbientSource,
+        quality: resolved.config.performanceQuality,
+      }),
+    [materialConfig, isLight, backdrop, hovered, pressed, isDesktopOverlay, hasAmbientSource, resolved.config.performanceQuality]
+  );
+
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const ids = {
+    fill: `lg-fill-${uid}`,
+    edge: `lg-edge-${uid}`,
+    body: `lg-body-${uid}`,
+    tint: `lg-tint-${uid}`,
+    rim: `lg-rim-${uid}`,
+    shade: `lg-shade-${uid}`,
+    spec: `lg-spec-${uid}`,
+    soft: `lg-soft-${uid}`,
+    clip: `lg-clip-${uid}`,
+    refract: `lg-refract-${uid}`,
+  };
+
+  // Imperative Motion springs drive size, radius AND every optical layer's geometry in lockstep
+  // from ONE shared timeline (0 React re-renders while animating).
   const wMv = useMotionValue(targetOuterW);
   const hMv = useMotionValue(height);
   const rMv = useMotionValue(radius);
+  const attachMv = useMotionValue(isNotchSilhouette ? 1 : 0);
+  const bulgeMv = useMotionValue(0);
+  const deformMv = useMotionValue(0);
+  const deformPhaseMv = useMotionValue(0);
+  const revealMaskMv = useMotionValue(-1);
   const scaleMv = useMotionValue(1);
+  // Entrance channels (driven by the shared EntranceAnimationController).
+  const exMv = useMotionValue(0);
+  const eyMv = useMotionValue(0);
+  const esxMv = useMotionValue(1);
+  const esyMv = useMotionValue(1);
+  const materialMv = useMotionValue(1);
+  const contentMv = useMotionValue(1);
+  const sweepMv = useMotionValue(-1);
 
   const motionOuterRef = useRef<HTMLDivElement | null>(null);
   const clipContainerRef = useRef<HTMLDivElement | null>(null);
-  const edgeSvgRef = useRef<SVGSVGElement | null>(null);
+  const svgRefs = useRef<SVGSVGElement[]>([]);
+  const fillPathRef = useRef<SVGPathElement | null>(null);
   const edgePathRef = useRef<SVGPathElement | null>(null);
-  const shadowSvgRef = useRef<SVGSVGElement | null>(null);
+  const topEdgePathRef = useRef<SVGPathElement | null>(null);
   const shadowPathRef = useRef<SVGPathElement | null>(null);
+  const shadowSvgRef = useRef<SVGSVGElement | null>(null);
+  const bodySvgRef = useRef<SVGSVGElement | null>(null);
+  const opticsSvgRef = useRef<SVGSVGElement | null>(null);
+  const tintUseRef = useRef<SVGUseElement | null>(null);
+  const innerShadeUseRef = useRef<SVGUseElement | null>(null);
+  const specUseRef = useRef<SVGUseElement | null>(null);
+  const sheenUseRef = useRef<SVGUseElement | null>(null);
+  const edgeGroupRef = useRef<SVGGElement | null>(null);
+  const interiorRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const displaceRef = useRef<SVGFEDisplacementMapElement | null>(null);
+  const sweepGradRef = useRef<SVGLinearGradientElement | null>(null);
+  const sweepUseRef = useRef<SVGUseElement | null>(null);
+  const specGradRef = useRef<SVGRadialGradientElement | null>(null);
   const isNotchRef = useRef(isNotchSilhouette);
   isNotchRef.current = isNotchSilhouette;
+  const targetAttachRef = useRef(isNotchSilhouette ? 1 : 0);
+  targetAttachRef.current = isNotchSilhouette ? 1 : 0;
+  const topOffsetRef = useRef(isNotchSilhouette ? 0 : (topOffsetPx ?? 16));
+  topOffsetRef.current = isNotchSilhouette ? 0 : (topOffsetPx ?? 16);
+  const contourModeRef = useRef<ContourDeformMode>('standard');
+  const materialModeRef = useRef<MaterialChoreographyMode>('standard');
+  const contentModeRef = useRef<ContentChoreographyMode>('standard');
+  const specCenterRef = useRef({ cx: optics.specular.cx, cy: optics.specular.cy });
+  specCenterRef.current = { cx: optics.specular.cx, cy: optics.specular.cy };
+  const backdropOpticsRef = useRef({
+    backdrop: optics.backdrop,
+    backdropFilter: optics.backdropFilter,
+  });
+  backdropOpticsRef.current = {
+    backdrop: optics.backdrop,
+    backdropFilter: optics.backdropFilter,
+  };
+  const deformRef = useRef(optics.motion.deformation);
+  deformRef.current = reducedMotion ? 0 : optics.motion.deformation;
+  const refractionScaleRef = useRef(0);
+  refractionScaleRef.current = optics.refraction.scale / Math.max(40, targetOuterW);
+  const strokeSizesRef = useRef({
+    innerShadowW: optics.innerShadow.width * 2,
+    sheenW: optics.edge.innerGlowWidth * 3,
+  });
+  strokeSizesRef.current = {
+    innerShadowW: optics.innerShadow.width * 2,
+    sheenW: optics.edge.innerGlowWidth * 3,
+  };
+  const registerSvg = (el: SVGSVGElement | null) => {
+    if (el && !svgRefs.current.includes(el)) svgRefs.current.push(el);
+  };
+
+  const applyTransform = () => {
+    const el = motionOuterRef.current;
+    if (!el) return;
+    const s = scaleMv.get();
+    // Organic deformation: the surface briefly stretches along its motion and compresses
+    // across it, proportional to the shared spring's velocity (never a separate timeline).
+    const k = deformRef.current;
+    const vw = k ? wMv.getVelocity() : 0;
+    const vh = k ? hMv.getVelocity() : 0;
+    const sx = 1 + Math.max(-0.035, Math.min(0.035, (vw / 9000 - vh / 14000) * k));
+    const sy = 1 + Math.max(-0.035, Math.min(0.035, (vh / 9000 - vw / 14000) * k));
+    const fx = s * sx * esxMv.get();
+    const fy = s * sy * esyMv.get();
+    const tx = exMv.get();
+    const ty = eyMv.get();
+    const still = Math.abs(fx - 1) < 0.0005 && Math.abs(fy - 1) < 0.0005 && Math.abs(tx) < 0.05 && Math.abs(ty) < 0.05;
+    el.style.transform = still
+      ? ''
+      : `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${fx.toFixed(4)}, ${fy.toFixed(4)})`;
+  };
+
+  // Strategy-aware Material Choreography: each entrance strategy drives the shared
+  // LiquidGlassMaterial optics (opacity, blur, tint, inner shadow, rim, specular, refraction, scan mask).
+  const applyMaterial = () => {
+    const m = Math.max(0, Math.min(1, materialMv.get()));
+    const mode = materialModeRef.current;
+    const d = Math.max(0, Math.min(1, deformMv.get()));
+    const phase = deformPhaseMv.get();
+    const maskP = revealMaskMv.get();
+
+    let body = Math.min(1, m * 1.85);
+    let tintP = smoothstep(0.06, 0.85, m);
+    let innerP = smoothstep(0.14, 0.88, m);
+    let edgeP = smoothstep(0.18, 0.92, m);
+    let specP = smoothstep(0.24, 0.96, m);
+    let refractP = smoothstep(0.28, 1.0, m);
+
+    if (mode === 'glass_unfold') {
+      // Edge highlights trace the thin sheet first, then glass thickness, blur & refraction unfold.
+      edgeP = smoothstep(0.04, 0.45, m);
+      body = smoothstep(0.12, 0.84, m);
+      innerP = smoothstep(0.28, 0.92, m);
+      specP = smoothstep(0.22, 0.88, m);
+      refractP = smoothstep(0.36, 1.0, m);
+    } else if (mode === 'ink_splash') {
+      // Rich environmental tint fills the irregular spreading lobes early.
+      tintP = smoothstep(0.02, 0.52, m);
+      edgeP = smoothstep(0.1, 0.72, m);
+    } else if (mode === 'liquid_drop') {
+      // Dense droplet mid-air -> refraction surge on impact squash.
+      body = Math.min(1, 0.35 + m * 0.65);
+      refractP = Math.min(1.45, smoothstep(0.15, 0.95, m) * (1 + d * phase * 0.42));
+      specP = smoothstep(0.1, 0.8, m);
+    } else if (mode === 'liquid_drip') {
+      // Wet glossy sheen & crisp edge rim tracing every hanging lobe and cusp.
+      edgeP = smoothstep(0.04, 0.55, m);
+      specP = smoothstep(0.06, 0.65, m);
+      refractP = Math.min(1.35, smoothstep(0.18, 0.92, m) * (1 + d * 0.25));
+    } else if (mode === 'light_sweep') {
+      // Silhouette & optics stay at full fidelity inside the directional scan mask.
+      body = m > 0.01 ? 1 : 0;
+      tintP = body;
+      innerP = body;
+      edgeP = body;
+      specP = body;
+      refractP = maskP >= 0 ? Math.max(0.2, maskP) : m;
+    }
+
+    // Track shifting specular hotspot for organic / wave strategies without React renders.
+    const g = specGradRef.current;
+    if (g && m < 0.999) {
+      const base = specCenterRef.current;
+      if (mode === 'morphing_blob') {
+        const cx = base.cx * (1 - d) + (0.34 + phase * 0.32) * d;
+        g.setAttribute('cx', cx.toFixed(3));
+      } else if (mode === 'liquid_wave') {
+        const cx = base.cx * (1 - d * 0.5) + (0.5 + 0.24 * Math.sin(phase * 4.2)) * (d * 0.5);
+        g.setAttribute('cx', cx.toFixed(3));
+      } else if (mode === 'liquid_drop') {
+        const cy = base.cy * (1 - d * 0.6) + (0.72 - phase * 0.32) * (d * 0.6);
+        g.setAttribute('cy', cy.toFixed(3));
+      }
+    } else if (g && m >= 0.999 && (mode === 'morphing_blob' || mode === 'liquid_wave' || mode === 'liquid_drop')) {
+      g.setAttribute('cx', specCenterRef.current.cx.toFixed(3));
+      g.setAttribute('cy', specCenterRef.current.cy.toFixed(3));
+    }
+
+    const clipEl = clipContainerRef.current;
+    if (clipEl) {
+      clipEl.style.opacity = body >= 0.999 ? '' : body.toFixed(3);
+      const { backdrop: b, backdropFilter } = backdropOpticsRef.current;
+      if (b.enabled) {
+        const blurScalar = mode === 'light_sweep' && maskP >= 0 ? Math.max(0.35, maskP) : m;
+        if (blurScalar >= 0.999) {
+          clipEl.style.backdropFilter = backdropFilter;
+          clipEl.style.setProperty('-webkit-backdrop-filter', backdropFilter);
+        } else {
+          const bf = `blur(${(b.blurPx * blurScalar).toFixed(1)}px) saturate(${Math.round(100 + (b.saturation - 100) * blurScalar)}%) brightness(${(1 + (b.brightness - 1) * blurScalar).toFixed(2)})`;
+          clipEl.style.backdropFilter = bf;
+          clipEl.style.setProperty('-webkit-backdrop-filter', bf);
+        }
+      }
+      if (maskP >= 0 && maskP < 0.999) {
+        const edgePct = maskP * 114 - 4;
+        const mask = `linear-gradient(108deg, rgba(0,0,0,1) ${(edgePct - 14).toFixed(1)}%, rgba(0,0,0,0.45) ${(edgePct - 2).toFixed(1)}%, transparent ${(edgePct + 6).toFixed(1)}%)`;
+        for (const layer of [bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+          if (!layer) continue;
+          layer.style.maskImage = mask;
+          layer.style.setProperty('-webkit-mask-image', mask);
+        }
+      } else {
+        for (const layer of [clipEl, bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+          if (!layer) continue;
+          layer.style.maskImage = '';
+          layer.style.removeProperty('-webkit-mask-image');
+        }
+      }
+    }
+    if (tintUseRef.current) tintUseRef.current.style.opacity = tintP >= 0.999 ? '' : tintP.toFixed(3);
+    if (opticsSvgRef.current) opticsSvgRef.current.style.opacity = m <= 0.001 && maskP < 0 ? '0' : '';
+    if (innerShadeUseRef.current) innerShadeUseRef.current.style.opacity = innerP >= 0.999 ? '' : innerP.toFixed(3);
+    if (edgeGroupRef.current) edgeGroupRef.current.style.opacity = edgeP >= 0.999 ? '' : edgeP.toFixed(3);
+    if (specUseRef.current) specUseRef.current.style.opacity = specP >= 0.999 ? '' : specP.toFixed(3);
+    if (sheenUseRef.current) sheenUseRef.current.style.opacity = specP >= 0.999 ? '' : specP.toFixed(3);
+    if (shadowSvgRef.current) {
+      const sh = mode === 'light_sweep' && maskP >= 0 ? Math.min(1, maskP * 1.4) : m * m;
+      shadowSvgRef.current.style.opacity = sh >= 0.999 ? '' : sh.toFixed(3);
+    }
+    if (interiorRef.current) interiorRef.current.style.opacity = m >= 0.999 ? '' : m.toFixed(3);
+    displaceRef.current?.setAttribute('scale', (refractionScaleRef.current * refractP).toFixed(4));
+  };
+
+  const applyContent = () => {
+    const c = Math.max(0, Math.min(1, contentMv.get()));
+    const el = contentRef.current;
+    if (!el) return;
+    if (c >= 0.999) {
+      el.removeAttribute('data-entrance-revealing');
+      el.style.opacity = '';
+      el.style.transform = '';
+      el.style.clipPath = '';
+      el.style.removeProperty('-webkit-clip-path');
+      el.style.maskImage = '';
+      el.style.removeProperty('-webkit-mask-image');
+      el.style.removeProperty('--lg-p-weather');
+      el.style.removeProperty('--lg-p-clock');
+      el.style.removeProperty('--lg-p-battery');
+      el.style.removeProperty('--lg-p-temp');
+      el.style.removeProperty('--lg-p-media');
+      return;
+    }
+
+    const mode = contentModeRef.current;
+    el.style.clipPath = '';
+    el.style.removeProperty('-webkit-clip-path');
+    el.style.maskImage = '';
+    el.style.removeProperty('-webkit-mask-image');
+
+    if (mode === 'slot_stagger') {
+      el.setAttribute('data-entrance-revealing', 'true');
+      el.style.opacity = c < 0.015 ? '0' : Math.min(1, c * 3.2).toFixed(3);
+      el.style.transform = '';
+      el.style.setProperty('--lg-p-weather', smoothstep(0.0, 0.5, c).toFixed(3));
+      el.style.setProperty('--lg-p-clock', smoothstep(0.15, 0.65, c).toFixed(3));
+      el.style.setProperty('--lg-p-battery', smoothstep(0.3, 0.8, c).toFixed(3));
+      el.style.setProperty('--lg-p-temp', smoothstep(0.42, 0.92, c).toFixed(3));
+      el.style.setProperty('--lg-p-media', smoothstep(0.25, 0.95, c).toFixed(3));
+      return;
+    }
+
+    el.removeAttribute('data-entrance-revealing');
+    if (mode === 'scan_reveal') {
+      el.style.opacity = c <= 0.01 ? '0' : '1';
+      el.style.transform = '';
+      const edgePct = c * 116 - 4;
+      const mask = `linear-gradient(108deg, rgba(0,0,0,1) ${(edgePct - 12).toFixed(1)}%, transparent ${(edgePct + 4).toFixed(1)}%)`;
+      el.style.maskImage = mask;
+      el.style.setProperty('-webkit-mask-image', mask);
+    } else if (mode === 'center_emerge' || mode === 'wave_reveal') {
+      const insetX = ((1 - c) * (mode === 'wave_reveal' ? 46 : 42)).toFixed(1);
+      const cp = `inset(0% ${insetX}% 0% ${insetX}% round 12px)`;
+      el.style.opacity = Math.min(1, c * 1.4).toFixed(3);
+      el.style.transform = `scale(${(0.95 + c * 0.05).toFixed(4)})`;
+      el.style.clipPath = cp;
+      el.style.setProperty('-webkit-clip-path', cp);
+    } else if (mode === 'impact_settle') {
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `translateY(${((1 - c) * 6).toFixed(2)}px) scale(${(0.92 + c * 0.08).toFixed(4)})`;
+    } else if (mode === 'overshoot_follow') {
+      const bounce = Math.sin(c * Math.PI) * 0.035;
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `scale(${(0.92 + c * 0.08 + bounce).toFixed(4)}, ${(0.97 + c * 0.03 - bounce * 0.4).toFixed(4)})`;
+    } else if (mode === 'morph_fade') {
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `scaleX(${(0.94 + c * 0.06).toFixed(4)})`;
+    } else if (mode === 'unfold_reveal') {
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `scaleY(${(0.82 + c * 0.18).toFixed(4)})`;
+    } else if (mode === 'drip_merge') {
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `translateY(${((c - 1) * 5).toFixed(2)}px)`;
+    } else {
+      el.style.opacity = c.toFixed(3);
+      el.style.transform = `translateY(${((1 - c) * 3).toFixed(2)}px) scale(${(0.985 + c * 0.015).toFixed(4)})`;
+    }
+  };
+
+  const applySweep = () => {
+    const v = sweepMv.get();
+    const u = sweepUseRef.current;
+    if (!u) return;
+    const visible = v > -0.35 && v < 1.35;
+    u.style.opacity = visible ? '1' : '0';
+    sweepGradRef.current?.setAttribute('gradientTransform', `translate(${(v - 0.5).toFixed(3)} 0)`);
+  };
 
   const syncGeometryToDom = () => {
     const outerEl = motionOuterRef.current;
     const clipEl = clipContainerRef.current;
     if (!outerEl || !clipEl) return;
 
-    const w = Math.max(40, wMv.get());
-    const h = Math.max(24, hMv.get());
-    const r = Math.max(4, rMv.get());
+    // Small minimums so entrance presets can start from a narrow top-edge meniscus / thin glass line.
+    const w = Math.max(6, wMv.get());
+    const h = Math.max(2, hMv.get());
+    const r = Math.max(1, rMv.get());
+    const attach = Math.max(0, Math.min(1, attachMv.get()));
+    const bulge = Math.max(0, Math.min(1, bulgeMv.get()));
+    const deform = Math.max(0, Math.min(1, deformMv.get()));
+    const phase = deformPhaseMv.get();
 
     outerEl.style.width = `${w}px`;
     outerEl.style.height = `${h}px`;
 
-    if (isNotchRef.current) {
-      const innerW = Math.max(40, w - NOTCH_EAR_PX * 2);
-      const { fillPath, edgePath } = buildNotchPaths(innerW, h, r, NOTCH_EAR_PX);
-      const pathFn = `path("${fillPath}")`;
-      clipEl.style.clipPath = pathFn;
-      clipEl.style.setProperty('-webkit-clip-path', pathFn);
-      clipEl.style.borderRadius = '0px';
-      if (edgeSvgRef.current && edgePathRef.current) {
-        edgeSvgRef.current.setAttribute('viewBox', `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`);
-        edgePathRef.current.setAttribute('d', edgePath);
-      }
-      if (shadowSvgRef.current && shadowPathRef.current) {
-        shadowSvgRef.current.setAttribute('viewBox', `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`);
-        shadowPathRef.current.setAttribute('d', fillPath);
-      }
-    } else {
-      clipEl.style.clipPath = '';
-      clipEl.style.setProperty('-webkit-clip-path', '');
-      clipEl.style.borderRadius = `${r}px`;
+    const { fillPath, edgePath, topEdgePath, topEdgeOpacity } = buildDeformedSilhouettePaths(
+      w,
+      h,
+      r,
+      { mode: contourModeRef.current, attach, bulge, deform, phase, earPad: NOTCH_EAR_PX }
+    );
+    // ONE clipping strategy for both silhouettes: the exact same path clips the glass,
+    // draws the rims and casts the shadow — no border-radius vs. path mismatch at the ends.
+    const pathFn = `path("${fillPath}")`;
+    clipEl.style.clipPath = pathFn;
+    clipEl.style.setProperty('-webkit-clip-path', pathFn);
+    const vb = `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`;
+    for (const svg of svgRefs.current) svg.setAttribute('viewBox', vb);
+    fillPathRef.current?.setAttribute('d', fillPath);
+    edgePathRef.current?.setAttribute('d', edgePath);
+    shadowPathRef.current?.setAttribute('d', fillPath);
+    if (topEdgePathRef.current) {
+      topEdgePathRef.current.setAttribute('d', topEdgePath);
+      topEdgePathRef.current.style.opacity = topEdgeOpacity.toFixed(3);
     }
+    // Scale inner-shadow & sheen stroke widths down proportionally on tiny entrance beads/drips
+    // so thick blurs never turn small droplets or cusps muddy.
+    const strokeScale = Math.min(1, Math.max(0.15, Math.min(w, h) / 28));
+    innerShadeUseRef.current?.setAttribute(
+      'stroke-width',
+      (strokeSizesRef.current.innerShadowW * strokeScale).toFixed(2)
+    );
+    sheenUseRef.current?.setAttribute(
+      'stroke-width',
+      (strokeSizesRef.current.sheenW * strokeScale).toFixed(2)
+    );
+
+    const contentEl = contentRef.current;
+    if (contentEl) {
+      const t = targetRef.current;
+      if (entranceRunningRef.current) {
+        // Keep foreground laid out at fixed target dimensions centered inside the clipping mask
+        // so icons/text never squish, wrap, or jitter horizontally during expansion.
+        const innerTargetW = Math.max(40, t.w - NOTCH_EAR_PX * 2 * targetAttachRef.current);
+        contentEl.style.position = 'absolute';
+        contentEl.style.left = '50%';
+        contentEl.style.top = '50%';
+        contentEl.style.width = `${innerTargetW}px`;
+        contentEl.style.height = `${t.h}px`;
+        contentEl.style.marginLeft = `${(-innerTargetW / 2).toFixed(2)}px`;
+        contentEl.style.marginTop = `${(-t.h / 2).toFixed(2)}px`;
+        contentEl.style.paddingLeft = '';
+        contentEl.style.paddingRight = '';
+      } else {
+        contentEl.style.position = '';
+        contentEl.style.left = '';
+        contentEl.style.top = '';
+        contentEl.style.width = '';
+        contentEl.style.height = '';
+        contentEl.style.marginLeft = '';
+        contentEl.style.marginTop = '';
+        const earPadContent = Math.min(NOTCH_EAR_PX, w * 0.34) * attach;
+        const padStr = earPadContent > 0.2 ? `${earPadContent.toFixed(1)}px` : '';
+        contentEl.style.paddingLeft = padStr;
+        contentEl.style.paddingRight = padStr;
+      }
+    }
+    applyTransform();
   };
 
   useLayoutEffect(() => {
     syncGeometryToDom();
-    const u1 = wMv.on('change', syncGeometryToDom);
-    const u2 = hMv.on('change', syncGeometryToDom);
-    const u3 = rMv.on('change', syncGeometryToDom);
+    applyMaterial();
+    applyContent();
+    applySweep();
+    const unsubs = [
+      wMv.on('change', syncGeometryToDom),
+      hMv.on('change', syncGeometryToDom),
+      rMv.on('change', syncGeometryToDom),
+      attachMv.on('change', syncGeometryToDom),
+      bulgeMv.on('change', syncGeometryToDom),
+      deformMv.on('change', () => {
+        syncGeometryToDom();
+        if (materialMv.get() < 0.999) applyMaterial();
+      }),
+      deformPhaseMv.on('change', () => {
+        syncGeometryToDom();
+        if (materialMv.get() < 0.999) applyMaterial();
+      }),
+      revealMaskMv.on('change', applyMaterial),
+      scaleMv.on('change', applyTransform),
+      exMv.on('change', applyTransform),
+      eyMv.on('change', applyTransform),
+      esxMv.on('change', applyTransform),
+      esyMv.on('change', applyTransform),
+      materialMv.on('change', applyMaterial),
+      contentMv.on('change', applyContent),
+      sweepMv.on('change', applySweep),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, []);
+
+  const shapeSpring: ValueAnimationTransition<number> =
+    'stiffness' in spring && spring.stiffness
+      ? { ...spring, stiffness: Math.round(spring.stiffness * optics.motion.stiffnessScale) }
+      : spring;
+
+  // ── Entrance Animation (shared controller, one run at a time) ─────────────────────────
+  const targetRef = useRef({ w: targetOuterW, h: height, r: radius });
+  targetRef.current = { w: targetOuterW, h: height, r: radius };
+  const shapeSpringRef = useRef(shapeSpring);
+  shapeSpringRef.current = shapeSpring;
+  const entranceRunningRef = useRef(false);
+  const controllerRef = useRef<EntranceAnimationController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = new EntranceAnimationController(
+      {
+        w: wMv,
+        h: hMv,
+        r: rMv,
+        x: exMv,
+        y: eyMv,
+        sx: esxMv,
+        sy: esyMv,
+        attach: attachMv,
+        bulge: bulgeMv,
+        deform: deformMv,
+        deformPhase: deformPhaseMv,
+        revealMask: revealMaskMv,
+        material: materialMv,
+        content: contentMv,
+        sweep: sweepMv,
+        target: () => targetRef.current,
+        targetAttach: () => targetAttachRef.current,
+        topOffset: () => topOffsetRef.current,
+        setContourMode: (m) => {
+          contourModeRef.current = m;
+        },
+        setMaterialMode: (m) => {
+          materialModeRef.current = m;
+        },
+        setContentMode: (m) => {
+          contentModeRef.current = m;
+        },
+      },
+      (stage) => {
+        motionOuterRef.current?.setAttribute('data-entrance-stage', stage);
+        onEntranceStage?.(stage);
+      }
+    );
+  }
+  const entranceSettingsRef = useRef(entrance);
+  entranceSettingsRef.current = entrance;
+  const silhouetteRef = useRef(silhouette);
+  silhouetteRef.current = silhouette;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  const runEntrance = (presetOverride?: EntrancePresetId | null) => {
+    const controller = controllerRef.current!;
+    const cfg = resolveEntranceConfig(entranceSettingsRef.current, silhouetteRef.current, {
+      reducedMotion: reducedMotionRef.current,
+      presetOverride: presetOverride ?? null,
+    });
+    entranceRunningRef.current = true;
+    controller.prime(cfg); // synchronous initial pose -> no flash of the final glass
+    void controller.play(cfg, { primed: true }).then((completed) => {
+      if (!completed) return;
+      entranceRunningRef.current = false;
+      syncGeometryToDom();
+      // Geometry may have changed during the entrance (state arrived): settle onto it.
+      const t = targetRef.current;
+      animate(wMv, t.w, shapeSpringRef.current);
+      animate(hMv, t.h, shapeSpringRef.current);
+      animate(rMv, t.r, shapeSpringRef.current);
+      animate(attachMv, targetAttachRef.current, shapeSpringRef.current);
+      animate(bulgeMv, 0, shapeSpringRef.current);
+      animate(deformMv, 0, shapeSpringRef.current);
+    });
+  };
+
+  // Plays ONLY when the surface is created (window creation / first mount), never on re-render.
+  useLayoutEffect(() => {
+    const settings = normalizeEntranceSettings(entranceSettingsRef.current);
+    if (playEntranceOnMount && settings.enabled) runEntrance();
     return () => {
-      u1();
-      u2();
-      u3();
+      entranceRunningRef.current = false;
+      controllerRef.current?.cancel();
     };
-  }, [isNotchSilhouette]);
+  }, []);
+
+  // Explicit replay (settings "Preview" button / restart request).
+  const lastReplayNonce = useRef(entranceReplay?.nonce ?? 0);
+  useLayoutEffect(() => {
+    const nonce = entranceReplay?.nonce ?? 0;
+    if (nonce === lastReplayNonce.current) return;
+    lastReplayNonce.current = nonce;
+    if (entranceReplay?.surface && entranceReplay.surface !== silhouette) return;
+    runEntrance(entranceReplay?.preset ?? null);
+  }, [entranceReplay?.nonce]);
 
   useEffect(() => {
-    const c1 = animate(wMv, targetOuterW, spring);
-    const c2 = animate(hMv, height, spring);
-    const c3 = animate(rMv, radius, spring);
+    if (entranceRunningRef.current) return; // the entrance timeline owns geometry right now
+    const c1 = animate(wMv, targetOuterW, shapeSpring);
+    const c2 = animate(hMv, height, shapeSpring);
+    const c3 = animate(rMv, radius, shapeSpring);
+    const c4 = animate(attachMv, isNotchSilhouette ? 1 : 0, shapeSpring);
+    const c5 = animate(bulgeMv, 0, shapeSpring);
+    const c6 = animate(deformMv, 0, shapeSpring);
     return () => {
       c1.stop();
       c2.stop();
       c3.stop();
+      c4.stop();
+      c5.stop();
+      c6.stop();
     };
-  }, [targetOuterW, height, radius, animationSpeed, reducedMotion]);
+  }, [targetOuterW, height, radius, isNotchSilhouette, animationSpeed, reducedMotion, optics.motion.stiffnessScale]);
+
+  useEffect(() => {
+    if (materialMv.get() >= 0.999) applyMaterial();
+  }, [optics.backdropFilter, optics.refraction.scale, targetOuterW]);
 
   useEffect(() => {
     const targetScale =
@@ -297,137 +854,212 @@ export function DynamicIslandGlass({
         ? 1.012
         : 1;
     const c = animate(scaleMv, targetScale, spring);
-    const u = scaleMv.on('change', (v) => {
-      if (motionOuterRef.current) {
-        motionOuterRef.current.style.transform = v === 1 ? '' : `scale(${v})`;
-      }
-    });
-    return () => {
-      c.stop();
-      u();
-    };
+    return () => c.stop();
   }, [pressed, hovered, isNotchSilhouette, reducedMotion, animationSpeed]);
 
-  // LAYER 1: Single authoritative outer hairline edge
-  const outerEdgeBorderColor = isLight
-    ? hovered
-      ? 'rgba(255, 255, 255, 0.70)'
-      : 'rgba(255, 255, 255, 0.52)'
-    : hovered
-    ? 'rgba(255, 255, 255, 0.22)'
-    : 'rgba(255, 255, 255, 0.14)';
+  // Refraction lens map: generated once per settled target size (never per animation frame).
+  const [refractionMap, setRefractionMap] = useState<string | null>(null);
+  useEffect(() => {
+    if (!optics.refraction.enabled) {
+      setRefractionMap(null);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setRefractionMap(
+        buildRefractionMap(
+          isNotchSilhouette ? width : targetOuterW,
+          height,
+          radius,
+          materialConfig.thickness
+        )
+      );
+    }, 140);
+    return () => window.clearTimeout(t);
+  }, [optics.refraction.enabled, isNotchSilhouette, width, targetOuterW, height, radius, materialConfig.thickness]);
+  const refractActive = optics.refraction.enabled && refractionMap !== null && ambientActiveForMedia;
 
-  const outerEdgeBorder = `1px solid ${outerEdgeBorderColor}`;
-
-  // LAYER 2 & 3: Top specular rim + subtle inner depth reflection
-  const topAndInnerHighlight = isLight
-    ? 'inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 -1px 0 rgba(15, 23, 42, 0.05)'
-    : 'inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(255, 255, 255, 0.04)';
-
-  // LAYER 4: Soft unclipped ambient shadow matching full silhouette.
-  // Notch: a separate, *static* blurred copy of the notch path sits under the glass. A CSS
-  // `filter: drop-shadow()` on the container would have to re-render the whole subtree
-  // (including the animating WebGL visualizer) into an offscreen surface and re-blur it every
-  // frame, which drove the GPU process to 600-800 MB.
-  const notchShadow = isLight
-    ? { color: 'rgba(15, 23, 42, 0.16)', dy: 12, blur: 12 }
-    : { color: 'rgba(0, 0, 0, 0.44)', dy: 14, blur: 13 };
-  const boxShadowCss = isLight
-    ? '0 14px 32px -8px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(15, 23, 42, 0.08)'
-    : '0 16px 36px -8px rgba(0, 0, 0, 0.42), 0 4px 12px -2px rgba(0, 0, 0, 0.22)';
+  // Light follows the pointer subtly (environmental interaction), written imperatively.
+  const handlePointerMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+    onMouseMove();
+    const el = motionOuterRef.current;
+    const g = specGradRef.current;
+    if (!el || !g || reducedMotion) return;
+    const rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+    const m = 0.35 * materialConfig.fluidMotion;
+    g.setAttribute('cx', (optics.specular.cx * (1 - m) + px * m).toFixed(3));
+    g.setAttribute('cy', (optics.specular.cy * (1 - m) + py * m).toFixed(3));
+  };
+  const handlePointerLeave = () => {
+    onMouseLeave();
+    specGradRef.current?.setAttribute('cx', optics.specular.cx.toFixed(3));
+    specGradRef.current?.setAttribute('cy', optics.specular.cy.toFixed(3));
+  };
 
   const colorTransitionMs = Math.max(
     180,
     ambient.config.transitionDurationMs ?? lighting.color_transition_ms ?? 900
   );
+  // Material property interpolation: SVG paint properties transition on the compositor-friendly
+  // CSS path, synchronized for every layer through one shared duration/curve.
+  const paintTransition = `stop-color ${colorTransitionMs}ms cubic-bezier(0.22, 1, 0.36, 1), stop-opacity 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 320ms ease, stroke-opacity 320ms ease`;
+  const stop = (offset: string | number, color: string, opacity: number) => (
+    <stop
+      offset={offset}
+      style={{ stopColor: color, stopOpacity: Number(opacity.toFixed(3)), transition: paintTransition }}
+    />
+  );
+
+  const initialPaths = buildUnifiedSilhouettePaths(targetOuterW, height, radius, {
+    attach: isNotchSilhouette ? 1 : 0,
+    bulge: 0,
+    earPad: NOTCH_EAR_PX,
+  });
+  const vb0 = `0 0 ${targetOuterW} ${height}`;
+  const ax = optics.lightAxis;
+  const lx = optics.light.x;
+  const ly = optics.light.y;
+  const svgLayer = 'pointer-events-none absolute inset-0 h-full w-full';
 
   return (
     <div
       ref={motionOuterRef}
       onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
-      onMouseMove={onMouseMove}
+      onMouseLeave={handlePointerLeave}
+      onMouseMove={handlePointerMove}
       onClick={onClick}
+      data-liquid-glass={silhouette}
       style={{
         width: targetOuterW,
         height,
-        ...(isNotchSilhouette ? null : { boxShadow: boxShadowCss }),
-        borderRadius: isNotchSilhouette ? 0 : radius,
         willChange: 'width, height, transform',
+        transformOrigin: isNotchSilhouette ? '50% 0%' : '50% 50%',
       }}
       className="relative select-none"
     >
-      {isNotchSilhouette && (
-        <svg
-          ref={shadowSvgRef}
-          aria-hidden
-          viewBox={`0 0 ${targetOuterW} ${height}`}
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-          style={{
-            transform: `translateY(${notchShadow.dy}px)`,
-            filter: `blur(${notchShadow.blur}px)`,
-          }}
-        >
-          <path
-            ref={shadowPathRef}
-            d={buildNotchPaths(width, height, radius, NOTCH_EAR_PX).fillPath}
-            fill={notchShadow.color}
-          />
-        </svg>
-      )}
+      {/* LAYER 0 — Outer depth shadow: static blurred copy of the SAME silhouette path. A CSS
+          drop-shadow on the container would re-render the WebGL subtree offscreen per frame. */}
+      <svg
+        ref={(el) => {
+          registerSvg(el);
+          shadowSvgRef.current = el;
+        }}
+        aria-hidden
+        viewBox={vb0}
+        preserveAspectRatio="none"
+        className={`${svgLayer} overflow-visible`}
+        style={{
+          transform: `translate(${optics.outerShadow.dx}px, ${optics.outerShadow.dy}px)`,
+          filter: `blur(${optics.outerShadow.blur}px)`,
+          transition: 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        <path
+          ref={shadowPathRef}
+          d={initialPaths.fillPath}
+          fill={optics.outerShadow.color}
+          fillOpacity={optics.outerShadow.alpha}
+          style={{ transition: 'fill-opacity 320ms ease' }}
+        />
+      </svg>
 
-      {/* Unified Continuous Liquid Glass Surface (Main Body + Left/Right Curved Edges as ONE element) */}
+      {/* Unified continuous Liquid Glass surface — body and both curved ends are ONE element */}
       <div
         ref={clipContainerRef}
         style={{
-          ...resolved.containerStyle,
-          // The overlay window is transparent: WebView2 cannot see the desktop behind it, so a
-          // backdrop blur here only re-blurs our own (mostly empty) pixels every frame while the
-          // visualizer animates. The tinted glass fill still gives the frosted look.
-          ...(isDesktopOverlay ? { backdropFilter: 'none', WebkitBackdropFilter: 'none' } : null),
           width: '100%',
           height: '100%',
-          borderRadius: isNotchSilhouette ? 0 : radius,
-          border: isNotchSilhouette ? 'none' : outerEdgeBorder,
-          boxShadow: isNotchSilhouette ? 'none' : topAndInnerHighlight,
+          backdropFilter: optics.backdropFilter,
+          WebkitBackdropFilter: optics.backdropFilter,
           color: resolved.textColor,
           isolation: 'isolate',
           overflow: 'hidden',
-          transition: `background-color ${colorTransitionMs}ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, filter 280ms ease`,
+          clipPath: `path("${initialPaths.fillPath}")`,
+          WebkitClipPath: `path("${initialPaths.fillPath}")`,
         }}
         className="relative"
       >
-        {/* Top Specular Bevel Sheen spanning full width including left & right curves */}
-        {resolved.renderSpecularLayer && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 z-0"
-            style={{
-              borderRadius: 'inherit',
-              background: isLight
-                ? 'linear-gradient(140deg, rgba(255,255,255,0.38) 0%, rgba(255,255,255,0.05) 42%, transparent 66%)'
-                : 'linear-gradient(140deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.025) 40%, transparent 66%)',
-            }}
-          />
+        {/* Shared paint servers + geometry (one path element per contour, reused via <use>) */}
+        <svg
+          ref={(el) => {
+            registerSvg(el);
+            bodySvgRef.current = el;
+          }}
+          aria-hidden
+          viewBox={vb0}
+          className={`${svgLayer} z-0`}
+        >
+          <defs>
+            <path id={ids.fill} ref={fillPathRef} d={initialPaths.fillPath} />
+            <path id={ids.edge} ref={edgePathRef} d={initialPaths.edgePath} />
+            <clipPath id={ids.clip}>
+              <use href={`#${ids.fill}`} />
+            </clipPath>
+            {/* Thickness shading: lit face -> body -> shaded face along the light axis */}
+            <linearGradient id={ids.body} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
+              {stop(0, optics.body.litColor, optics.body.alpha)}
+              {stop(0.42, optics.body.baseColor, optics.body.alpha)}
+              {stop(1, optics.body.shadeColor, Math.min(1, optics.body.alpha + 0.04))}
+            </linearGradient>
+            {/* Environmental color absorption pooled in the thick center of the lens */}
+            <radialGradient id={ids.tint} cx="0.5" cy="0.62" r="0.7">
+              {stop(0, optics.body.tintColor, optics.body.tintAlpha)}
+              {stop(0.7, optics.body.tintColor, optics.body.tintAlpha * 0.35)}
+              {stop(1, optics.body.tintColor, 0)}
+            </radialGradient>
+          </defs>
+          {/* LAYER 1/2 — refractive glass body */}
+          <use href={`#${ids.fill}`} fill={`url(#${ids.body})`} />
+          <use ref={tintUseRef} href={`#${ids.fill}`} fill={`url(#${ids.tint})`} />
+        </svg>
+
+        {/* Interior: ambient diffusion seen THROUGH the lens (refracted at the curved rim) */}
+        <div
+          ref={interiorRef}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-0"
+          style={refractActive ? { filter: `url(#${ids.refract})` } : undefined}
+        >
+          {ambientActiveForMedia && (
+            <DynamicAmbientLighting
+              visuals={ambient.visuals}
+              hovered={hovered}
+              audio={{
+                bass: spectrum?.bass ?? 0,
+                rms: spectrum?.amplitude ?? 0,
+                treble: spectrum?.treble ?? 0,
+                beat: spectrum?.beat ?? 0,
+                playing: isPlaying,
+              }}
+            />
+          )}
+        </div>
+        {optics.refraction.enabled && refractionMap && (
+          <svg aria-hidden width="0" height="0" className="absolute">
+            <filter
+              id={ids.refract}
+              x="0"
+              y="0"
+              width="1"
+              height="1"
+              primitiveUnits="objectBoundingBox"
+              colorInterpolationFilters="sRGB"
+            >
+              <feImage href={refractionMap} x="0" y="0" width="1" height="1" preserveAspectRatio="none" result="map" />
+              <feDisplacementMap
+                ref={displaceRef}
+                in="SourceGraphic"
+                in2="map"
+                scale={optics.refraction.scale / Math.max(40, targetOuterW)}
+                xChannelSelector="R"
+                yChannelSelector="G"
+              />
+            </filter>
+          </svg>
         )}
 
-        {/* Synchronized Dynamic Ambient Color Layer flowing continuously from edge to edge */}
-        {ambientActiveForMedia && (
-          <DynamicAmbientLighting
-            visuals={ambient.visuals}
-            hovered={hovered}
-            audio={{
-              bass: spectrum?.bass ?? 0,
-              rms: spectrum?.amplitude ?? 0,
-              treble: spectrum?.treble ?? 0,
-              beat: spectrum?.beat ?? 0,
-              playing: isPlaying,
-            }}
-          />
-        )}
-
-        {/* Embedded Three.js 3D Audio Visualizer */}
+        {/* Embedded Three.js 3D Audio Visualizer (Three.js stays restricted to this) */}
         <AudioVisualizer
           config={harmonizedLighting}
           adaptivePalette={adaptivePalette}
@@ -436,7 +1068,7 @@ export function DynamicIslandGlass({
           active={visualizerActive}
         />
 
-        {/* Dynamic Specular Reflection across full glass width */}
+        {/* Audio-reactive specular drift */}
         <GlassReflection
           frame={spectrum}
           isPlaying={isPlaying}
@@ -444,16 +1076,152 @@ export function DynamicIslandGlass({
           reactivityEnabled={lighting.audio_reactivity_enabled}
         />
 
-        {/* Subtle Inner Luminance */}
         <AudioReactiveGlow
           lighting={harmonizedLighting}
           frame={spectrum}
           isPlaying={isPlaying}
-          radius={isNotchSilhouette ? 0 : radius}
+          radius={0}
         />
 
-        {/* Foreground Content framed cleanly inside safe inner bounds while edges share full glass */}
+        {/* LAYERS 3–5 — inner optical shading, specular, curvature-aware edge lighting.
+            All read the same light axis, so the main body and both rounded ends light together. */}
+        <svg
+          ref={(el) => {
+            registerSvg(el);
+            opticsSvgRef.current = el;
+          }}
+          aria-hidden
+          viewBox={vb0}
+          className={`${svgLayer} z-[5]`}
+        >
+          <defs>
+            {/* Light-facing rim bright, side rims fall off, far rim catches a Fresnel reflection */}
+            <linearGradient id={ids.rim} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
+              {stop(0, optics.edge.color, optics.edge.litAlpha)}
+              {stop(0.3, optics.edge.color, optics.edge.falloffAlpha * 1.6)}
+              {stop(0.55, optics.edge.color, optics.edge.falloffAlpha)}
+              {stop(1, optics.edge.color, optics.edge.farAlpha)}
+            </linearGradient>
+            {/* Inner shadow pools on the side facing AWAY from the light */}
+            <linearGradient id={ids.shade} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
+              {stop(0, optics.innerShadow.color, optics.innerShadow.alpha * 0.15)}
+              {stop(0.5, optics.innerShadow.color, optics.innerShadow.alpha * 0.45)}
+              {stop(1, optics.innerShadow.color, optics.innerShadow.alpha)}
+            </linearGradient>
+            <radialGradient
+              id={ids.spec}
+              ref={specGradRef}
+              cx={optics.specular.cx}
+              cy={optics.specular.cy}
+              r="0.5"
+              gradientTransform={`translate(${optics.specular.cx} ${optics.specular.cy}) scale(${(optics.specular.rx * 2).toFixed(3)} ${(optics.specular.ry * 2).toFixed(3)}) translate(${-optics.specular.cx} ${-optics.specular.cy})`}
+            >
+              {stop(0, optics.specular.color, optics.specular.alpha)}
+              {stop(0.45, optics.specular.color, optics.specular.alpha * 0.32)}
+              {stop(1, optics.specular.color, 0)}
+            </radialGradient>
+            {optics.innerShadow.blur > 0 && (
+              <filter id={ids.soft} x="-10%" y="-10%" width="120%" height="120%">
+                <feGaussianBlur stdDeviation={optics.innerShadow.blur} />
+              </filter>
+            )}
+          </defs>
+          <g clipPath={`url(#${ids.clip})`}>
+            {/* Inner shadow (soft, curvature-following) */}
+            <use
+              ref={innerShadeUseRef}
+              href={`#${ids.fill}`}
+              fill="none"
+              stroke={`url(#${ids.shade})`}
+              strokeWidth={optics.innerShadow.width * 2}
+              filter={optics.innerShadow.blur > 0 ? `url(#${ids.soft})` : undefined}
+            />
+            {/* Subtle specular surface reflection + thin sheen band along the lit face */}
+            <use ref={specUseRef} href={`#${ids.fill}`} fill={`url(#${ids.spec})`} />
+            <use
+              ref={sheenUseRef}
+              href={`#${ids.fill}`}
+              fill="none"
+              stroke={optics.specular.color}
+              strokeOpacity={optics.specular.sheenAlpha}
+              strokeWidth={optics.edge.innerGlowWidth * 3}
+              filter={optics.innerShadow.blur > 0 ? `url(#${ids.soft})` : undefined}
+              style={{
+                transform: `translate(${(-lx * optics.edge.innerGlowWidth * 1.4).toFixed(2)}px, ${(-ly * optics.edge.innerGlowWidth * 1.4).toFixed(2)}px)`,
+                transition: paintTransition,
+              }}
+            />
+            <g ref={edgeGroupRef}>
+              {/* Inner edge highlight (soft glow just inside the rim) */}
+              {optics.edge.innerGlowAlpha > 0 && (
+                <use
+                  href={`#${ids.edge}`}
+                  fill="none"
+                  stroke={`url(#${ids.rim})`}
+                  strokeOpacity={optics.edge.innerGlowAlpha / Math.max(0.01, optics.edge.litAlpha)}
+                  strokeWidth={optics.edge.innerGlowWidth * 2}
+                  filter={optics.innerShadow.blur > 0 ? `url(#${ids.soft})` : undefined}
+                  style={{ transition: paintTransition }}
+                />
+              )}
+              {/* Chromatic dispersion fringes at the rim, offset along the light axis */}
+              {optics.dispersion.enabled && (
+                <>
+                  <use
+                    href={`#${ids.edge}`}
+                    fill="none"
+                    stroke="rgb(120, 200, 255)"
+                    strokeOpacity={optics.dispersion.alpha}
+                    strokeWidth={2.2}
+                    style={{ transform: `translate(${(lx * optics.dispersion.offset).toFixed(2)}px, ${(ly * optics.dispersion.offset).toFixed(2)}px)` }}
+                  />
+                  <use
+                    href={`#${ids.edge}`}
+                    fill="none"
+                    stroke="rgb(255, 176, 128)"
+                    strokeOpacity={optics.dispersion.alpha * 0.8}
+                    strokeWidth={2.2}
+                    style={{ transform: `translate(${(-lx * optics.dispersion.offset).toFixed(2)}px, ${(ly * optics.dispersion.offset).toFixed(2)}px)` }}
+                  />
+                </>
+              )}
+              {/* Outer edge reflection: hairline drawn on the contour, clipped to its inner half
+                  so it never bleeds a halo outside the silhouette. */}
+              <use
+                href={`#${ids.edge}`}
+                fill="none"
+                stroke={`url(#${ids.rim})`}
+                strokeWidth={2.3}
+                strokeLinejoin="round"
+              />
+              {/* Top-bezel rim closure: hidden when attached as Notch (opacity 0), fades in as it detaches */}
+              <path
+                ref={topEdgePathRef}
+                d={initialPaths.topEdgePath}
+                fill="none"
+                stroke={`url(#${ids.rim})`}
+                strokeWidth={2.3}
+                style={{ opacity: initialPaths.topEdgeOpacity }}
+              />
+            </g>
+          </g>
+        </svg>
+
+        {/* Specular reveal sweep (entrance only): a light band travelling across the forming glass */}
+        <svg ref={registerSvg} aria-hidden viewBox={vb0} className={`${svgLayer} z-[6]`}>
+          <defs>
+            <linearGradient id={`${ids.spec}-sweep`} ref={sweepGradRef} x1="0" y1="0" x2="1" y2="0.35">
+              <stop offset="0.3" stopColor={optics.specular.color} stopOpacity="0" />
+              <stop offset="0.5" stopColor={optics.specular.color} stopOpacity={isLight ? 0.75 : 0.42} />
+              <stop offset="0.7" stopColor={optics.specular.color} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <use ref={sweepUseRef} href={`#${ids.fill}`} fill={`url(#${ids.spec}-sweep)`} style={{ opacity: 0 }} />
+        </svg>
+
+        {/* LAYER 6 — foreground content, framed inside safe bounds */}
         <div
+          ref={contentRef}
           className="relative z-10 h-full w-full"
           style={
             isNotchSilhouette
@@ -464,26 +1232,6 @@ export function DynamicIslandGlass({
           {children}
         </div>
       </div>
-
-      {/* Continuous Liquid Glass Hairline Edge following left concave curve, bottom corners & right concave curve */}
-      {isNotchSilhouette && (
-        <svg
-          ref={edgeSvgRef}
-          aria-hidden
-          viewBox={`0 0 ${targetOuterW} ${height}`}
-          className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
-        >
-          <path
-            ref={edgePathRef}
-            d={buildNotchPaths(width, height, radius, NOTCH_EAR_PX).edgePath}
-            fill="none"
-            stroke={outerEdgeBorderColor}
-            strokeWidth="1.15"
-            strokeLinejoin="round"
-            style={{ transition: 'stroke 220ms ease' }}
-          />
-        </svg>
-      )}
     </div>
   );
 }

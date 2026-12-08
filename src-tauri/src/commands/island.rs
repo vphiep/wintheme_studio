@@ -197,3 +197,24 @@ pub async fn open_shelf_item(path: String, reveal: bool) -> AppResult<()> {
     let reveal = reveal || RISKY.contains(&ext.as_str());
     crate::platform::win32::Win32Platform::shell_open_path(&p, reveal)
 }
+
+/// Probe the desktop pixels around the island overlay so the shared LiquidGlassMaterial
+/// engine can adapt transparency, tint absorption and edge lighting to the real backdrop.
+#[tauri::command]
+pub async fn sample_island_backdrop(
+    app: AppHandle,
+) -> AppResult<crate::platform::backdrop_sampler::BackdropSample> {
+    use tauri::Manager;
+    let Some(win) = app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+    else {
+        return Ok(Default::default());
+    };
+    let pos = win.outer_position().map_err(|e| AppError::Internal(e.to_string()))?;
+    let size = win.outer_size().map_err(|e| AppError::Internal(e.to_string()))?;
+    let (x, y, w, h) = (pos.x, pos.y, size.width as i32, size.height as i32);
+    Ok(tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::backdrop_sampler::sample_around(x, y, w, h)
+    })
+    .await
+    .unwrap_or_default())
+}
