@@ -28,6 +28,8 @@ import {
   type SecondaryActivityItem,
 } from './IslandStateMachine';
 import { MinimalActivityPill } from './MinimalActivityPill';
+import { SMART_COMPACT_SIZE, SmartCompactContent } from './smart/SmartCompactContent';
+import { MUSIC_SIDE_HUD_EXTRA, computeSmartFootprint } from './smart/smartSettings';
 import { NotchCompactContent } from './NotchCompactContent';
 import type { NotchHubPage } from './notch/NotchChrome';
 import { IslandSystemHud } from './notch/IslandSystemHud';
@@ -206,6 +208,18 @@ interface DynamicIslandProps {
   onHoverChange?: (hovered: boolean) => void;
   /** Persist pinned-media changes; omitted = pinning unavailable on this surface. */
   onUpdatePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
+  /** Smart Island compacted the island to stay clear of the foreground app's UI. */
+  smartCompact?: boolean;
+  /** Resting footprint (DIPs, no hover/expanded growth), notch silhouette, user interaction. */
+  /** Smart Island hid the window natively (fullscreen app, our own player): no pointer-leave. */
+  smartAutoHidden?: boolean;
+  onSmartFootprintChange?: (
+    width: number,
+    height: number,
+    compactWidth: number,
+    notch: boolean,
+    interacting: boolean
+  ) => void;
 }
 
 /**
@@ -254,6 +268,9 @@ function DynamicIslandView({
   onTemporaryDismiss,
   onHoverChange,
   onUpdatePinnedMedia,
+  smartCompact = false,
+  smartAutoHidden = false,
+  onSmartFootprintChange,
 }: DynamicIslandProps) {
   const { reducedMotion } = useMotionEngine();
   const { formatTime, locale, t } = useI18n();
@@ -312,11 +329,11 @@ function DynamicIslandView({
   }, [hovered]);
   useEffect(() => {
     // Hidden natively: pointer-leave never arrives, so drop hover/press and transient popovers.
-    if (visibilityState === 'TEMPORARILY_HIDDEN' || visibilityState === 'DISMISSING') {
+    if (visibilityState === 'TEMPORARILY_HIDDEN' || visibilityState === 'DISMISSING' || smartAutoHidden) {
       setHovered(false);
       setPressed(false);
     }
-  }, [visibilityState]);
+  }, [visibilityState, smartAutoHidden]);
   // Page dock below the island (chevron + dock), replacing the dock that lived inside each view.
   const pageDock = normalizePageDock(state.config.page_dock);
   const [dockOpen, setDockOpen] = useState(false);
@@ -471,7 +488,16 @@ function DynamicIslandView({
   }, [state.mode, quickSettingsOpen, machine.activityState]);
 
   const inLightingStudio = machine.activityState === 'LIGHTING_STUDIO';
+  // Smart Island compact form: only for the resting island (compact / media), never while the
+  // user hovers it or has a panel open — then the full content is back.
+  const smartCompactActive =
+    smartCompact &&
+    !hovered &&
+    !inLightingStudio &&
+    !quickSettingsOpen &&
+    (state.mode === 'compact' || state.mode === 'media');
   const showMusicSideHuds =
+    !smartCompactActive &&
     !inLightingStudio &&
     state.mode === 'media' &&
     state.media.has_session &&
@@ -527,105 +553,108 @@ function DynamicIslandView({
   const hoverExpandedVisual =
     hovered && state.config.enable_hover_expansion !== false;
 
-  const dims = useMemo(() => {
-    if (inLightingStudio) {
-      return {
-        width: Math.max(400, expandedW - 20),
-        height: 224,
-        radius: configuredRadius,
-      };
-    }
-    if (state.mode === 'compact') {
-      if (silhouette === 'notch') {
+  const { natural: naturalDims, resting: restingDims } = useMemo(() => {
+    const build = (hoverExpandedVisual: boolean) => {
+      if (inLightingStudio) {
+        return {
+          width: Math.max(400, expandedW - 20),
+          height: 224,
+          radius: configuredRadius,
+        };
+      }
+      if (state.mode === 'compact') {
+        if (silhouette === 'notch') {
+          if (state.media.has_session) {
+            // Compact active media pill in Notch: artwork/poster + scrolling title/artist + timeline + transport.
+            return {
+              width: hoverExpandedVisual ? 408 : Math.max(376, idleW),
+              height: 52,
+              radius: 22,
+            };
+          }
+          return hoverExpandedVisual
+            ? {
+                width: Math.max(idleW + 160, 460),
+                height: Math.max(idleH, 40),
+                radius: 18,
+              }
+            : {
+                // Idle info strip: clock + date | camera | CPU / RAM / battery / network.
+                width: Math.max(440, idleW + 120),
+                height: Math.max(34, Math.round(idleH * 0.82)),
+                radius: 17,
+              };
+        }
         if (state.media.has_session) {
-          // Compact active media pill in Notch: artwork/poster + scrolling title/artist + timeline + transport.
-          return {
-            width: hoverExpandedVisual ? 408 : Math.max(376, idleW),
-            height: 52,
-            radius: 22,
-          };
+          return { width: 384, height: 56, radius: Math.min(configuredRadius, 28) };
         }
         return hoverExpandedVisual
           ? {
-              width: Math.max(idleW + 160, 460),
-              height: Math.max(idleH, 40),
-              radius: 18,
+              width: idleW + 32,
+              height: idleH + 4,
+              radius: Math.round((idleH + 4) / 2),
             }
           : {
-              // Idle info strip: clock + date | camera | CPU / RAM / battery / network.
-              width: Math.max(440, idleW + 120),
-              height: Math.max(34, Math.round(idleH * 0.82)),
-              radius: 17,
+              width: idleW,
+              height: idleH,
+              radius: Math.round(idleH / 2),
             };
       }
-      if (state.media.has_session) {
-        return { width: 384, height: 56, radius: Math.min(configuredRadius, 28) };
+      if (state.mode === 'expanded' || state.mode === 'interactive') {
+        if (activeHubTab === 'utilities') {
+          return { width: 404, height: 336, radius: Math.min(configuredRadius, 28) };
+        }
+        if (activeHubTab === 'todolist') {
+          return { width: 456, height: 222, radius: Math.min(configuredRadius, 26) };
+        }
+        if (activeHubTab === 'widgets') {
+          return { width: 520, height: 228, radius: Math.min(configuredRadius, 26) };
+        }
+        if (activeHubTab === 'clipboard') {
+          return { width: 520, height: 224, radius: Math.min(configuredRadius, 26) };
+        }
+        if (activeHubTab === 'audio_studio') {
+          return { width: 484, height: 218, radius: Math.min(configuredRadius, 26) };
+        }
+        if (activeHubTab === 'apps') {
+          return { width: 484, height: 236, radius: Math.min(configuredRadius, 26) };
+        }
+        return { width: expandedW, height: expandedH, radius: configuredRadius };
       }
-      return hoverExpandedVisual
-        ? {
-            width: idleW + 32,
-            height: idleH + 4,
-            radius: Math.round((idleH + 4) / 2),
-          }
-        : {
-            width: idleW,
-            height: idleH,
-            radius: Math.round(idleH / 2),
-          };
-    }
-    if (state.mode === 'expanded' || state.mode === 'interactive') {
-      if (activeHubTab === 'utilities') {
-        return { width: 404, height: 336, radius: Math.min(configuredRadius, 28) };
+      if (state.mode === 'notification') {
+        return {
+          width: Math.max(436, expandedW - 32),
+          height: 92,
+          radius: configuredRadius,
+        };
       }
-      if (activeHubTab === 'todolist') {
-        return { width: 456, height: 222, radius: Math.min(configuredRadius, 26) };
+      if (
+        silhouette === 'notch' &&
+        state.mode === 'media' &&
+        classification.type === 'music' &&
+        state.media.has_session &&
+        musicViewMode !== 'artwork_hero' &&
+        musicViewMode !== 'radial_studio' &&
+        musicViewMode !== 'vinyl_deck'
+      ) {
+        return lyricsOpen
+          ? { width: 640, height: 212, radius: 24 }
+          : { width: 448, height: 186, radius: 24 };
       }
-      if (activeHubTab === 'widgets') {
-        return { width: 520, height: 228, radius: Math.min(configuredRadius, 26) };
-      }
-      if (activeHubTab === 'clipboard') {
-        return { width: 520, height: 224, radius: Math.min(configuredRadius, 26) };
-      }
-      if (activeHubTab === 'audio_studio') {
-        return { width: 484, height: 218, radius: Math.min(configuredRadius, 26) };
-      }
-      if (activeHubTab === 'apps') {
-        return { width: 484, height: 236, radius: Math.min(configuredRadius, 26) };
-      }
-      return { width: expandedW, height: expandedH, radius: configuredRadius };
-    }
-    if (state.mode === 'notification') {
+      const base = resolveIslandCardDimensions(
+        state.mode,
+        classification.type,
+        state.media.has_session,
+        musicViewMode,
+        lyricsOpen
+      );
       return {
-        width: Math.max(436, expandedW - 32),
-        height: 92,
-        radius: configuredRadius,
+        ...base,
+        radius:
+          musicViewMode === 'artwork_hero' ? base.radius : Math.min(36, configuredRadius),
       };
-    }
-    if (
-      silhouette === 'notch' &&
-      state.mode === 'media' &&
-      classification.type === 'music' &&
-      state.media.has_session &&
-      musicViewMode !== 'artwork_hero' &&
-      musicViewMode !== 'radial_studio' &&
-      musicViewMode !== 'vinyl_deck'
-    ) {
-      return lyricsOpen
-        ? { width: 640, height: 212, radius: 24 }
-        : { width: 448, height: 186, radius: 24 };
-    }
-    const base = resolveIslandCardDimensions(
-      state.mode,
-      classification.type,
-      state.media.has_session,
-      musicViewMode,
-      lyricsOpen
-    );
-    return {
-      ...base,
-      radius:
-        musicViewMode === 'artwork_hero' ? base.radius : Math.min(36, configuredRadius),
     };
+    return { natural: build(hoverExpandedVisual), resting: build(false) };
   }, [
     inLightingStudio,
     expandedW,
@@ -642,6 +671,13 @@ function DynamicIslandView({
     musicViewMode,
     lyricsOpen,
   ]);
+
+  const dims = smartCompactActive
+    ? {
+        ...SMART_COMPACT_SIZE,
+        radius: silhouette === 'notch' ? 14 : SMART_COMPACT_SIZE.height / 2,
+      }
+    : naturalDims;
 
   // Compute full interactive footprint (including Brightness/Volume SideHUDs, Secondary Pills, and 36px Notch ears)
   const showPageDock =
@@ -680,7 +716,7 @@ function DynamicIslandView({
   }, []);
 
   const layoutBounds = useMemo(() => {
-    const sideHudExtra = showMusicSideHuds ? 166 * 2 + 48 : 0;
+    const sideHudExtra = showMusicSideHuds ? MUSIC_SIDE_HUD_EXTRA : 0;
     const notchEarExtra = silhouette === 'notch' ? 36 : 0;
     // Room each rail needs beyond the ears; the overlay's own side padding already covers part.
     const leftRail = dismissEnabled ? accessoryOffset + capsuleH + ACCESSORY_SHADOW : 0;
@@ -707,6 +743,55 @@ function DynamicIslandView({
   useEffect(() => {
     onLayoutBoundsChangeRef.current?.(layoutBounds.width, layoutBounds.height);
   }, [layoutBounds.width, layoutBounds.height]);
+
+  // ---- Smart Island input ---------------------------------------------------------------------
+  // The RESTING footprint (what the island covers when nobody touches it, never the compact form,
+  // so compacting cannot feed back into the decision) and whether the user is interacting:
+  // placement changes wait until hover / panels / transient states are over.
+  const onSmartFootprintChangeRef = useRef(onSmartFootprintChange);
+  onSmartFootprintChangeRef.current = onSmartFootprintChange;
+  // What Smart Island keeps clear, from the resting state only (independent of its own compact
+  // decision): the body, the music side HUDs or the activity capsules beside it.
+  const sideHudsAtRest =
+    !inLightingStudio &&
+    state.mode === 'media' &&
+    state.media.has_session &&
+    classification.type === 'music' &&
+    musicViewMode === 'artwork_hero';
+  const capsulesAtRest =
+    secondaryItems.length > 0 &&
+    !inLightingStudio &&
+    state.mode !== 'expanded' &&
+    state.mode !== 'interactive';
+  const smartFootprint = useMemo(
+    () =>
+      computeSmartFootprint({
+        restingWidth: restingDims.width,
+        restingHeight: restingDims.height,
+        notch: silhouette === 'notch',
+        sideHudsAtRest,
+        capsules: capsulesAtRest,
+        capsuleRailWidth: pillRailW,
+        capsuleGap: accessoryOffset,
+      }),
+    [restingDims.width, restingDims.height, silhouette, sideHudsAtRest, capsulesAtRest, pillRailW, accessoryOffset]
+  );
+  const smartInteracting =
+    hovered ||
+    pressed ||
+    quickSettingsOpen ||
+    inLightingStudio ||
+    (state.mode !== 'compact' && state.mode !== 'media') ||
+    visibilityState === 'DISMISSING';
+  useEffect(() => {
+    onSmartFootprintChangeRef.current?.(
+      smartFootprint.width,
+      smartFootprint.height,
+      smartFootprint.compactWidth,
+      silhouette === 'notch',
+      smartInteracting
+    );
+  }, [smartFootprint.width, smartFootprint.height, smartFootprint.compactWidth, silhouette, smartInteracting]);
 
   // Escape & Click-outside dismiss (closes Lighting Studio / Quick Settings first, otherwise collapses Expanded Island)
   useEffect(() => {
@@ -1287,7 +1372,26 @@ function DynamicIslandView({
                 </motion.div>
               )}
 
-              {!inLightingStudio && state.mode === 'compact' && (
+              {smartCompactActive && (
+                <motion.div
+                  key="smart-compact"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={fade}
+                  className="relative h-full w-full"
+                >
+                  <SmartCompactContent
+                    state={state}
+                    primary={activity.primary}
+                    clockText={clockText}
+                    accentHex={accentHex}
+                    timerHoldMs={timerSettings.completion_hold_ms}
+                  />
+                </motion.div>
+              )}
+
+              {!smartCompactActive && !inLightingStudio && state.mode === 'compact' && (
                 <motion.div
                   key={`compact-${silhouette}`}
                   initial={{ opacity: 0 }}
@@ -1351,7 +1455,7 @@ function DynamicIslandView({
                 </motion.div>
               )}
 
-              {!inLightingStudio && state.mode === 'media' && (
+              {!smartCompactActive && !inLightingStudio && state.mode === 'media' && (
                 <motion.div
                   key={`media-${classification.type}-${musicViewMode}`}
                   initial={{ opacity: 0, scale: 0.98 }}

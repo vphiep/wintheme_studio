@@ -84,7 +84,10 @@ fn apply_media_pin(config: &DynamicIslandConfig) -> bool {
 }
 
 impl IslandService {
-    pub fn new(initial_config: DynamicIslandConfig) -> Self {
+    pub fn new(mut initial_config: DynamicIslandConfig) -> Self {
+        crate::services::smart_island::profiles::normalize_profiles(
+            &mut initial_config.smart_positioning.app_profiles,
+        );
         let mut initial = DynamicIslandState::default();
         apply_media_pin(&initial_config);
         initial.config = initial_config;
@@ -208,8 +211,10 @@ impl IslandService {
         &self,
         app: &AppHandle,
         db: &Database,
-        config: DynamicIslandConfig,
+        mut config: DynamicIslandConfig,
     ) -> AppResult<DynamicIslandState> {
+        crate::services::smart_island::profiles::normalize_profiles(&mut config.smart_positioning.app_profiles);
+        let smart_active = crate::services::smart_island::is_active(&config);
         let pin_changed = apply_media_pin(&config);
         let next = {
             let mut guard = self.lock_state()?;
@@ -228,7 +233,7 @@ impl IslandService {
 
         // Drive the overlay window immediately so tray/button toggles have zero SQLite latency.
         if config.overlay_window_open && config.enabled {
-            if !config.respect_fullscreen {
+            if !config.respect_fullscreen && !smart_active {
                 let _ = IslandWindowManager::set_fullscreen_suppressed(app, false);
             }
             if !config.follow_active_monitor {
@@ -246,6 +251,7 @@ impl IslandService {
         }
 
         emit_island_state(app, &next);
+        crate::services::smart_island::notify(true);
 
         // Persist only the island section (read-modify-write under one lock, so a concurrent
         // lighting patch is never overwritten), then tell every window.
@@ -289,6 +295,11 @@ impl IslandService {
                     Some(idx),
                 );
             }
+        }
+
+        // Smart Island owns placement and fullscreen auto-hide while it is on.
+        if crate::services::smart_island::is_active(&config) {
+            return Ok(());
         }
 
         // Our own fullscreen player is in front: keep the island out of its way (the foreground

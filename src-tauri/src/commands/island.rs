@@ -466,3 +466,30 @@ pub async fn set_media_fullscreen(app: AppHandle, on: bool) -> AppResult<bool> {
 pub async fn island_restore_temporary(app: AppHandle) -> AppResult<bool> {
     IslandWindowManager::restore_temporary(&app, "manual")
 }
+
+/// Smart Island input from the overlay: its resting footprint (DIPs, without hover/expanded
+/// growth or the compact form), whether it renders as a notch, and whether the user is
+/// interacting with it (placement changes wait until that ends).
+#[tauri::command]
+pub async fn report_island_footprint(
+    width: f64,
+    height: f64,
+    compact_width: Option<f64>,
+    notch: bool,
+    interacting: bool,
+) -> AppResult<()> {
+    crate::services::smart_island::report_footprint(
+        width,
+        height,
+        compact_width.unwrap_or(0.0),
+        notch,
+        interacting,
+    );
+    Ok(())
+}
+
+/// Current Smart Island placement (and diagnostics when enabled in settings).
+#[tauri::command]
+pub async fn get_smart_island_status() -> AppResult<Option<crate::services::smart_island::runtime::SmartIslandStatus>> {
+    Ok(crate::services::smart_island::status())
+}

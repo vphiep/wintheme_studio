@@ -102,6 +102,9 @@ pub fn run() {
                 })
                 .ok();
 
+            // Smart Island: event-driven foreground observation + placement worker.
+            crate::services::smart_island::start(app.handle().clone());
+
             if workspace.island.enabled && workspace.island.overlay_window_open {
                 let _ = IslandWindowManager::open_or_update(
                     app.handle(),
@@ -165,6 +168,8 @@ pub fn run() {
             commands::island::island_restore_temporary,
             commands::island::set_media_fullscreen,
             commands::island::get_island_cursor_pos,
+            commands::island::report_island_footprint,
+            commands::island::get_smart_island_status,
             commands::desktop::set_system_volume,
             commands::desktop::set_system_mute,
             commands::desktop::set_system_brightness,
@@ -198,6 +203,7 @@ pub fn run() {
         if matches!(event, RunEvent::Exit) {
             WindowLifecycleManager::mark_exiting();
             crate::windows::hotkey_manager::GlobalHotkeyManager::shutdown();
+            crate::services::smart_island::shutdown();
             SystemTrayManager::shutdown();
         }
     });

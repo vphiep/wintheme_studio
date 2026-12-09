@@ -15,6 +15,7 @@ import type {
   LightingStudioConfig,
   LiquidGlassWorkspace,
   MediaSessionInfo,
+  SmartIslandStatus,
   SystemTelemetry,
 } from '../types/liquidGlass';
 
@@ -402,6 +403,23 @@ export const tauriClient = {
 
   /** Manual restore before the deadline; false when nothing was hidden. */
   islandRestoreTemporary: () => call<boolean>('island_restore_temporary', undefined, () => false),
+
+  /** Smart Island input: resting footprint (DIPs), notch silhouette, user interaction. */
+  reportIslandFootprint: (
+    width: number,
+    height: number,
+    compactWidth: number,
+    notch: boolean,
+    interacting: boolean
+  ) =>
+    call<void>(
+      'report_island_footprint',
+      { width, height, compactWidth, notch, interacting },
+      () => undefined
+    ),
+
+  getSmartIslandStatus: () =>
+    call<SmartIslandStatus | null>('get_smart_island_status', undefined, () => null),
 
   sampleIslandBackdrop: () =>
     call<{

@@ -119,10 +119,15 @@ impl Database {
                 |row| row.get(0),
             )
             .optional()?;
-        match json {
-            Some(raw) => Ok(serde_json::from_str(&raw)?),
-            None => Ok(LiquidGlassWorkspace::default()),
-        }
+        let mut workspace: LiquidGlassWorkspace = match json {
+            Some(raw) => serde_json::from_str(&raw)?,
+            None => LiquidGlassWorkspace::default(),
+        };
+        // Seed the Smart Island app-profile catalog (new built-ins reach existing users).
+        crate::services::smart_island::profiles::normalize_profiles(
+            &mut workspace.island.smart_positioning.app_profiles,
+        );
+        Ok(workspace)
     }
 
     fn write_workspace(conn: &Connection, workspace: &LiquidGlassWorkspace) -> AppResult<()> {

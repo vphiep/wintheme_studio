@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { motion } from 'framer-motion';
+import { motion, useAnimationControls } from 'framer-motion';
 import { GlobalMotionProvider } from '../../animations/motion-provider';
 import { AmbientColorProvider } from '../../design-system/ambient-color';
 import {
@@ -27,7 +27,11 @@ import {
   type IslandVisibilityState,
 } from '../dynamic-island/visibility/IslandVisibilityController';
 import type { EntranceStage } from '../../animations/entrance/entrance-presets';
-import type { IslandPinnedMediaSettings } from '../../types/liquidGlass';
+import type {
+  IslandPinnedMediaSettings,
+  SmartIslandPosition,
+  SmartPlacementEvent,
+} from '../../types/liquidGlass';
 import { isTauriRuntime } from '../../services/tauriClient';
 import {
   ISLAND_UNPARK_EVENT,
@@ -39,6 +43,8 @@ import {
 
 /** Emitted by the native side when a temporary dismiss ends (`island_window.rs`). */
 const ISLAND_TEMP_RESTORE_EVENT = 'island:temp-restore';
+/** Smart Island placement changes (`services/smart_island/runtime.rs`). */
+const SMART_PLACEMENT_EVENT = 'island:smart-placement';
 
 export function DynamicIslandOverlay() {
   const [islandState, setIslandState] = useState<DynamicIslandState | null>(null);
@@ -63,6 +69,21 @@ export function DynamicIslandOverlay() {
     force?: boolean;
   } | null>(null);
   const dismissExitNoncesRef = useRef<Set<number>>(new Set());
+
+  // ---- Smart Island placement: position comes from the native engine, Motion animates it -----
+  const [smartPosition, setSmartPosition] = useState<SmartIslandPosition>('default');
+  const smartMotion = useAnimationControls();
+  const smartHiddenRef = useRef(false);
+  const [smartAutoHidden, setSmartAutoHidden] = useState(false);
+  /** A placement event arrived: the initial status query (possibly older) must not override it. */
+  const smartEventSeenRef = useRef(false);
+  const reducedMotionRef = useRef(false);
+  const handleSmartFootprint = useCallback(
+    (width: number, height: number, compactWidth: number, notch: boolean, interacting: boolean) => {
+      void tauriClient.reportIslandFootprint(width, height, compactWidth, notch, interacting);
+    },
+    []
+  );
 
   // ---- Visibility dimension: ONE controller for the whole overlay ------------------------------
   const islandStateRef = useRef<DynamicIslandState | null>(null);
@@ -292,6 +313,44 @@ export function DynamicIslandOverlay() {
     let unlistenUnpark: (() => void) | undefined;
     let unlistenTempRestore: (() => void) | undefined;
 
+    let unlistenSmart: (() => void) | undefined;
+    void tauriClient.getSmartIslandStatus().then((status) => {
+      if (status && !smartEventSeenRef.current) {
+        setSmartPosition(status.position);
+        smartHiddenRef.current = status.visibility === 'auto_hidden';
+        setSmartAutoHidden(smartHiddenRef.current);
+      }
+    });
+    void listen<SmartPlacementEvent>(SMART_PLACEMENT_EVENT, (event) => {
+      const next = event.payload;
+      if (!next) return;
+      smartEventSeenRef.current = true;
+      const wasHidden = smartHiddenRef.current;
+      smartHiddenRef.current = next.visibility === 'auto_hidden';
+      setSmartAutoHidden(smartHiddenRef.current);
+      setSmartPosition(next.position);
+      if (reducedMotionRef.current || next.visibility !== 'visible') return;
+      if (wasHidden) {
+        // Back from an auto-hide (fullscreen ended, edge reveal): settle in from above.
+        smartMotion.set({ opacity: 0, y: -10, scale: 0.94 });
+        void smartMotion.start({
+          opacity: 1,
+          y: 0,
+          scale: 1,
+          transition: { type: 'spring', stiffness: 360, damping: 30, mass: 0.8 },
+        });
+      } else if (next.animate) {
+        // The OS window glides ~320 ms; the glass body breathes with it.
+        void smartMotion.start({
+          scale: [1, 0.965, 1],
+          y: [0, -1.5, 0],
+          transition: { duration: 0.34, ease: [0.22, 1, 0.36, 1] },
+        });
+      }
+    }).then((fn) => {
+      unlistenSmart = fn;
+    });
+
     // The native deadline (or the island hotkey) ended a temporary dismiss.
     void listen<{ reason?: string }>(ISLAND_TEMP_RESTORE_EVENT, (event) => {
       const reason = event.payload?.reason === 'manual' ? 'manual' : 'timeout';
@@ -385,8 +444,11 @@ export function DynamicIslandOverlay() {
       unlistenExitCancel?.();
       unlistenUnpark?.();
       unlistenTempRestore?.();
+      unlistenSmart?.();
     };
-  }, []);
+  }, [smartMotion]);
+
+  if (islandState) reducedMotionRef.current = islandState.telemetry.reduced_motion;
 
   if (!islandState) return null;
 
@@ -417,7 +479,7 @@ export function DynamicIslandOverlay() {
             }
             className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[40px] pb-[36px]"
           >
-            <div className="pointer-events-none">
+            <motion.div className="pointer-events-none" animate={smartMotion} initial={false}>
               <DynamicIsland
                 state={islandState}
                 lighting={lighting}
@@ -432,6 +494,9 @@ export function DynamicIslandOverlay() {
                 onTemporaryDismiss={handleTemporaryDismiss}
                 onHoverChange={handleHoverChange}
                 onUpdatePinnedMedia={handleUpdatePinnedMedia}
+                smartCompact={smartPosition === 'compact'}
+                smartAutoHidden={smartAutoHidden}
+                onSmartFootprintChange={handleSmartFootprint}
                 tone="adaptive"
                 isDesktopOverlay
                 dismissOnOutsideClick
@@ -489,7 +554,7 @@ export function DynamicIslandOverlay() {
               });
             }}
               />
-            </div>
+            </motion.div>
           </motion.div>
         </GlassEnvironmentProvider>
         </AmbientColorProvider>

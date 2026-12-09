@@ -56,6 +56,19 @@ pub const ISLAND_TEMP_RESTORE_EVENT: &str = "island:temp-restore";
 /// capture are unaffected. ONE authoritative restore deadline: every hide/restore bumps the
 /// generation, so a stale timer thread can never restore twice.
 static TEMP_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Smart Island position override: island centre as a fraction of the work-area width
+/// (`None` = the configured anchor). Written only by `services::smart_island`.
+static SMART_CENTER_FRAC: Mutex<Option<f64>> = Mutex::new(None);
+/// Logical-px x offset while gliding between placements (0 at rest).
+static GLIDE_OFFSET_X: Mutex<f64> = Mutex::new(0.0);
+static GLIDE_GENERATION: AtomicU32 = AtomicU32::new(0);
+/// Serialises "offset + window move" between a glide frame and a new placement, so a superseded
+/// glide can never write (and lay out) its offset after the new placement reset it.
+static GLIDE_LOCK: Mutex<()> = Mutex::new(());
+const GLIDE_DURATION: Duration = Duration::from_millis(320);
+/// Last config/mode the window was laid out with (the glide re-lays out every frame with it).
+static LAST_LAYOUT: Mutex<Option<(DynamicIslandConfig, DynamicIslandMode)>> = Mutex::new(None);
 static TEMP_HIDE_GENERATION: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, serde::Serialize)]
@@ -91,6 +104,10 @@ impl IslandWindowManager {
         if prev != next && config.enabled && config.overlay_window_open {
             Self::open_or_update(app, config, mode)?;
         }
+        if prev != next {
+            // The island is on another monitor now: Smart Island's decision was for the old one.
+            crate::services::smart_island::notify(true);
+        }
         Ok(())
     }
 
@@ -113,6 +130,93 @@ impl IslandWindowManager {
         } else if !PARKED.load(Ordering::SeqCst) && !TEMP_HIDDEN.load(Ordering::SeqCst) {
             let _ = existing.show();
         }
+        Ok(())
+    }
+
+    /// Stores the suppression flag without showing the window (the caller shows it, e.g. after
+    /// the overlay got the event that primes its restore entrance).
+    pub fn mark_fullscreen_suppressed(app: &AppHandle, suppressed: bool) {
+        FULLSCREEN_SUPPRESSED.store(suppressed, Ordering::Relaxed);
+        if suppressed {
+            if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                let _ = window.hide();
+            }
+        }
+    }
+
+    pub fn smart_center_frac() -> Option<f64> {
+        SMART_CENTER_FRAC.lock().ok().and_then(|g| *g)
+    }
+
+    /// Moves the island to a Smart Island placement. With `animate` the OS window glides there
+    /// (eased, ~320 ms) re-laying out every frame, so a size change mid-glide stays consistent.
+    pub fn set_smart_center(app: &AppHandle, frac: Option<f64>, animate: bool) -> AppResult<()> {
+        let frac = frac.map(|f| f.clamp(0.05, 0.95));
+        let _glide = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = match SMART_CENTER_FRAC.lock() {
+            Ok(mut g) => std::mem::replace(&mut *g, frac),
+            Err(_) => return Ok(()),
+        };
+        if prev == frac {
+            return Ok(());
+        }
+        let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+            return Ok(());
+        };
+        let Some((config, mode)) = LAST_LAYOUT.lock().ok().and_then(|g| g.clone()) else {
+            return Ok(());
+        };
+        let generation = GLIDE_GENERATION.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        // Where the island is drawn now (old centre plus any glide in flight) vs. the target.
+        if let Ok(mut g) = SMART_CENTER_FRAC.lock() {
+            *g = prev;
+        }
+        let (from_x, ..) = Self::compute_window_rect(app, &config, mode);
+        if let Ok(mut g) = SMART_CENTER_FRAC.lock() {
+            *g = frac;
+        }
+        if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
+            *g = 0.0;
+        }
+        let (to_x, y, w, h) = Self::compute_window_rect(app, &config, mode);
+        let start = from_x - to_x;
+        let visible = window.is_visible().unwrap_or(false);
+        if !animate || !visible || start.abs() < 1.0 {
+            return Self::reposition_window(&window, to_x, y, w, h);
+        }
+        if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
+            *g = start;
+        }
+        let app = app.clone();
+        std::thread::Builder::new()
+            .name("island-glide".into())
+            .spawn(move || {
+                let began = std::time::Instant::now();
+                loop {
+                    let _frame = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    if GLIDE_GENERATION.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    let t = (began.elapsed().as_secs_f64() / GLIDE_DURATION.as_secs_f64()).min(1.0);
+                    let eased = 1.0 - (1.0 - t).powi(3);
+                    if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
+                        *g = start * (1.0 - eased);
+                    }
+                    let layout = LAST_LAYOUT.lock().ok().and_then(|g| g.clone());
+                    if let (Some(win), Some((config, mode))) =
+                        (app.get_webview_window(DYNAMIC_ISLAND_LABEL), layout)
+                    {
+                        let (x, y, w, h) = Self::compute_window_rect(&app, &config, mode);
+                        let _ = Self::reposition_window(&win, x, y, w, h);
+                    }
+                    if t >= 1.0 {
+                        return;
+                    }
+                    drop(_frame);
+                    std::thread::sleep(Duration::from_millis(14));
+                }
+            })
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         Ok(())
     }
 
@@ -198,6 +302,9 @@ impl IslandWindowManager {
         config: &DynamicIslandConfig,
         mode: DynamicIslandMode,
     ) -> (f64, f64, f64, f64) {
+        if let Ok(mut g) = LAST_LAYOUT.lock() {
+            *g = Some((config.clone(), mode));
+        }
         let (mx, my, mw, mh) = Self::compute_logical_monitor_rect(app, config);
         let (content_w, content_h) = Self::resolved_content_size(mode);
         let popover_open = QUICK_POPOVER_OPEN.load(Ordering::Relaxed);
@@ -238,11 +345,16 @@ impl IslandWindowManager {
         let top_reserve = (config.top_offset_px.max(4) as f64) + OVERLAY_PAD_TOP;
         let win_h = (win_h + top_reserve).min((mh - 4.0).max(200.0));
 
-        let x = match config.anchor {
-            IslandHorizontalAnchor::Left => mx + 24.0,
-            IslandHorizontalAnchor::Center => mx + (mw - effective_w) / 2.0,
-            IslandHorizontalAnchor::Right => mx + mw - effective_w - 24.0,
+        let x = match Self::smart_center_frac() {
+            // Smart Island placement: centre at a fraction of the work area.
+            Some(frac) => mx + mw * frac - effective_w / 2.0,
+            None => match config.anchor {
+                IslandHorizontalAnchor::Left => mx + 24.0,
+                IslandHorizontalAnchor::Center => mx + (mw - effective_w) / 2.0,
+                IslandHorizontalAnchor::Right => mx + mw - effective_w - 24.0,
+            },
         };
+        let x = x + GLIDE_OFFSET_X.lock().map(|g| *g).unwrap_or(0.0);
         let win_x = (x - OVERLAY_PAD_X).max(mx).min(mx + mw - win_w);
         let win_y = my;
         (win_x, win_y, win_w, win_h)
@@ -486,6 +598,9 @@ impl IslandWindowManager {
             return Ok(false);
         }
         TEMP_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        // Re-evaluate the foreground window first: a fullscreen app that appeared during the
+        // dismiss keeps the island hidden, and it comes back where Smart Island wants it.
+        crate::services::smart_island::before_restore(app);
         // Tell the overlay first so it primes the restore entrance before the window shows.
         let _ = app.emit_to(
             DYNAMIC_ISLAND_LABEL,

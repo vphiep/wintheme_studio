@@ -57,6 +57,8 @@ export interface DynamicIslandConfig {
   timer_activity?: IslandTimerActivitySettings;
   pinned_media?: IslandPinnedMediaSettings;
   page_dock?: IslandPageDockSettings;
+  /** Smart Island: occlusion-aware positioning and fullscreen auto-hide. */
+  smart_positioning?: IslandSmartPositioning;
   follow_active_monitor?: boolean;
   global_hotkey_enabled?: boolean;
   global_hotkey_shortcut?: string;
@@ -307,4 +309,136 @@ export interface IslandPageDockSettings {
   show_quick_settings: boolean;
   show_collapse: boolean;
   open_by_default: boolean;
+}
+
+// ---- Smart Island (occlusion-aware positioning) -------------------------------------------------
+
+export type SmartFullscreenBehavior = 'auto_hide' | 'compact' | 'keep';
+export type SmartCollisionFallback = 'reposition' | 'compact' | 'auto_hide';
+export type SmartSensitivity = 'low' | 'medium' | 'high';
+export type SmartAppKind =
+  | 'browser'
+  | 'ide'
+  | 'design'
+  | 'music_player'
+  | 'video_player'
+  | 'game'
+  | 'generic';
+
+export interface SmartAppProfile {
+  id: string;
+  name: string;
+  kind: SmartAppKind;
+  process_names: string[];
+  enabled: boolean;
+  builtin: boolean;
+  fullscreen_behavior: SmartFullscreenBehavior | null;
+  collision_fallback: SmartCollisionFallback | null;
+}
+
+export interface SmartProtectedRegion {
+  id: string;
+  label: string;
+  process_name: string | null;
+  x_start: number;
+  x_end: number;
+  height_dip: number;
+  enabled: boolean;
+}
+
+export interface IslandSmartPositioning {
+  enabled: boolean;
+  occlusion_awareness: boolean;
+  use_ui_automation: boolean;
+  fullscreen_behavior: SmartFullscreenBehavior;
+  reveal_on_top_edge: boolean;
+  collision_fallback: SmartCollisionFallback;
+  prefer_center: boolean;
+  allow_left: boolean;
+  allow_right: boolean;
+  safe_spacing_dip: number;
+  sensitivity: SmartSensitivity;
+  debounce_ms: number;
+  restore_delay_ms: number;
+  debug_diagnostics: boolean;
+  app_profiles: SmartAppProfile[];
+  protected_regions: SmartProtectedRegion[];
+}
+
+export type SmartIslandPosition = 'default' | 'compact' | 'left' | 'right';
+export type SmartIslandVisibility = 'visible' | 'auto_hidden';
+
+/** `island:smart-placement` payload (native `SmartPlacementEvent`). */
+export interface SmartPlacementEvent {
+  position: SmartIslandPosition;
+  visibility: SmartIslandVisibility;
+  reason: string;
+  animate: boolean;
+}
+
+export interface SmartRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface SmartPlacementState {
+  position: SmartIslandPosition;
+  center_frac: number | null;
+  visibility: SmartIslandVisibility;
+}
+
+export interface SmartDecision {
+  placement: SmartPlacementState;
+  reason: string;
+}
+
+export interface SmartIslandDiagnostics {
+  evaluated_at: string;
+  eval_ms: number;
+  foreground_app: string;
+  window_title: string;
+  window_class_name: string;
+  window_state: string | null;
+  profile: string | null;
+  app_kind: SmartAppKind | null;
+  frame: SmartRect | null;
+  island_monitor: SmartRect | null;
+  work_area: SmartRect | null;
+  foreground_dpi: number;
+  island_scale: number;
+  band: SmartRect | null;
+  region_source: string;
+  regions: Array<{
+    rect: SmartRect;
+    importance: number;
+    interactivity: number;
+    persistence: number;
+    label: string;
+    source: string;
+  }>;
+  uia: {
+    cached: boolean;
+    nodes: number;
+    expansions: number;
+    elapsed_ms: number;
+    truncated: boolean;
+    elements: number;
+  } | null;
+  candidates: Array<{
+    candidate: { placement: SmartPlacementState; rect: SmartRect };
+    score: { score: number; obstructed: number; hits: number; worst: string | null };
+  }>;
+  thresholds: { enter: number; leave: number; severe: number } | null;
+  raw: SmartDecision | null;
+  applied: SmartDecision;
+  held: string | null;
+}
+
+export interface SmartIslandStatus {
+  position: SmartIslandPosition;
+  visibility: SmartIslandVisibility;
+  reason: string;
+  diagnostics: SmartIslandDiagnostics | null;
 }

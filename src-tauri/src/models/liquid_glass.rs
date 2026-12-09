@@ -109,6 +109,164 @@ pub struct DynamicIslandConfig {
     /// Page dock shown below the island behind a chevron (replaces the dock inside the island).
     #[serde(default)]
     pub page_dock: IslandPageDock,
+    /// Smart Island: occlusion-aware positioning and fullscreen auto-hide.
+    #[serde(default)]
+    pub smart_positioning: IslandSmartPositioning,
+}
+
+/// What the island does while a fullscreen app (video, game, presentation) covers its monitor.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartFullscreenBehavior {
+    #[default]
+    AutoHide,
+    Compact,
+    Keep,
+}
+
+/// What the island does when its default position obstructs important UI of the foreground app.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartCollisionFallback {
+    /// center -> compact -> left -> right -> auto-hide
+    #[default]
+    Reposition,
+    /// center -> compact (never moves sideways, never hides for a collision)
+    Compact,
+    /// center -> auto-hide
+    AutoHide,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartSensitivity {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+/// Broad category of a foreground app; selects its fallback protected-region template.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartAppKind {
+    Browser,
+    Ide,
+    Design,
+    MusicPlayer,
+    VideoPlayer,
+    Game,
+    #[default]
+    Generic,
+}
+
+/// An app profile: built-in ones are seeded from the catalog (`smart_island::profiles`) and can
+/// be edited (processes, overrides, enabled); custom ones extend the catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SmartAppProfile {
+    pub id: String,
+    pub name: String,
+    pub kind: SmartAppKind,
+    /// Executable names, case-insensitive, with or without `.exe`.
+    pub process_names: Vec<String>,
+    pub enabled: bool,
+    pub builtin: bool,
+    /// `None` = use the global setting.
+    pub fullscreen_behavior: Option<SmartFullscreenBehavior>,
+    pub collision_fallback: Option<SmartCollisionFallback>,
+}
+
+impl Default for SmartAppProfile {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            kind: SmartAppKind::Generic,
+            process_names: Vec::new(),
+            enabled: true,
+            builtin: false,
+            fullscreen_behavior: None,
+            collision_fallback: None,
+        }
+    }
+}
+
+/// A user-defined area the island must not cover, relative to the foreground window
+/// (x as a fraction of its width, height in DIPs from its top edge).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SmartProtectedRegion {
+    pub id: String,
+    pub label: String,
+    /// Limit to one executable (`None` = every app).
+    pub process_name: Option<String>,
+    pub x_start: f32,
+    pub x_end: f32,
+    pub height_dip: u32,
+    pub enabled: bool,
+}
+
+impl Default for SmartProtectedRegion {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            process_name: None,
+            x_start: 0.4,
+            x_end: 0.6,
+            height_dip: 48,
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IslandSmartPositioning {
+    pub enabled: bool,
+    /// Detect collisions with the foreground app's UI (otherwise only fullscreen handling runs).
+    pub occlusion_awareness: bool,
+    /// Query UI Automation for real control bounds (falls back to app-profile templates).
+    pub use_ui_automation: bool,
+    pub fullscreen_behavior: SmartFullscreenBehavior,
+    /// In fullscreen video, touching the top edge reveals the island in compact form.
+    pub reveal_on_top_edge: bool,
+    pub collision_fallback: SmartCollisionFallback,
+    pub prefer_center: bool,
+    pub allow_left: bool,
+    pub allow_right: bool,
+    /// Extra clearance kept around the island when testing collisions (DIPs).
+    pub safe_spacing_dip: u32,
+    pub sensitivity: SmartSensitivity,
+    pub debounce_ms: u32,
+    pub restore_delay_ms: u32,
+    pub debug_diagnostics: bool,
+    pub app_profiles: Vec<SmartAppProfile>,
+    pub protected_regions: Vec<SmartProtectedRegion>,
+}
+
+impl Default for IslandSmartPositioning {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            occlusion_awareness: true,
+            use_ui_automation: true,
+            fullscreen_behavior: SmartFullscreenBehavior::AutoHide,
+            reveal_on_top_edge: true,
+            collision_fallback: SmartCollisionFallback::Reposition,
+            prefer_center: true,
+            allow_left: true,
+            allow_right: true,
+            safe_spacing_dip: 8,
+            sensitivity: SmartSensitivity::Medium,
+            debounce_ms: 280,
+            restore_delay_ms: 650,
+            debug_diagnostics: false,
+            app_profiles: Vec::new(),
+            protected_regions: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -370,6 +528,7 @@ impl Default for DynamicIslandConfig {
             timer_activity: IslandTimerActivity::default(),
             pinned_media: IslandPinnedMedia::default(),
             page_dock: IslandPageDock::default(),
+            smart_positioning: IslandSmartPositioning::default(),
             follow_active_monitor: false,
             global_hotkey_enabled: true,
             global_hotkey_shortcut: default_hotkey_shortcut(),

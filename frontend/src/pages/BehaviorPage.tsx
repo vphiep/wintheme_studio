@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import { IslandInteractionPanel } from '../components/dynamic-island/IslandInteractionPanel';
+import { SmartIslandPanel } from '../components/dynamic-island/smart/SmartIslandPanel';
 import type { IslandHorizontalAnchor } from '../types/liquidGlass';
 import {
   StudioButton,
@@ -105,11 +106,17 @@ export function BehaviorPage() {
               />
               <StudioToggle
                 checked={cfg.respect_fullscreen}
+                // Smart Island owns fullscreen handling while it is on (see its Fullscreen section).
+                disabled={cfg.smart_positioning?.enabled !== false}
                 onChange={(checked) =>
                   void updateIslandConfig({ ...cfg, respect_fullscreen: checked })
                 }
                 label={t('dynamic-island:notch.respectFullscreen')}
-                description={t('dynamic-island:notch.respectFullscreenDesc')}
+                description={
+                  cfg.smart_positioning?.enabled !== false
+                    ? t('dynamic-island:smart.respectFullscreenManaged')
+                    : t('dynamic-island:notch.respectFullscreenDesc')
+                }
               />
             </div>
 
@@ -308,6 +315,9 @@ export function BehaviorPage() {
 
       {/* Temporary dismiss, persistent timer on the island, pinned media */}
       <IslandInteractionPanel config={cfg} onChange={(next) => void updateIslandConfig(next)} />
+
+      {/* Smart Island: occlusion-aware positioning, fullscreen behaviour, app profiles */}
+      <SmartIslandPanel config={cfg} onChange={(next) => void updateIslandConfig(next)} />
     </div>
   );
 }

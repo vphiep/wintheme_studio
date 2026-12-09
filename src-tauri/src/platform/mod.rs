@@ -10,5 +10,7 @@ pub mod startup;
 pub mod system_extras;
 pub mod system_status;
 pub mod telemetry;
+pub mod ui_automation;
 pub mod webview_power;
 pub mod win32;
+pub mod window_observer;
