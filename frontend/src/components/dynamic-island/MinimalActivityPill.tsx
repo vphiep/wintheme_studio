@@ -1,4 +1,5 @@
-import { Bell, Disc3, FolderOpen, Sparkles } from 'lucide-react';
+import { Bell, Disc3, FolderOpen, Hourglass, Pin, Sparkles } from 'lucide-react';
+import { IslandTimerPillLabel } from './activity/IslandTimerCompact';
 import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
@@ -13,6 +14,8 @@ interface MinimalActivityPillProps {
   accentHex: string;
   height?: number;
   isDesktopOverlay?: boolean;
+  /** Completion hold for the live timer capsule. */
+  timerHoldMs?: number;
   onActivate: (item: SecondaryActivityItem) => void;
 }
 
@@ -28,6 +31,7 @@ export function MinimalActivityPill({
   accentHex,
   height = 40,
   isDesktopOverlay = false,
+  timerHoldMs = 10_000,
   onActivate,
 }: MinimalActivityPillProps) {
   const { getSpring, reducedMotion } = useMotionEngine();
@@ -52,6 +56,8 @@ export function MinimalActivityPill({
       ? Sparkles
       : item.kind === 'shelf'
       ? FolderOpen
+      : item.kind === 'timer'
+      ? Hourglass
       : Disc3;
 
   return (
@@ -90,6 +96,12 @@ export function MinimalActivityPill({
           animationDuration: '8s',
         }}
       />
+      {item.kind === 'timer' && <IslandTimerPillLabel completionHoldMs={timerHoldMs} />}
+      {item.pinned && (
+        <span className="absolute right-1 top-1 z-10 flex h-3 w-3 items-center justify-center rounded-full bg-white/85 text-slate-900">
+          <Pin className="h-2 w-2 fill-current" />
+        </span>
+      )}
       {(item.kind === 'notification' || item.kind === 'shelf' || item.kind === 'lighting') && (
         <span className="relative z-10 font-tabular text-[10px] font-semibold">
           {item.label}

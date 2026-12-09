@@ -53,6 +53,10 @@ export interface DynamicIslandConfig {
   glass_material?: import('../design-system/liquid-glass/LiquidGlassOptics').IslandGlassMaterialSettings;
   /** Entrance animation for Notch / Dynamic Island creation. */
   entrance_animation?: import('../animations/entrance/entrance-presets').EntranceAnimationSettings;
+  temporary_dismiss?: IslandTemporaryDismissSettings;
+  timer_activity?: IslandTimerActivitySettings;
+  pinned_media?: IslandPinnedMediaSettings;
+  page_dock?: IslandPageDockSettings;
   follow_active_monitor?: boolean;
   global_hotkey_enabled?: boolean;
   global_hotkey_shortcut?: string;
@@ -141,6 +145,8 @@ export interface MediaSessionInfo {
   sessions?: MediaSessionSummary[];
   selected_session_id?: string | null;
   browser_context?: BrowserMediaContext | null;
+  /** undefined/null = nothing pinned; false = the pinned session disappeared. */
+  pinned_session_available?: boolean | null;
 }
 
 export interface AudioSpectrumFrame {
@@ -262,4 +268,43 @@ export interface LiquidGlassWorkspace {
   adaptive_wallpaper_tint: boolean;
   island: DynamicIslandConfig;
   lighting: LightingStudioConfig;
+}
+
+export interface IslandTemporaryDismissSettings {
+  enabled: boolean;
+  duration_ms: number;
+  /** Entrance preset used to restore; '' = the configured entrance. */
+  restore_preset: string;
+}
+
+export interface IslandTimerActivitySettings {
+  show_on_island: boolean;
+  compact_style: 'digits' | 'ring';
+  completion_hold_ms: number;
+  completion_notification: boolean;
+  completion_chime: boolean;
+}
+
+export interface IslandMediaPin {
+  session_id: string;
+  source_app_id: string;
+  provider: string;
+  title: string;
+  artist: string;
+  pinned_at_ms: number;
+}
+
+export interface IslandPinnedMediaSettings {
+  pin_activity_enabled: boolean;
+  always_visible: boolean;
+  pin: IslandMediaPin | null;
+}
+
+export interface IslandPageDockSettings {
+  enabled: boolean;
+  /** NotchHubPage ids in display order. */
+  items: string[];
+  show_quick_settings: boolean;
+  show_collapse: boolean;
+  open_by_default: boolean;
 }

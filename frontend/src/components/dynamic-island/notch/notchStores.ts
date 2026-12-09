@@ -169,6 +169,9 @@ interface TimerSnapshot {
   pausedRemainingMs: number;
   stopwatchStartedAt: number | null;
   stopwatchAccumulatedMs: number;
+  /** How the last countdown ended (COMPLETED / CANCELLED status); cleared when a new one starts. */
+  outcome: 'completed' | 'cancelled' | null;
+  outcomeAt: number | null;
 }
 
 const DEFAULT_TIMER: TimerSnapshot = {
@@ -177,13 +180,17 @@ const DEFAULT_TIMER: TimerSnapshot = {
   pausedRemainingMs: 5 * 60_000,
   stopwatchStartedAt: null,
   stopwatchAccumulatedMs: 0,
+  outcome: null,
+  outcomeAt: null,
 };
 
 function loadTimer(): TimerSnapshot {
   try {
     const t = { ...DEFAULT_TIMER, ...(JSON.parse(window.localStorage.getItem(TIMER_KEY) ?? '{}') as Partial<TimerSnapshot>) };
-    // A timer that expired while the app was closed is finished.
+    // A timer that expired while the app was closed is finished (recorded, not silently reset).
     if (t.endsAt !== null && t.endsAt <= Date.now()) {
+      t.outcome = 'completed';
+      t.outcomeAt = t.endsAt;
       t.endsAt = null;
       t.pausedRemainingMs = t.presetMin * 60_000;
     }
@@ -198,6 +205,8 @@ interface TimerState extends TimerSnapshot {
   toggleTimer: () => void;
   resetTimer: () => void;
   finishTimer: () => void;
+  /** Clears the COMPLETED / CANCELLED indicator. */
+  acknowledgeTimer: () => void;
   toggleStopwatch: () => void;
   resetStopwatch: () => void;
 }
@@ -212,6 +221,8 @@ export const useNotchTimers = create<TimerState>((set, get) => {
       pausedRemainingMs: s.pausedRemainingMs,
       stopwatchStartedAt: s.stopwatchStartedAt,
       stopwatchAccumulatedMs: s.stopwatchAccumulatedMs,
+      outcome: s.outcome,
+      outcomeAt: s.outcomeAt,
     };
     try {
       window.localStorage.setItem(TIMER_KEY, JSON.stringify(snap));
@@ -224,7 +235,11 @@ export const useNotchTimers = create<TimerState>((set, get) => {
     stepPreset: (deltaMin) => {
       const s = get();
       const presetMin = Math.max(1, Math.min(120, s.presetMin + deltaMin));
-      commit(s.endsAt === null ? { presetMin, pausedRemainingMs: presetMin * 60_000 } : { presetMin });
+      commit(
+        s.endsAt === null
+          ? { presetMin, pausedRemainingMs: presetMin * 60_000, outcome: null, outcomeAt: null }
+          : { presetMin }
+      );
     },
     toggleTimer: () => {
       const s = get();
@@ -232,11 +247,31 @@ export const useNotchTimers = create<TimerState>((set, get) => {
         commit({ endsAt: null, pausedRemainingMs: Math.max(0, s.endsAt - Date.now()) });
       } else {
         const remaining = s.pausedRemainingMs > 0 ? s.pausedRemainingMs : s.presetMin * 60_000;
-        commit({ endsAt: Date.now() + remaining, pausedRemainingMs: remaining });
+        commit({ endsAt: Date.now() + remaining, pausedRemainingMs: remaining, outcome: null, outcomeAt: null });
       }
     },
-    resetTimer: () => commit({ endsAt: null, pausedRemainingMs: get().presetMin * 60_000 }),
-    finishTimer: () => commit({ endsAt: null, pausedRemainingMs: 0 }),
+    resetTimer: () => {
+      const s = get();
+      const full = s.presetMin * 60_000;
+      // Resetting a running / part-run countdown cancels it; resetting an idle one is a no-op.
+      const wasActive = s.endsAt !== null || (s.pausedRemainingMs > 0 && s.pausedRemainingMs < full);
+      commit({
+        endsAt: null,
+        pausedRemainingMs: full,
+        outcome: wasActive ? 'cancelled' : null,
+        outcomeAt: wasActive ? Date.now() : null,
+      });
+    },
+    finishTimer: () =>
+      commit({ endsAt: null, pausedRemainingMs: 0, outcome: 'completed', outcomeAt: Date.now() }),
+    acknowledgeTimer: () => {
+      const s = get();
+      commit({
+        outcome: null,
+        outcomeAt: null,
+        pausedRemainingMs: s.endsAt === null && s.pausedRemainingMs === 0 ? s.presetMin * 60_000 : s.pausedRemainingMs,
+      });
+    },
     toggleStopwatch: () => {
       const s = get();
       if (s.stopwatchStartedAt !== null) {
@@ -312,6 +347,20 @@ export interface NotchAlarmTexts {
 
 let servicesStarted = false;
 
+/** Completion behaviour from `config.timer_activity` (set by the overlay). */
+const timerCompletionPrefs = { chime: true, notification: true };
+export function setTimerCompletionPrefs(prefs: { chime: boolean; notification: boolean }) {
+  timerCompletionPrefs.chime = prefs.chime;
+  timerCompletionPrefs.notification = prefs.notification;
+}
+
+const timerCompletionListeners = new Set<() => void>();
+/** Called once per countdown completion (from the single background checker). */
+export function onTimerCompleted(fn: () => void): () => void {
+  timerCompletionListeners.add(fn);
+  return () => timerCompletionListeners.delete(fn);
+}
+
 /**
  * Starts the clipboard listener and the timer / sleep alarm checker. Idempotent.
  * `getTexts` is read lazily so alarms use the current language.
@@ -337,9 +386,12 @@ export function startNotchServices(getTexts: () => NotchAlarmTexts, chime: (freq
     const timer = useNotchTimers.getState();
     if (timer.endsAt !== null && timer.endsAt <= now) {
       timer.finishTimer();
-      chime(784);
-      const texts = getTexts();
-      notify(texts.timerTitle, texts.timerBody);
+      if (timerCompletionPrefs.chime) chime(784);
+      if (timerCompletionPrefs.notification) {
+        const texts = getTexts();
+        notify(texts.timerTitle, texts.timerBody);
+      }
+      for (const fn of [...timerCompletionListeners]) fn();
     }
 
     // Bedtime reminder & wake alarm (once per day each).

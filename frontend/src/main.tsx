@@ -20,6 +20,12 @@ const Root =
           default: m.DynamicIslandOverlay,
         }))
       )
+    : windowMode === 'media-fullscreen'
+    ? lazy(() =>
+        import('./components/media-fullscreen/MediaFullscreenRoot').then((m) => ({
+          default: m.MediaFullscreenRoot,
+        }))
+      )
     : windowMode === 'screen-light'
     ? lazy(() =>
         import('./components/screen-light/ScreenLightRoot').then((m) => ({

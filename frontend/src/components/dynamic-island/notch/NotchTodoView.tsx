@@ -3,7 +3,6 @@ import { Check, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import type { AudioSpectrumFrame, DynamicIslandState } from '../../../types/liquidGlass';
 import { type NotchHubPage } from './NotchChrome';
-import { NotchIconNavBar } from './NotchIconNavBar';
 import { useNotchTodos } from './useNotchTodos';
 
 interface NotchTodoViewProps {
@@ -25,11 +24,6 @@ interface NotchTodoViewProps {
  * - Floating glass bottom pill dock
  */
 export function NotchTodoView({
-  accentHex,
-  activePage,
-  onSelectPage,
-  onToggleQuickSettings,
-  onCollapse,
   onActivity,
 }: NotchTodoViewProps) {
   const { locale, t } = useI18n();
@@ -228,16 +222,6 @@ export function NotchTodoView({
         )}
       </div>
 
-      {/* Bottom Floating Pill Dock */}
-      <NotchIconNavBar
-        variant="dock"
-        activePage={activePage}
-        onSelectPage={onSelectPage}
-        onOpenQuickSettings={onToggleQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

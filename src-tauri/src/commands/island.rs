@@ -447,3 +447,22 @@ pub async fn get_island_cursor_pos(app: AppHandle) -> AppResult<Option<(f64, f64
         Ok(None)
     }
 }
+
+/// Temporary dismiss: hide the overlay for `duration_ms` (called after the exit animation).
+/// Background services keep running; a single authoritative deadline restores it.
+#[tauri::command]
+pub async fn island_hide_temporarily(app: AppHandle, duration_ms: u32) -> AppResult<u32> {
+    IslandWindowManager::hide_temporarily(&app, duration_ms)
+}
+
+/// Opens or closes the fullscreen music player ("Pin full screen"). Returns the new state.
+#[tauri::command]
+pub async fn set_media_fullscreen(app: AppHandle, on: bool) -> AppResult<bool> {
+    crate::windows::media_fullscreen::set_open(&app, on)
+}
+
+/// Manual restore before the deadline (cancels it). Returns false when nothing was hidden.
+#[tauri::command]
+pub async fn island_restore_temporary(app: AppHandle) -> AppResult<bool> {
+    IslandWindowManager::restore_temporary(&app, "manual")
+}

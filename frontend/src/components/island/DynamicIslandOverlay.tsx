@@ -20,6 +20,15 @@ import type {
 import type { CurrentAppearanceSnapshot } from '../../types/settings';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
 import { NotchServices } from '../dynamic-island/notch/NotchServices';
+import { onTimerCompleted, setTimerCompletionPrefs } from '../dynamic-island/notch/notchStores';
+import { normalizeTimerActivity } from '../dynamic-island/activity/islandActivityCoordinator';
+import {
+  IslandVisibilityController,
+  type IslandVisibilityState,
+} from '../dynamic-island/visibility/IslandVisibilityController';
+import type { EntranceStage } from '../../animations/entrance/entrance-presets';
+import type { IslandPinnedMediaSettings } from '../../types/liquidGlass';
+import { isTauriRuntime } from '../../services/tauriClient';
 import {
   ISLAND_UNPARK_EVENT,
   ISLAND_EXIT_CANCEL_EVENT,
@@ -27,6 +36,9 @@ import {
   ISLAND_REPLAY_ENTRANCE_EVENT,
   type EntrancePresetId,
 } from '../../animations/entrance/entrance-presets';
+
+/** Emitted by the native side when a temporary dismiss ends (`island_window.rs`). */
+const ISLAND_TEMP_RESTORE_EVENT = 'island:temp-restore';
 
 export function DynamicIslandOverlay() {
   const [islandState, setIslandState] = useState<DynamicIslandState | null>(null);
@@ -40,9 +52,87 @@ export function DynamicIslandOverlay() {
     preset?: EntrancePresetId | null;
     surface?: 'notch' | 'dynamic_island' | null;
     reveal?: boolean;
+    force?: boolean;
   }>({ nonce: 0 });
   // Exit requested by the backend before it closes this window; `generation` identifies the request.
-  const [exitRequest, setExitRequest] = useState<{ nonce: number; generation: number } | null>(null);
+  // Temporary-dismiss exits reuse the same channel (generation -1, tracked in dismissExitNonces).
+  const [exitRequest, setExitRequest] = useState<{
+    nonce: number;
+    generation: number;
+    preset?: EntrancePresetId | null;
+    force?: boolean;
+  } | null>(null);
+  const dismissExitNoncesRef = useRef<Set<number>>(new Set());
+
+  // ---- Visibility dimension: ONE controller for the whole overlay ------------------------------
+  const islandStateRef = useRef<DynamicIslandState | null>(null);
+  islandStateRef.current = islandState;
+  const restorePreset = (): EntrancePresetId | null => {
+    const p = islandStateRef.current?.config.temporary_dismiss?.restore_preset ?? '';
+    return p ? (p as EntrancePresetId) : null;
+  };
+  const [visibilityState, setVisibilityState] = useState<IslandVisibilityState>('VISIBLE');
+  const visibilityRef = useRef<IslandVisibilityController | null>(null);
+  if (!visibilityRef.current) {
+    visibilityRef.current = new IslandVisibilityController({
+      playExit: () =>
+        setExitRequest((prev) => {
+          const nonce = (prev?.nonce ?? 0) + 1;
+          dismissExitNoncesRef.current.add(nonce);
+          return { nonce, generation: -1, preset: restorePreset(), force: true };
+        }),
+      hideWindow: async (ms) => {
+        if (!isTauriRuntime()) return false; // browser preview: the controller keeps the deadline
+        const generation = await tauriClient.islandHideTemporarily(ms);
+        return generation > 0;
+      },
+      requestNativeRestore: () => tauriClient.islandRestoreTemporary(),
+      playRestore: () =>
+        setEntranceReplay((prev) => ({
+          nonce: prev.nonce + 1,
+          preset: restorePreset(),
+          surface: null,
+          reveal: true,
+          force: true,
+        })),
+    });
+  }
+  const visibility = visibilityRef.current;
+  useEffect(() => visibility.subscribe(setVisibilityState), [visibility]);
+
+  // Background activity that must not wait out the dismiss: a finished timer restores early.
+  useEffect(
+    () =>
+      onTimerCompleted(() => {
+        if (visibility.isAway) visibility.restore('activity');
+      }),
+    [visibility]
+  );
+
+  const timerPrefs = normalizeTimerActivity(islandState?.config.timer_activity);
+  useEffect(() => {
+    setTimerCompletionPrefs({
+      chime: timerPrefs.completion_chime,
+      notification: timerPrefs.completion_notification,
+    });
+  }, [timerPrefs.completion_chime, timerPrefs.completion_notification]);
+
+  const handleEntranceStage = useCallback(
+    (stage: EntranceStage) => {
+      if (stage === 'COMPLETE') visibility.restoreFinished();
+    },
+    [visibility]
+  );
+  const handleTemporaryDismiss = useCallback(() => {
+    const ms = islandStateRef.current?.config.temporary_dismiss?.duration_ms ?? 15_000;
+    visibility.dismiss(ms);
+  }, [visibility]);
+  const handleHoverChange = useCallback((h: boolean) => visibility.setHovered(h), [visibility]);
+  const handleUpdatePinnedMedia = useCallback((next: IslandPinnedMediaSettings) => {
+    const cfg = islandStateRef.current?.config;
+    if (!cfg) return;
+    void tauriClient.updateIslandConfig({ ...cfg, pinned_media: next }).then(setIslandState);
+  }, []);
   const exitGenerationRef = useRef<Map<number, number>>(new Map());
   const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const lastPopoverRef = useRef<boolean | null>(null);
@@ -101,6 +191,10 @@ export function DynamicIslandOverlay() {
   }, []);
 
   const handleExitComplete = useCallback((nonce: number) => {
+    if (dismissExitNoncesRef.current.delete(nonce)) {
+      visibilityRef.current?.exitFinished();
+      return;
+    }
     const generation = exitGenerationRef.current.get(nonce);
     exitGenerationRef.current.delete(nonce);
     if (generation !== undefined) void tauriClient.finishIslandExit(generation);
@@ -196,10 +290,21 @@ export function DynamicIslandOverlay() {
     let unlistenExit: (() => void) | undefined;
     let unlistenExitCancel: (() => void) | undefined;
     let unlistenUnpark: (() => void) | undefined;
+    let unlistenTempRestore: (() => void) | undefined;
+
+    // The native deadline (or the island hotkey) ended a temporary dismiss.
+    void listen<{ reason?: string }>(ISLAND_TEMP_RESTORE_EVENT, (event) => {
+      const reason = event.payload?.reason === 'manual' ? 'manual' : 'timeout';
+      visibilityRef.current?.restore(reason, { fromNative: true });
+    }).then((fn) => {
+      unlistenTempRestore = fn;
+    });
 
     // The backend kept this window hidden + asleep after the exit and now shows it again.
     void listen(ISLAND_UNPARK_EVENT, () => {
       exitGenerationRef.current.clear();
+      dismissExitNoncesRef.current.clear();
+      visibilityRef.current?.reset();
       setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null, reveal: true }));
     }).then((fn) => {
       unlistenUnpark = fn;
@@ -208,6 +313,8 @@ export function DynamicIslandOverlay() {
     // Hiding: play the entrance backwards, then tell the backend it may close the window.
     void listen<{ generation: number }>(ISLAND_EXIT_EVENT, (event) => {
       const generation = event.payload?.generation ?? 0;
+      dismissExitNoncesRef.current.clear();
+      visibilityRef.current?.reset(); // the app closes the island: any temporary dismiss is over
       setExitRequest((prev) => {
         const nonce = (prev?.nonce ?? 0) + 1;
         exitGenerationRef.current.set(nonce, generation);
@@ -277,6 +384,7 @@ export function DynamicIslandOverlay() {
       unlistenExit?.();
       unlistenExitCancel?.();
       unlistenUnpark?.();
+      unlistenTempRestore?.();
     };
   }, []);
 
@@ -319,6 +427,11 @@ export function DynamicIslandOverlay() {
                 entranceReplay={entranceReplay}
                 exitRequest={exitRequest}
                 onExitComplete={handleExitComplete}
+                onEntranceStage={handleEntranceStage}
+                visibilityState={visibilityState}
+                onTemporaryDismiss={handleTemporaryDismiss}
+                onHoverChange={handleHoverChange}
+                onUpdatePinnedMedia={handleUpdatePinnedMedia}
                 tone="adaptive"
                 isDesktopOverlay
                 dismissOnOutsideClick

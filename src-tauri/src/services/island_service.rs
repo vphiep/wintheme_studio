@@ -10,7 +10,10 @@ use crate::models::liquid_glass::{
     DynamicIslandConfig, DynamicIslandMode, DynamicIslandState, IslandNotification,
     MediaSessionInfo,
 };
-use crate::platform::media_session::{set_browser_media_context, set_selected_session_id, MediaSessionPlatform};
+use crate::platform::media_session::{
+    get_pinned_target, set_browser_media_context, set_pinned_target, set_selected_session_id,
+    MediaSessionPlatform,
+};
 use crate::models::liquid_glass::BrowserMediaContext;
 use crate::platform::telemetry::TelemetryPlatform;
 use crate::storage::database::Database;
@@ -53,6 +56,7 @@ fn apply_dismiss_notification(guard: &mut DynamicIslandState, notification_id: O
         guard.mode = if guard.media.has_session
             && guard.media.is_playing
             && guard.config.auto_activity_switching
+            && guard.media.pinned_session_available != Some(false)
         {
             DynamicIslandMode::Media
         } else {
@@ -61,9 +65,28 @@ fn apply_dismiss_notification(guard: &mut DynamicIslandState, notification_id: O
     }
 }
 
+/// Mirrors the persisted pin into the media-session selector. Returns true when it changed.
+fn apply_media_pin(config: &DynamicIslandConfig) -> bool {
+    let next = if config.pinned_media.pin_activity_enabled {
+        config
+            .pinned_media
+            .pin
+            .as_ref()
+            .map(|p| (p.session_id.clone(), p.source_app_id.clone()))
+    } else {
+        None
+    };
+    if get_pinned_target() == next {
+        return false;
+    }
+    set_pinned_target(next);
+    true
+}
+
 impl IslandService {
     pub fn new(initial_config: DynamicIslandConfig) -> Self {
         let mut initial = DynamicIslandState::default();
+        apply_media_pin(&initial_config);
         initial.config = initial_config;
         initial.telemetry = TelemetryPlatform::sample_telemetry();
         Self {
@@ -108,6 +131,7 @@ impl IslandService {
                     || guard.media.can_repeat != gsmtc.can_repeat
                     || guard.media.sessions != gsmtc.sessions
                     || guard.media.browser_context != gsmtc.browser_context
+                    || guard.media.pinned_session_available != gsmtc.pinned_session_available
                     || (guard.media.playback_rate - gsmtc.playback_rate).abs() > 0.01
                     || (guard.media.duration_precise_seconds - gsmtc.duration_precise_seconds).abs() > 0.5;
 
@@ -122,9 +146,12 @@ impl IslandService {
 
                 if metadata_changed || timeline_drifted {
                     guard.media = gsmtc;
+                    // A pinned session that disappeared is never replaced by auto-expanding another
+                    // app's player; the island shows the pinned-unavailable state instead.
                     if guard.media.is_playing
                         && guard.config.auto_activity_switching
                         && guard.mode == DynamicIslandMode::Compact
+                        && guard.media.pinned_session_available != Some(false)
                     {
                         guard.mode = DynamicIslandMode::Media;
                     }
@@ -183,9 +210,19 @@ impl IslandService {
         db: &Database,
         config: DynamicIslandConfig,
     ) -> AppResult<DynamicIslandState> {
+        let pin_changed = apply_media_pin(&config);
         let next = {
             let mut guard = self.lock_state()?;
             guard.config = config.clone();
+            if pin_changed {
+                // Re-select immediately so the pinned session (or its absence) shows at once.
+                let gsmtc = MediaSessionPlatform::read_active_session();
+                if gsmtc.has_session || gsmtc.pinned_session_available.is_some() {
+                    guard.media = gsmtc;
+                } else {
+                    guard.media.pinned_session_available = None;
+                }
+            }
             guard.clone()
         };
 
@@ -254,6 +291,12 @@ impl IslandService {
             }
         }
 
+        // Our own fullscreen player is in front: keep the island out of its way (the foreground
+        // check below ignores our own windows, so say it explicitly). Once the user switches to
+        // another app the player is behind it and the island comes back.
+        if crate::windows::media_fullscreen::is_in_front(app) {
+            return IslandWindowManager::set_fullscreen_suppressed(app, true);
+        }
         if !active || !config.respect_fullscreen {
             return IslandWindowManager::set_fullscreen_suppressed(app, false);
         }

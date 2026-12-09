@@ -4,7 +4,7 @@ import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
 import { useLiveTelemetry } from '../useLiveTelemetry';
-import { NotchIconNavBar, type NotchHubPage } from './NotchIconNavBar';
+import type { NotchHubPage } from './NotchIconNavBar';
 import { formatTimerMs, playPleasantChime } from './useNotchUtilities';
 
 interface NotchAudioStudioViewProps {
@@ -28,11 +28,6 @@ export function NotchAudioStudioView({
   state,
   localMic,
   onToggleMic,
-  accentHex,
-  activePage,
-  onSelectPage,
-  onOpenQuickSettings,
-  onCollapse,
   onActivity,
 }: NotchAudioStudioViewProps) {
   const { t } = useI18n();
@@ -365,15 +360,6 @@ export function NotchAudioStudioView({
         )}
       </div>
 
-      <NotchIconNavBar
-        variant="dock"
-        activePage={activePage}
-        onSelectPage={onSelectPage}
-        onOpenQuickSettings={onOpenQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

@@ -45,6 +45,57 @@ pub fn get_selected_session_id() -> Option<String> {
     SELECTED_SESSION_ID.lock().ok().and_then(|g| g.clone())
 }
 
+/// Pinned media target `(session_id, source_app_id)`. While set, session selection prefers it
+/// over the manual selection and the "currently playing" heuristic, and never silently swaps
+/// it for another app: when it disappears the snapshot reports `pinned_session_available: false`.
+static PINNED_TARGET: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+pub fn set_pinned_target(target: Option<(String, String)>) {
+    if let Ok(mut g) = PINNED_TARGET.lock() {
+        *g = target.filter(|(sid, aumid)| !sid.trim().is_empty() || !aumid.trim().is_empty());
+    }
+}
+
+pub fn get_pinned_target() -> Option<(String, String)> {
+    PINNED_TARGET.lock().ok().and_then(|g| g.clone())
+}
+
+/// Index of the session matching the pin: exact session id first, then the same app.
+pub fn match_pinned_index<'a, I>(pin: &(String, String), sessions: I) -> Option<usize>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)> + Clone,
+{
+    let (pin_sid, pin_aumid) = pin;
+    sessions
+        .clone()
+        .into_iter()
+        .position(|(sid, aumid)| sid == pin_sid && (pin_aumid.is_empty() || aumid == pin_aumid))
+        .or_else(|| {
+            if pin_aumid.is_empty() {
+                None
+            } else {
+                sessions.into_iter().position(|(_, aumid)| aumid == pin_aumid)
+            }
+        })
+}
+
+fn pinned_availability(info: &MediaSessionInfo) -> Option<bool> {
+    let pin = get_pinned_target()?;
+    if info.sessions.is_empty() {
+        // Single-session fallback path: compare against the active session itself.
+        return Some(
+            info.has_session
+                && (info.active_session_id == pin.0 || (!pin.1.is_empty() && info.source_app_id == pin.1)),
+        );
+    }
+    let found = match_pinned_index(
+        &pin,
+        info.sessions.iter().map(|s| (s.session_id.as_str(), s.source_app_id.as_str())),
+    )
+    .is_some();
+    Some(found)
+}
+
 fn read_fresh_browser_context() -> Option<BrowserMediaContext> {
     let now = monotonic_now_ms();
     if let Ok(g) = IN_MEMORY_BROWSER_CTX.lock() {
@@ -263,7 +314,12 @@ impl MediaSessionPlatform {
             return Some((format!("{aumid}#0"), Vec::new(), fallback));
         }
 
-        let chosen_idx = selected_pref
+        let pinned = get_pinned_target();
+        let pinned_idx = pinned.as_ref().and_then(|pin| {
+            match_pinned_index(pin, entries.iter().map(|(sid, s, _, _)| (sid.as_str(), s.source_app_id.as_str())))
+        });
+        let chosen_idx = pinned_idx
+            .or_else(|| selected_pref
             .as_deref()
             .and_then(|pref| {
                 entries
@@ -279,7 +335,7 @@ impl MediaSessionPlatform {
                         .iter()
                         .position(|(_, s, _, _)| s.source_app_id == current_aumid)
                 }
-            })
+            }))
             .unwrap_or(0);
 
         let summaries: Vec<MediaSessionSummary> =
@@ -316,8 +372,15 @@ impl MediaSessionPlatform {
         Self::collect_sessions().map(|(_, _, s)| s)
     }
 
-    #[cfg(target_os = "windows")]
+    /// Active session snapshot plus pinned-session availability.
     pub fn read_active_session() -> MediaSessionInfo {
+        let mut info = Self::read_active_session_raw();
+        info.pinned_session_available = pinned_availability(&info);
+        info
+    }
+
+    #[cfg(target_os = "windows")]
+    fn read_active_session_raw() -> MediaSessionInfo {
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
         use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 
@@ -522,11 +585,12 @@ impl MediaSessionPlatform {
             sessions,
             selected_session_id: get_selected_session_id(),
             browser_context,
+            pinned_session_available: None,
         }
     }
 
     #[cfg(not(target_os = "windows"))]
-    pub fn read_active_session() -> MediaSessionInfo {
+    fn read_active_session_raw() -> MediaSessionInfo {
         MediaSessionInfo {
             browser_context: read_fresh_browser_context(),
             selected_session_id: get_selected_session_id(),
@@ -624,6 +688,18 @@ mod tests {
         assert_eq!(friendly_app_name("MSEdge"), "Microsoft Edge");
         assert_eq!(friendly_app_name("vlc.exe"), "VLC Media Player");
         assert_eq!(friendly_app_name("AppleInc.AppleMusicWin_nbev!App"), "Apple Music");
+    }
+
+    #[test]
+    fn pinned_target_matches_exact_session_then_same_app() {
+        let sessions = vec![("Spotify#0", "Spotify.exe"), ("chrome#1", "Chrome"), ("chrome#2", "Chrome")];
+        let pin = ("chrome#2".to_string(), "Chrome".to_string());
+        assert_eq!(match_pinned_index(&pin, sessions.iter().copied()), Some(2));
+        // Index shifted (a tab closed): falls back to the same app, never to another app.
+        let shifted = vec![("Spotify#0", "Spotify.exe"), ("chrome#1", "Chrome")];
+        assert_eq!(match_pinned_index(&pin, shifted.iter().copied()), Some(1));
+        let gone = vec![("Spotify#0", "Spotify.exe")];
+        assert_eq!(match_pinned_index(&pin, gone.iter().copied()), None);
     }
 
     #[test]

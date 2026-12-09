@@ -396,6 +396,13 @@ export const tauriClient = {
       }
     }),
 
+  /** Temporary dismiss: hide the overlay natively for `durationMs` (authoritative deadline in Rust). */
+  islandHideTemporarily: (durationMs: number) =>
+    call<number>('island_hide_temporarily', { durationMs }, () => 0),
+
+  /** Manual restore before the deadline; false when nothing was hidden. */
+  islandRestoreTemporary: () => call<boolean>('island_restore_temporary', undefined, () => false),
+
   sampleIslandBackdrop: () =>
     call<{
       luminance: number;
@@ -503,6 +510,8 @@ export const tauriClient = {
 
   /** Full-screen warm-white "flashlight" window on the island's monitor. */
   setScreenLight: (on: boolean) => call<boolean>('set_screen_light', { on }, () => on),
+  /** "Pin full screen": opens / closes the fullscreen music player window. */
+  setMediaFullscreen: (on: boolean) => call<boolean>('set_media_fullscreen', { on }, () => on),
 
   /** Friendly names of the default Windows playback / recording devices. */
   getAudioDevices: () =>

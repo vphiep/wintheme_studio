@@ -36,7 +36,6 @@ import { type NotchHubPage } from './notch/NotchChrome';
 import { NotchAppsView } from './notch/NotchAppsView';
 import { NotchAudioStudioView } from './notch/NotchAudioStudioView';
 import { NotchClipboardView } from './notch/NotchClipboardView';
-import { NotchIconNavBar } from './notch/NotchIconNavBar';
 import { NotchTodoView } from './notch/NotchTodoView';
 import { NotchUtilitiesView } from './notch/NotchUtilitiesView';
 import { NotchWidgetsView } from './notch/NotchWidgetsView';
@@ -681,16 +680,6 @@ export function DynamicIslandExpanded({
         </div>
       )}
 
-      {/* UNIFIED BOTTOM FLOATING PILL DOCK */}
-      <NotchIconNavBar
-        variant="dock"
-        activePage={hubTab as NotchHubPage}
-        onSelectPage={handleSelectNotchPage}
-        onOpenQuickSettings={onToggleQuickSettings}
-        onCollapse={() => onModeChange('compact')}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

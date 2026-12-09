@@ -22,7 +22,7 @@ import {
 import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
 import type { InstalledAppShortcut } from '../../../types/liquidGlass';
-import { NotchIconNavBar, type NotchHubPage } from './NotchIconNavBar';
+import type { NotchHubPage } from './NotchIconNavBar';
 import {
   cleanAppLabelFromPath,
   type PinnedAppIconKey,
@@ -60,11 +60,6 @@ interface NotchAppsViewProps {
  * enter a custom `.exe` / `.lnk` / `ms-settings:` shortcut, or drag-drop `.exe`/`.lnk`.
  */
 export function NotchAppsView({
-  accentHex,
-  activePage,
-  onSelectPage,
-  onOpenQuickSettings,
-  onCollapse,
   onActivity,
 }: NotchAppsViewProps) {
   const { t } = useI18n();
@@ -326,16 +321,6 @@ export function NotchAppsView({
         </div>
       )}
 
-      {/* Unified Bottom Floating Pill Dock */}
-      <NotchIconNavBar
-        variant="dock"
-        activePage={activePage}
-        onSelectPage={onSelectPage}
-        onOpenQuickSettings={onOpenQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

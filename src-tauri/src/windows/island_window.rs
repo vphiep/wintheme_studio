@@ -48,6 +48,15 @@ static PARK_GENERATION: AtomicU32 = AtomicU32::new(0);
 pub const ISLAND_UNPARK_EVENT: &str = "island:unpark";
 pub const ISLAND_EXIT_EVENT: &str = "island:exit";
 pub const ISLAND_EXIT_CANCEL_EVENT: &str = "island:exit-cancel";
+/// Emitted to the overlay when a temporary dismiss ends (`{ "reason": "timeout" | "manual" }`).
+pub const ISLAND_TEMP_RESTORE_EVENT: &str = "island:temp-restore";
+
+/// Temporary dismiss ("hide for 15 s"). The window is hidden natively (not parked, not made
+/// dormant) so the overlay's JS keeps running: timers, media tracking, notifications and audio
+/// capture are unaffected. ONE authoritative restore deadline: every hide/restore bumps the
+/// generation, so a stale timer thread can never restore twice.
+static TEMP_HIDDEN: AtomicBool = AtomicBool::new(false);
+static TEMP_HIDE_GENERATION: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, serde::Serialize)]
 struct IslandExitPayload {
@@ -101,7 +110,7 @@ impl IslandWindowManager {
         };
         if suppressed {
             let _ = existing.hide();
-        } else if !PARKED.load(Ordering::SeqCst) {
+        } else if !PARKED.load(Ordering::SeqCst) && !TEMP_HIDDEN.load(Ordering::SeqCst) {
             let _ = existing.show();
         }
         Ok(())
@@ -259,7 +268,7 @@ impl IslandWindowManager {
                 Self::spawn_reveal_fallback(app, Duration::from_millis(1200));
                 return Ok(());
             }
-            if !suppressed {
+            if !suppressed && !TEMP_HIDDEN.load(Ordering::SeqCst) {
                 let _ = existing.show();
             }
             if EXIT_PENDING.swap(false, Ordering::SeqCst) {
@@ -319,6 +328,9 @@ impl IslandWindowManager {
         if FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
             return; // a fullscreen app covers the monitor; un-suppressing shows it again
         }
+        if TEMP_HIDDEN.load(Ordering::SeqCst) {
+            return; // temporarily dismissed; the restore deadline shows it again
+        }
         if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             if !window.is_visible().unwrap_or(true) {
                 let _ = window.show();
@@ -330,6 +342,7 @@ impl IslandWindowManager {
     /// asked to animate out and calls [`Self::finish_exit`] when done; the window closes then (or
     /// after [`EXIT_FALLBACK`] if it never answers).
     pub fn close_animated(app: &AppHandle) -> AppResult<()> {
+        Self::cancel_temporary();
         let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
             return Ok(());
         };
@@ -400,6 +413,7 @@ impl IslandWindowManager {
     }
 
     pub fn close_if_open(app: &AppHandle) -> AppResult<()> {
+        Self::cancel_temporary();
         EXIT_PENDING.store(false, Ordering::SeqCst);
         PARKED.store(false, Ordering::SeqCst);
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
@@ -433,10 +447,64 @@ impl IslandWindowManager {
         };
         let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
         Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
-        if open {
+        if open && !TEMP_HIDDEN.load(Ordering::SeqCst) {
             let _ = existing.show();
         }
         Ok(())
+    }
+
+    pub fn is_temporarily_hidden() -> bool {
+        TEMP_HIDDEN.load(Ordering::SeqCst)
+    }
+
+    /// Hides the overlay for `duration_ms` (called by the overlay after its exit animation).
+    /// Returns the hide generation. Re-hiding while hidden just moves the deadline.
+    pub fn hide_temporarily(app: &AppHandle, duration_ms: u32) -> AppResult<u32> {
+        let duration = Duration::from_millis(u64::from(duration_ms.clamp(1_000, 600_000)));
+        let generation = TEMP_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        TEMP_HIDDEN.store(true, Ordering::SeqCst);
+        if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+            let _ = window.hide();
+        }
+        let app = app.clone();
+        std::thread::Builder::new()
+            .name("island-temp-restore".into())
+            .spawn(move || {
+                std::thread::sleep(duration);
+                if TEMP_HIDE_GENERATION.load(Ordering::SeqCst) == generation {
+                    let _ = Self::restore_temporary(&app, "timeout");
+                }
+            })
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        Ok(generation)
+    }
+
+    /// Ends a temporary dismiss early (manual) or on its deadline. Cancels the pending deadline.
+    /// Returns `false` when the island was not temporarily hidden (no duplicate restore).
+    pub fn restore_temporary(app: &AppHandle, reason: &str) -> AppResult<bool> {
+        if !TEMP_HIDDEN.swap(false, Ordering::SeqCst) {
+            return Ok(false);
+        }
+        TEMP_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        // Tell the overlay first so it primes the restore entrance before the window shows.
+        let _ = app.emit_to(
+            DYNAMIC_ISLAND_LABEL,
+            ISLAND_TEMP_RESTORE_EVENT,
+            serde_json::json!({ "reason": reason }),
+        );
+        if !PARKED.load(Ordering::SeqCst) && !FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
+            if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                let _ = window.show();
+            }
+        }
+        Ok(true)
+    }
+
+    /// Drops any temporary dismiss without showing (window closing / app exit).
+    pub fn cancel_temporary() {
+        if TEMP_HIDDEN.swap(false, Ordering::SeqCst) {
+            TEMP_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     pub fn set_overlay_layout_bounds(

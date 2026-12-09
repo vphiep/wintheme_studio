@@ -18,7 +18,7 @@ import {
 import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
-import { NotchIconNavBar, type NotchHubPage } from './NotchIconNavBar';
+import type { NotchHubPage } from './NotchIconNavBar';
 import {
   computeSleepDurationMinutes,
   formatMinutesAsClock,
@@ -48,12 +48,7 @@ interface NotchUtilitiesViewProps {
 export function NotchUtilitiesView({
   state,
   clockText,
-  accentHex,
-  activePage,
   initialSubMode = 'hub',
-  onSelectPage,
-  onOpenQuickSettings,
-  onCollapse,
   onActivity,
 }: NotchUtilitiesViewProps) {
   const { locale, t } = useI18n();
@@ -215,15 +210,6 @@ export function NotchUtilitiesView({
           </div>
         </div>
 
-        <NotchIconNavBar
-          variant="dock"
-          activePage={activePage}
-          onSelectPage={onSelectPage}
-          onOpenQuickSettings={onOpenQuickSettings}
-          onCollapse={onCollapse}
-          onActivity={onActivity}
-          accentHex={accentHex}
-        />
       </div>
     );
   }
@@ -297,15 +283,6 @@ export function NotchUtilitiesView({
           </div>
         </div>
 
-        <NotchIconNavBar
-          variant="dock"
-          activePage={activePage}
-          onSelectPage={onSelectPage}
-          onOpenQuickSettings={onOpenQuickSettings}
-          onCollapse={onCollapse}
-          onActivity={onActivity}
-          accentHex={accentHex}
-        />
       </div>
     );
   }
@@ -486,15 +463,6 @@ export function NotchUtilitiesView({
         </button>
       </div>
 
-      <NotchIconNavBar
-        variant="dock"
-        activePage={activePage}
-        onSelectPage={onSelectPage}
-        onOpenQuickSettings={onOpenQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

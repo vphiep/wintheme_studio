@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
+import { IslandInteractionPanel } from '../components/dynamic-island/IslandInteractionPanel';
 import type { IslandHorizontalAnchor } from '../types/liquidGlass';
 import {
   StudioButton,
@@ -304,6 +305,9 @@ export function BehaviorPage() {
           </div>
         </StudioSection>
       </div>
+
+      {/* Temporary dismiss, persistent timer on the island, pinned media */}
+      <IslandInteractionPanel config={cfg} onChange={(next) => void updateIslandConfig(next)} />
     </div>
   );
 }

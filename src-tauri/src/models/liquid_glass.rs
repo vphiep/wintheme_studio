@@ -97,6 +97,121 @@ pub struct DynamicIslandConfig {
     /// Entrance animation played when the island window is created (or on explicit preview).
     #[serde(default)]
     pub entrance_animation: IslandEntranceAnimation,
+    /// Hover "hide for N seconds" button (temporary dismiss; background services keep running).
+    #[serde(default)]
+    pub temporary_dismiss: IslandTemporaryDismiss,
+    /// Persistent Timer activity shown on the island while its panel is collapsed/closed.
+    #[serde(default)]
+    pub timer_activity: IslandTimerActivity,
+    /// Pinned media activity (Spotify / SoundCloud / Apple Music / YouTube Music ...).
+    #[serde(default)]
+    pub pinned_media: IslandPinnedMedia,
+    /// Page dock shown below the island behind a chevron (replaces the dock inside the island).
+    #[serde(default)]
+    pub page_dock: IslandPageDock,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IslandPageDock {
+    /// Show the chevron (and the dock it opens) below the expanded island.
+    pub enabled: bool,
+    /// Hub pages shown in the dock, in display order (media, apps, widgets, utilities, ...).
+    pub items: Vec<String>,
+    pub show_quick_settings: bool,
+    pub show_collapse: bool,
+    /// Open the dock automatically whenever the island expands.
+    pub open_by_default: bool,
+}
+
+impl Default for IslandPageDock {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            items: [
+                "media", "apps", "widgets", "utilities", "todolist", "clipboard", "audio_studio",
+                "shelf", "calendar", "lighting", "quick", "system",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            show_quick_settings: true,
+            show_collapse: true,
+            open_by_default: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IslandTemporaryDismiss {
+    pub enabled: bool,
+    pub duration_ms: u32,
+    /// Entrance preset used to restore ("" = the configured entrance for the silhouette).
+    pub restore_preset: String,
+}
+
+impl Default for IslandTemporaryDismiss {
+    fn default() -> Self {
+        Self { enabled: true, duration_ms: 15_000, restore_preset: "gravity_pull".into() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IslandTimerActivity {
+    pub show_on_island: bool,
+    /// "digits" | "ring"
+    pub compact_style: String,
+    /// How long a completed timer stays on the island before clearing.
+    pub completion_hold_ms: u32,
+    pub completion_notification: bool,
+    pub completion_chime: bool,
+}
+
+impl Default for IslandTimerActivity {
+    fn default() -> Self {
+        Self {
+            show_on_island: true,
+            compact_style: "digits".into(),
+            completion_hold_ms: 10_000,
+            completion_notification: true,
+            completion_chime: true,
+        }
+    }
+}
+
+/// The media session the user pinned. Matching prefers `session_id`, then `source_app_id`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct IslandMediaPin {
+    pub session_id: String,
+    pub source_app_id: String,
+    /// spotify | soundcloud | apple_music | youtube_music | unknown (detected on the frontend).
+    pub provider: String,
+    pub title: String,
+    pub artist: String,
+    pub pinned_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct IslandPinnedMedia {
+    /// Feature switch for "Pin Activity".
+    pub pin_activity_enabled: bool,
+    /// Keep a compact media capsule visible even when another activity is primary.
+    pub always_visible: bool,
+    pub pin: Option<IslandMediaPin>,
+}
+
+impl Default for IslandPinnedMedia {
+    fn default() -> Self {
+        Self {
+            pin_activity_enabled: true,
+            always_visible: false,
+            pin: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -251,6 +366,10 @@ impl Default for DynamicIslandConfig {
             default_media_presentation: "compact_pill".into(),
             glass_material: IslandGlassMaterial::default(),
             entrance_animation: IslandEntranceAnimation::default(),
+            temporary_dismiss: IslandTemporaryDismiss::default(),
+            timer_activity: IslandTimerActivity::default(),
+            pinned_media: IslandPinnedMedia::default(),
+            page_dock: IslandPageDock::default(),
             follow_active_monitor: false,
             global_hotkey_enabled: true,
             global_hotkey_shortcut: default_hotkey_shortcut(),
@@ -398,6 +517,9 @@ pub struct MediaSessionInfo {
     pub selected_session_id: Option<String>,
     #[serde(default)]
     pub browser_context: Option<BrowserMediaContext>,
+    /// `None` = nothing pinned; `Some(false)` = the pinned session is gone (never silently replaced).
+    #[serde(default)]
+    pub pinned_session_available: Option<bool>,
 }
 
 fn default_repeat_mode() -> String {
@@ -442,6 +564,7 @@ impl Default for MediaSessionInfo {
             sessions: Vec::new(),
             selected_session_id: None,
             browser_context: None,
+            pinned_session_available: None,
         }
     }
 }

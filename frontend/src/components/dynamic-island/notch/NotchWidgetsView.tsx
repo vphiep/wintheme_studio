@@ -22,7 +22,6 @@ import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
 import type { NotchHubPage } from './NotchChrome';
-import { NotchIconNavBar } from './NotchIconNavBar';
 import { useNotchTodos, useNotchWeatherCity } from './useNotchTodos';
 import { useNotchUtilities } from './useNotchUtilities';
 import { useWeather, weatherKind } from './useWeather';
@@ -61,11 +60,7 @@ interface NotchWidgetsViewProps {
  */
 export function NotchWidgetsView({
   state,
-  accentHex,
-  activePage,
   onSelectPage,
-  onToggleQuickSettings,
-  onCollapse,
   onActivity,
 }: NotchWidgetsViewProps) {
   const { locale, t } = useI18n();
@@ -386,16 +381,6 @@ export function NotchWidgetsView({
         </button>
       </div>
 
-      <NotchIconNavBar
-        variant="dock"
-        activePage={activePage}
-        onSelectPage={onSelectPage}
-        onTriggerNotification={() => void triggerBellNotification()}
-        onOpenQuickSettings={onToggleQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

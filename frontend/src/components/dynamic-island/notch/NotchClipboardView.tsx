@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
-import { NotchIconNavBar, type NotchHubPage } from './NotchIconNavBar';
+import type { NotchHubPage } from './NotchIconNavBar';
 import {
   type ClipboardCategory,
   type ClipboardHistoryItem,
@@ -42,11 +42,6 @@ const CATEGORY_BADGE_COLORS: Record<Exclude<ClipboardCategory, 'all'>, string> =
  * Image 8: Interactive Clipboard History & Snippets Manager inside Notch / Expanded Island.
  */
 export function NotchClipboardView({
-  accentHex,
-  activePage,
-  onSelectPage,
-  onOpenQuickSettings,
-  onCollapse,
   onActivity,
 }: NotchClipboardViewProps) {
   const { t } = useI18n();
@@ -202,15 +197,6 @@ export function NotchClipboardView({
         </div>
       )}
 
-      <NotchIconNavBar
-        variant="dock"
-        activePage={activePage}
-        onSelectPage={onSelectPage}
-        onOpenQuickSettings={onOpenQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={accentHex}
-      />
     </div>
   );
 }

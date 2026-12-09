@@ -1,3 +1,5 @@
+import { PinMediaButton } from '../activity/PinnedMediaControls';
+import type { IslandPinnedMediaSettings } from '../../../types/liquidGlass';
 import {
   ChevronUp,
   Disc3,
@@ -27,7 +29,6 @@ import type {
 import { LyricsPanel } from '../LyricsPanel';
 import { MediaTimelineBar } from '../MediaTimelineBar';
 import { type NotchHubPage } from './NotchChrome';
-import { NotchIconNavBar } from './NotchIconNavBar';
 import { MarqueeText } from '../MarqueeText';
 
 interface NotchMediaViewProps {
@@ -48,6 +49,8 @@ interface NotchMediaViewProps {
   onUpdateMedia?: (media: MediaSessionInfo) => void;
   onSeekMedia?: (positionSeconds: number) => Promise<boolean> | void;
   onActivity: () => void;
+  pinnedMedia?: IslandPinnedMediaSettings;
+  onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
 }
 
 /**
@@ -65,14 +68,14 @@ export function NotchMediaView({
   lyricsOpen,
   onToggleLyrics,
   onToggleMusicViewMode,
-  onToggleQuickSettings,
   onCollapse,
-  onSelectNotchPage,
   onSetVolume,
   onMediaAction,
   onUpdateMedia,
   onSeekMedia,
   onActivity,
+  pinnedMedia,
+  onChangePinnedMedia,
 }: NotchMediaViewProps) {
   const { t } = useI18n();
   const { getSpring, reducedMotion } = useMotionEngine();
@@ -105,7 +108,13 @@ export function NotchMediaView({
     duration > 0 &&
     Number.isFinite(duration);
 
+  // Only the controls the session supports (GSMTC capability flags).
+  const realControl = Boolean(onMediaAction) && state.media.has_session;
+  const canSkipPrev = !realControl || state.media.can_skip_previous !== false;
+  const canSkipNext = !realControl || state.media.can_skip_next !== false;
+
   const stepPlayback = (action: 'previous' | 'toggle' | 'next') => {
+    if ((action === 'previous' && !canSkipPrev) || (action === 'next' && !canSkipNext)) return;
     onActivity();
     if (onMediaAction) {
       onMediaAction(action);
@@ -275,6 +284,8 @@ export function NotchMediaView({
                   e.stopPropagation();
                   stepPlayback('next');
                 }}
+                disabled={!canSkipNext}
+                style={canSkipNext ? undefined : { visibility: 'hidden' }}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={t('media:controls.next')}
                 className="rounded-full p-1 text-white/85 transition hover:bg-white/12 hover:text-white"
@@ -346,6 +357,8 @@ export function NotchMediaView({
                   e.stopPropagation();
                   stepPlayback('previous');
                 }}
+                disabled={!canSkipPrev}
+                style={canSkipPrev ? undefined : { visibility: 'hidden' }}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={t('media:controls.previous')}
                 className="rounded-full p-1 text-white/75 transition hover:bg-white/12 hover:text-white"
@@ -376,6 +389,8 @@ export function NotchMediaView({
                   e.stopPropagation();
                   stepPlayback('next');
                 }}
+                disabled={!canSkipNext}
+                style={canSkipNext ? undefined : { visibility: 'hidden' }}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={t('media:controls.next')}
                 className="rounded-full p-1 text-white/75 transition hover:bg-white/12 hover:text-white"
@@ -412,6 +427,16 @@ export function NotchMediaView({
                   <LayoutTemplate className="h-3.5 w-3.5" />
                 </button>
               )}
+              {pinnedMedia && onChangePinnedMedia && (
+                <PinMediaButton
+                  media={state.media}
+                  settings={pinnedMedia}
+                  onChange={onChangePinnedMedia}
+                  onActivity={onActivity}
+                  className="[&>button]:p-1 [&>button]:bg-transparent"
+                  placement="down"
+                />
+              )}
               <button
                 type="button"
                 onClick={(e) => {
@@ -442,15 +467,6 @@ export function NotchMediaView({
         </div>
       )}
 
-      <NotchIconNavBar
-        variant="dock"
-        activePage="media"
-        onSelectPage={onSelectNotchPage}
-        onOpenQuickSettings={onToggleQuickSettings}
-        onCollapse={onCollapse}
-        onActivity={onActivity}
-        accentHex={activeColor}
-      />
     </div>
   );
 }

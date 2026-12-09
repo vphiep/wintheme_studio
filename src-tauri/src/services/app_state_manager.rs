@@ -98,6 +98,8 @@ impl ApplicationStateManager {
     }
 
     pub fn open_quick_settings(app: &AppHandle) -> AppResult<()> {
+        // Opening Quick Settings from the tray is an explicit request to see the island.
+        let _ = IslandWindowManager::restore_temporary(app, "manual");
         let already_open = app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some();
         if let Some(st) = app.try_state::<AppState>() {
             let mut island = st.island.snapshot()?.config;

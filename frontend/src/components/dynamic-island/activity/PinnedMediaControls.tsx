@@ -1,0 +1,288 @@
+import { Maximize2, Pin, PinOff, RefreshCw } from 'lucide-react';
+import { tauriClient } from '../../../services/tauriClient';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useI18n } from '../../../localization';
+import type { IslandPinnedMediaSettings, MediaSessionInfo } from '../../../types/liquidGlass';
+import {
+  MEDIA_PROVIDER_LABEL,
+  createMediaPin,
+  detectMediaProvider,
+  isPinnedSession,
+  type MediaProvider,
+} from './islandActivityCoordinator';
+
+export type PinScope = 'activity' | 'always';
+
+/** Applies a pin action to the pinned-media settings (pure). */
+export function applyPinAction(
+  settings: IslandPinnedMediaSettings,
+  media: MediaSessionInfo,
+  action: PinScope | 'unpin'
+): IslandPinnedMediaSettings {
+  if (action === 'unpin') return { ...settings, pin: null, always_visible: false };
+  return {
+    ...settings,
+    pin_activity_enabled: true,
+    always_visible: action === 'always',
+    pin: createMediaPin(media),
+  };
+}
+
+interface PinMediaButtonProps {
+  media: MediaSessionInfo;
+  settings: IslandPinnedMediaSettings;
+  onChange: (next: IslandPinnedMediaSettings) => void;
+  onActivity?: () => void;
+  className?: string;
+  /** Where the scope menu opens; 'down' for controls at the top of a clipped surface. */
+  placement?: 'up' | 'down';
+}
+
+/** Pin / Unpin control for the expanded player with the two pin scopes. */
+export function PinMediaButton({
+  media,
+  settings,
+  onChange,
+  onActivity,
+  className = '',
+  placement = 'up',
+}: PinMediaButtonProps) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // The menu is portalled to <body>: inside the island it was clipped by the glass shell
+  // (overflow hidden + transforms), which hid the last items.
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const update = () => setAnchor(rootRef.current?.getBoundingClientRect() ?? null);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [open]);
+  const pinnedHere = settings.pin_activity_enabled && isPinnedSession(media, settings.pin);
+  const scope: PinScope | null = pinnedHere ? (settings.always_visible ? 'always' : 'activity') : null;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    return () => window.removeEventListener('pointerdown', onDown, true);
+  }, [open]);
+
+  if (!media.has_session) return null;
+
+  const choose = (action: PinScope | 'unpin') => {
+    onActivity?.();
+    setOpen(false);
+    onChange(applyPinAction(settings, media, action));
+  };
+
+  const openFullscreen = () => {
+    onActivity?.();
+    setOpen(false);
+    void tauriClient.setMediaFullscreen(true);
+  };
+
+  const item = (action: PinScope | 'unpin', label: string, active: boolean) => (
+    <button
+      type="button"
+      key={action}
+      onClick={(e) => {
+        e.stopPropagation();
+        choose(action);
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium hover:bg-white/12 ${
+        active ? 'bg-white/14' : ''
+      }`}
+    >
+      {label}
+      {active && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+    </button>
+  );
+
+  return (
+    <div ref={rootRef} className={`relative ${className}`}>
+      <button
+        type="button"
+        data-pin-media={scope ?? 'none'}
+        aria-label={pinnedHere ? t('dynamic-island:interaction.unpin') : t('dynamic-island:interaction.pin')}
+        aria-expanded={open}
+        title={pinnedHere ? t('dynamic-island:interaction.pinned') : t('dynamic-island:interaction.pin')}
+        onClick={(e) => {
+          e.stopPropagation();
+          onActivity?.();
+          setOpen((v) => !v);
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`rounded-full p-2 transition-colors ${
+          pinnedHere ? 'bg-white/22 text-white' : 'bg-white/10 opacity-80 hover:bg-white/20 hover:opacity-100'
+        }`}
+      >
+        <Pin className={`h-4 w-4 ${pinnedHere ? 'fill-current' : ''}`} />
+      </button>
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && anchor && (
+              <motion.div
+                ref={menuRef}
+                data-pin-menu
+                data-island-portal
+                data-island-hit
+                initial={{
+                  opacity: 0,
+                  y: placement === 'up' ? 4 : -4,
+                  scale: 0.96,
+                }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{
+                  opacity: 0,
+                  y: placement === 'up' ? 4 : -4,
+                  scale: 0.96,
+                }}
+                transition={{ duration: 0.14 }}
+                style={
+                  anchor
+                    ? {
+                        position: 'fixed',
+                        right: Math.max(6, window.innerWidth - anchor.right),
+                        ...(placement === 'up'
+                          ? { bottom: window.innerHeight - anchor.top + 8 }
+                          : { top: anchor.bottom + 8 }),
+                      }
+                    : undefined
+                }
+                className={`z-[9999] w-52 rounded-xl border border-white/15 bg-black/80 p-1 text-white shadow-2xl backdrop-blur-xl`}
+              >
+                <span className="block px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wider text-white/40">
+                  {t('dynamic-island:interaction.pinGroupIsland')}
+                </span>
+                {item('activity', t('dynamic-island:interaction.pinActivity'), scope === 'activity')}
+                {item('always', t('dynamic-island:interaction.pinAlways'), scope === 'always')}
+                {pinnedHere && item('unpin', t('dynamic-island:interaction.unpin'), false)}
+                <span className="my-1 block h-px bg-white/12" />
+                <button
+                  type="button"
+                  data-pin-fullscreen
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openFullscreen();
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium hover:bg-white/12"
+                >
+                  <Maximize2 className="h-3.5 w-3.5 opacity-80" />
+                  {t('dynamic-island:interaction.pinFullscreen')}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+    </div>
+  );
+}
+
+/** Small pin badge for compact media views. */
+export function PinnedBadge({ provider }: { provider: MediaProvider }) {
+  return (
+    <span
+      data-pinned-badge={provider}
+      title={MEDIA_PROVIDER_LABEL[provider]}
+      className="pointer-events-none absolute left-1.5 top-1/2 z-20 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 text-slate-900 shadow"
+    >
+      <Pin className="h-2.5 w-2.5 fill-current" />
+    </span>
+  );
+}
+
+interface PinnedMediaUnavailableProps {
+  media: MediaSessionInfo;
+  settings: IslandPinnedMediaSettings;
+  onChange: (next: IslandPinnedMediaSettings) => void;
+  onActivity?: () => void;
+}
+
+/**
+ * The pinned session is gone (app / tab closed, session disappeared). The island says so and
+ * offers Unpin or an explicit switch — it never silently shows another provider as the pin.
+ */
+export function PinnedMediaUnavailable({
+  media,
+  settings,
+  onChange,
+  onActivity,
+}: PinnedMediaUnavailableProps) {
+  const { t } = useI18n();
+  const pin = settings.pin;
+  if (!pin) return null;
+  const provider = (pin.provider in MEDIA_PROVIDER_LABEL ? pin.provider : 'unknown') as MediaProvider;
+  const otherAvailable = media.has_session && !isPinnedSession(media, pin);
+  const otherName =
+    MEDIA_PROVIDER_LABEL[detectMediaProvider(media)] !== MEDIA_PROVIDER_LABEL.unknown
+      ? MEDIA_PROVIDER_LABEL[detectMediaProvider(media)]
+      : media.source_app_name || MEDIA_PROVIDER_LABEL.unknown;
+
+  const stop = (e: { stopPropagation(): void }) => e.stopPropagation();
+  return (
+    <div
+      data-island-activity="pinned-unavailable"
+      className="flex h-full w-full items-center justify-between gap-2 px-3.5 text-xs"
+      onClick={stop}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/12">
+          <PinOff className="h-3.5 w-3.5 opacity-80" />
+        </span>
+        <span className="min-w-0 leading-tight">
+          <span className="block truncate text-[11px] font-semibold">
+            {t('dynamic-island:interaction.pinnedUnavailable', {
+              provider: MEDIA_PROVIDER_LABEL[provider],
+            })}
+          </span>
+          {pin.title && <span className="block truncate text-[10px] opacity-60">{pin.title}</span>}
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1">
+        {otherAvailable && (
+          <button
+            type="button"
+            title={t('dynamic-island:interaction.switchPin', {
+              app: otherName,
+            })}
+            onPointerDown={stop}
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivity?.();
+              onChange(applyPinAction(settings, media, settings.always_visible ? 'always' : 'activity'));
+            }}
+            className="inline-flex items-center gap-1 rounded-full bg-white/14 px-2 py-1 text-[10px] font-semibold hover:bg-white/24"
+          >
+            <RefreshCw className="h-2.5 w-2.5" />
+            <span className="max-w-[72px] truncate">{otherName}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onPointerDown={stop}
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivity?.();
+            onChange(applyPinAction(settings, media, 'unpin'));
+          }}
+          className="rounded-full bg-white/14 px-2 py-1 text-[10px] font-semibold hover:bg-white/24"
+        >
+          {t('dynamic-island:interaction.unpin')}
+        </button>
+      </span>
+    </div>
+  );
+}

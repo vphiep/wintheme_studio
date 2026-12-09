@@ -94,6 +94,9 @@ pub fn run() {
                     std::thread::sleep(Duration::from_millis(750));
                     if let Some(st) = gsmtc_handle.try_state::<AppState>() {
                         let _ = st.island.sync_gsmtc_if_changed(&gsmtc_handle);
+                        // Before the island sync: a player that steps aside for a game must
+                        // not count as "in front" in the same tick.
+                        crate::windows::media_fullscreen::yield_to_fullscreen_apps(&gsmtc_handle);
                         let _ = st.island.sync_fullscreen_suppression(&gsmtc_handle);
                     }
                 })
@@ -158,6 +161,9 @@ pub fn run() {
             commands::island::open_shelf_item,
             commands::island::list_display_bounds,
             commands::island::sample_island_backdrop,
+            commands::island::island_hide_temporarily,
+            commands::island::island_restore_temporary,
+            commands::island::set_media_fullscreen,
             commands::island::get_island_cursor_pos,
             commands::desktop::set_system_volume,
             commands::desktop::set_system_mute,

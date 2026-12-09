@@ -23,7 +23,9 @@ export type ResolvedVisualSilhouette = 'notch' | 'dynamic_island';
 
 export interface SecondaryActivityItem {
   id: string;
-  kind: 'media' | 'notification' | 'lighting' | 'shelf';
+  kind: 'media' | 'notification' | 'lighting' | 'shelf' | 'timer';
+  /** Media capsule of the pinned session (Always Visible pin). */
+  pinned?: boolean;
   label: string;
   sublabel?: string;
   sessionId?: string;

@@ -65,6 +65,13 @@ pub fn parse_hotkey_spec(spec: &str) -> Option<(u32, u32)> {
 }
 
 fn trigger_hotkey_action(app: &AppHandle, action: &str) {
+    // While the island is temporarily dismissed, the island hotkey is the manual restore.
+    if IslandWindowManager::is_temporarily_hidden() {
+        if let Err(err) = IslandWindowManager::restore_temporary(app, "manual") {
+            tracing::warn!("Manual restore of the temporarily hidden island failed: {}", err);
+        }
+        return;
+    }
     if action == "toggle_visibility" {
         if let Err(err) = ApplicationStateManager::toggle_dynamic_island(app) {
             tracing::warn!("Global hotkey toggle visibility failed: {}", err);

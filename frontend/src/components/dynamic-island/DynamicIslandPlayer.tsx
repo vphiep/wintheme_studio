@@ -38,6 +38,8 @@ import { MediaTimelineBar } from './MediaTimelineBar';
 import { type NotchHubPage } from './notch/NotchChrome';
 import { NotchMediaView } from './notch/NotchMediaView';
 import { RadialMediaStudioView } from './RadialMediaStudioView';
+import { PinMediaButton } from './activity/PinnedMediaControls';
+import type { IslandPinnedMediaSettings } from '../../types/liquidGlass';
 import { MarqueeText } from './MarqueeText';
 
 export type MusicViewMode =
@@ -87,7 +89,13 @@ interface DynamicIslandPlayerProps {
   onUpdateMedia?: (media: MediaSessionInfo) => void;
   onSeekMedia?: (positionSeconds: number) => Promise<boolean> | void;
   onActivity: () => void;
+  /** Pinned-media settings + persistence; omitted = no pin control on this surface. */
+  pinnedMedia?: IslandPinnedMediaSettings;
+  onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
 }
+
+/** Unsupported transport controls keep their slot (stable layout) but are not shown. */
+const UNSUPPORTED_CONTROL = { visibility: 'hidden' } as const;
 
 export function DynamicIslandPlayer({
   state,
@@ -115,6 +123,8 @@ export function DynamicIslandPlayer({
   onUpdateMedia,
   onSeekMedia,
   onActivity,
+  pinnedMedia,
+  onChangePinnedMedia,
 }: DynamicIslandPlayerProps) {
   const { t } = useI18n();
   const { getSpring, reducedMotion } = useMotionEngine();
@@ -159,7 +169,15 @@ export function DynamicIslandPlayer({
   const sessions = state.media.sessions ?? [];
   const hasMultipleSessions = sessions.length > 1;
 
+  // Expose only the controls the session actually supports (GSMTC capability flags).
+  const realControl = Boolean(onMediaAction) && state.media.has_session;
+  const canSkipPrev = !realControl || state.media.can_skip_previous !== false;
+  const canSkipNext = !realControl || state.media.can_skip_next !== false;
+  const supports = (action: 'previous' | 'next' | 'toggle') =>
+    action === 'previous' ? canSkipPrev : action === 'next' ? canSkipNext : true;
+
   const handleStepPlayback = (action: 'previous' | 'next' | 'toggle') => {
+    if (!supports(action)) return;
     onActivity();
     if (onMediaAction) {
       onMediaAction(action);
@@ -516,6 +534,8 @@ export function DynamicIslandPlayer({
         onUpdateMedia={onUpdateMedia}
         onSeekMedia={onSeekMedia}
         onActivity={onActivity}
+        pinnedMedia={pinnedMedia}
+        onChangePinnedMedia={onChangePinnedMedia}
       />
     );
   }
@@ -615,6 +635,8 @@ export function DynamicIslandPlayer({
               whileTap={reducedMotion ? undefined : { scale: 0.9 }}
               transition={controlSpring}
               onClick={() => handleStepPlayback('previous')}
+                disabled={!canSkipPrev}
+                style={canSkipPrev ? undefined : UNSUPPORTED_CONTROL}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('media:controls.previous')}
               className="rounded-full p-1.5 opacity-85 hover:bg-white/15 hover:opacity-100"
@@ -653,6 +675,8 @@ export function DynamicIslandPlayer({
               whileTap={reducedMotion ? undefined : { scale: 0.9 }}
               transition={controlSpring}
               onClick={() => handleStepPlayback('next')}
+                disabled={!canSkipNext}
+                style={canSkipNext ? undefined : UNSUPPORTED_CONTROL}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('media:controls.next')}
               className="rounded-full p-1.5 opacity-85 hover:bg-white/15 hover:opacity-100"
@@ -661,7 +685,15 @@ export function DynamicIslandPlayer({
             </motion.button>
           </div>
 
-          <div className="flex w-20 justify-end">
+          <div className="flex w-20 items-center justify-end gap-1">
+            {pinnedMedia && onChangePinnedMedia && (
+              <PinMediaButton
+                media={state.media}
+                settings={pinnedMedia}
+                onChange={onChangePinnedMedia}
+                onActivity={onActivity}
+              />
+            )}
             <motion.button
               type="button"
               whileHover={reducedMotion ? undefined : { scale: 1.12 }}
@@ -717,6 +749,8 @@ export function DynamicIslandPlayer({
           e.stopPropagation();
           handleStepPlayback(action);
         }}
+        disabled={!supports(action)}
+        style={supports(action) ? undefined : UNSUPPORTED_CONTROL}
         onPointerDown={(e) => e.stopPropagation()}
         aria-label={label}
         className="rounded-full p-1 text-white opacity-95 hover:opacity-100"
@@ -903,7 +937,17 @@ export function DynamicIslandPlayer({
           />
 
           <div className="flex items-center justify-between pt-0.5">
-            <div className="w-7" />
+            {pinnedMedia && onChangePinnedMedia ? (
+              <PinMediaButton
+                media={state.media}
+                settings={pinnedMedia}
+                onChange={onChangePinnedMedia}
+                onActivity={onActivity}
+                className="flex h-7 w-7 items-center justify-center [&>button]:p-1.5"
+              />
+            ) : (
+              <div className="w-7" />
+            )}
             <div className="flex items-center justify-center gap-5">
               <motion.button
                 type="button"
@@ -911,6 +955,8 @@ export function DynamicIslandPlayer({
                 whileTap={reducedMotion ? undefined : { scale: 0.9 }}
                 transition={controlSpring}
                 onClick={() => handleStepPlayback('previous')}
+                disabled={!canSkipPrev}
+                style={canSkipPrev ? undefined : UNSUPPORTED_CONTROL}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={t('media:controls.previous')}
                 className="rounded-full p-1.5 opacity-90 transition hover:bg-white/15 hover:opacity-100"
@@ -945,6 +991,8 @@ export function DynamicIslandPlayer({
                 whileTap={reducedMotion ? undefined : { scale: 0.9 }}
                 transition={controlSpring}
                 onClick={() => handleStepPlayback('next')}
+                disabled={!canSkipNext}
+                style={canSkipNext ? undefined : UNSUPPORTED_CONTROL}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={t('media:controls.next')}
                 className="rounded-full p-1.5 opacity-90 transition hover:bg-white/15 hover:opacity-100"
@@ -1244,6 +1292,8 @@ export function DynamicIslandPlayer({
             whileTap={reducedMotion ? undefined : { scale: 0.9 }}
             transition={controlSpring}
             onClick={() => handleStepPlayback('previous')}
+                disabled={!canSkipPrev}
+                style={canSkipPrev ? undefined : UNSUPPORTED_CONTROL}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.previous')}
             className="rounded-full p-1.5 opacity-80 hover:bg-white/15 hover:opacity-100"
@@ -1276,6 +1326,8 @@ export function DynamicIslandPlayer({
             whileTap={reducedMotion ? undefined : { scale: 0.9 }}
             transition={controlSpring}
             onClick={() => handleStepPlayback('next')}
+                disabled={!canSkipNext}
+                style={canSkipNext ? undefined : UNSUPPORTED_CONTROL}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.next')}
             className="rounded-full p-1.5 opacity-80 hover:bg-white/15 hover:opacity-100"

@@ -89,10 +89,12 @@ interface DynamicIslandGlassProps {
     surface?: 'notch' | 'dynamic_island' | null;
     /** The overlay window is being shown again (unparked): wait for the compositor; honour `enabled`. */
     reveal?: boolean;
+    /** Play even when entrance animations are disabled (temporary-dismiss restore). */
+    force?: boolean;
   };
   onEntranceStage?: (stage: EntranceStage) => void;
   /** Bump `nonce` to play the exit (the entrance backwards) before the overlay window closes. */
-  exitRequest?: { nonce: number } | null;
+  exitRequest?: { nonce: number; preset?: EntrancePresetId | null; force?: boolean } | null;
   /** Called with the request's nonce once the exit finished (not when superseded). */
   onExitComplete?: (nonce: number) => void;
   /** Play the entrance when this surface is created (desktop overlay window). */
@@ -1004,16 +1006,18 @@ export function DynamicIslandGlass({
   // Exit: the entrance played backwards, then the owner closes the window.
   const onExitCompleteRef = useRef(onExitComplete);
   onExitCompleteRef.current = onExitComplete;
-  const runExit = (nonce: number) => {
+  const runExit = (nonce: number, opts: { preset?: EntrancePresetId | null; force?: boolean } = {}) => {
     entrancePlaySeqRef.current += 1;
     const controller = controllerRef.current!;
     const settings = normalizeEntranceSettings(entranceSettingsRef.current);
-    if (!settings.enabled) {
+    // `force` (temporary dismiss) always animates out, even with entrance animations disabled.
+    if (!settings.enabled && !opts.force) {
       onExitCompleteRef.current?.(nonce);
       return;
     }
     const cfg = resolveEntranceConfig(entranceSettingsRef.current, silhouetteRef.current, {
       reducedMotion: reducedMotionRef.current,
+      presetOverride: opts.preset ?? null,
     });
     entranceRunningRef.current = true; // the exit timeline owns geometry until the window closes
     void controller.playExit(cfg).then((completed) => {
@@ -1026,7 +1030,7 @@ export function DynamicIslandGlass({
     const nonce = exitRequest?.nonce ?? 0;
     if (nonce === lastExitNonce.current) return;
     lastExitNonce.current = nonce;
-    runExit(nonce);
+    runExit(nonce, { preset: exitRequest?.preset ?? null, force: exitRequest?.force });
   }, [exitRequest?.nonce]);
 
   // Plays ONLY when the surface is created (window creation / first mount), never on re-render.
@@ -1051,13 +1055,13 @@ export function DynamicIslandGlass({
     if (entranceReplay?.surface && entranceReplay.surface !== silhouette) return;
     if (entranceReplay?.reveal) {
       // Window shown again after an exit: play the entrance like a fresh window would.
-      if (!normalizeEntranceSettings(entranceSettingsRef.current).enabled) {
+      if (!normalizeEntranceSettings(entranceSettingsRef.current).enabled && !entranceReplay?.force) {
         entrancePlaySeqRef.current += 1;
         entranceRunningRef.current = false;
         controllerRef.current?.finish(); // no entrance: just the resting surface (undo the exit)
         return;
       }
-      runEntrance(null, { waitForCompositor: true });
+      runEntrance(entranceReplay?.preset ?? null, { waitForCompositor: true });
       return;
     }
     runEntrance(entranceReplay?.preset ?? null);
