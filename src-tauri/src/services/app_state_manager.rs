@@ -41,10 +41,12 @@ impl ApplicationStateManager {
     pub fn is_dynamic_island_active(app: &AppHandle) -> bool {
         if let Some(st) = app.try_state::<AppState>() {
             if let Ok((cfg, _)) = st.island.cached_config_and_mode() {
-                return cfg.enabled && cfg.overlay_window_open;
+                return cfg.enabled
+                    && cfg.overlay_window_open
+                    && !IslandWindowManager::is_temporarily_hidden();
             }
         }
-        IslandWindowManager::is_open(app)
+        IslandWindowManager::is_open(app) && !IslandWindowManager::is_temporarily_hidden()
     }
 
     pub fn take_pending_quick_settings() -> bool {
@@ -82,6 +84,12 @@ impl ApplicationStateManager {
         let Some(st) = app.try_state::<AppState>() else {
             return Ok(false);
         };
+        // If temporarily dismissed, clicking Enable/Toggle in the tray brings it back right away
+        // instead of disabling the whole island runtime.
+        if IslandWindowManager::is_temporarily_hidden() {
+            let _ = IslandWindowManager::restore_temporary(app, "manual");
+            return Ok(true);
+        }
         // The live runtime config is authoritative (cached: no SQLite read on the tray path);
         // update_config drives the window first, then persists and broadcasts the workspace.
         let (mut island, _) = st.island.cached_config_and_mode()?;

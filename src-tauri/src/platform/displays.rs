@@ -111,7 +111,22 @@ impl DisplayPlatform {
     #[cfg(target_os = "windows")]
     pub fn monitor_full_rect(index: usize) -> Option<(i32, i32, i32, i32)> {
         let results = Self::enumerate_monitor_full_rects();
-        results.get(index).copied().or_else(|| results.first().copied())
+        if let Some(r) = results.get(index).copied() {
+            return Some(r);
+        }
+        let primary = Self::resolve_monitor_index(index);
+        results.get(primary).copied().or_else(|| results.first().copied())
+    }
+
+    pub fn resolve_monitor_index(preferred: usize) -> usize {
+        let bounds = Self::enumerate_display_bounds();
+        if preferred < bounds.len() {
+            return preferred;
+        }
+        bounds
+            .iter()
+            .position(|d| d.is_primary)
+            .unwrap_or(0)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -134,5 +149,10 @@ impl DisplayPlatform {
     #[cfg(not(target_os = "windows"))]
     pub fn monitor_full_rect(_index: usize) -> Option<(i32, i32, i32, i32)> {
         Some((0, 0, 2560, 1440))
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn resolve_monitor_index(_preferred: usize) -> usize {
+        0
     }
 }

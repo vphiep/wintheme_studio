@@ -44,6 +44,8 @@ pub struct DynamicIslandConfig {
     pub enabled: bool,
     pub overlay_window_open: bool,
     pub material: GlassMaterialVariant,
+    #[serde(default = "default_theme_id")]
+    pub theme_id: String,
     pub monitor_index: usize,
     pub anchor: IslandHorizontalAnchor,
     pub top_offset_px: i32,
@@ -495,12 +497,17 @@ fn default_hotkey_action() -> String {
     "toggle_expand".into()
 }
 
+fn default_theme_id() -> String {
+    "liquid-glass".into()
+}
+
 impl Default for DynamicIslandConfig {
     fn default() -> Self {
         Self {
             enabled: true,
             overlay_window_open: false,
             material: GlassMaterialVariant::Dark,
+            theme_id: default_theme_id(),
             monitor_index: 0,
             anchor: IslandHorizontalAnchor::Center,
             top_offset_px: 12,
@@ -1120,6 +1127,7 @@ mod tests {
         }"#;
         let parsed: DynamicIslandConfig =
             serde_json::from_str(legacy_cfg_json).expect("legacy config deserializes");
+        assert_eq!(parsed.theme_id, "liquid-glass");
         assert_eq!(parsed.appearance_mode, IslandAppearanceMode::Adaptive);
         assert!(parsed.enable_hover_expansion);
         assert!(parsed.auto_activity_switching);

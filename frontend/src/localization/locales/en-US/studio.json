@@ -28,14 +28,31 @@
       "tray": "System Tray"
     },
     "previewTitle": "Interactive Stage Sandbox",
-    "previewDesc": "Optional local preview isolated from the live desktop Dynamic Island overlay.",
+    "previewDesc": "Full interactive local preview isolated from the live desktop Dynamic Island overlay.",
     "showPreview": "Open Stage",
     "hidePreview": "Hide Stage",
-    "previewCollapsedNote": "Preview collapsed. Use \"Open Stage\" above to inspect interactive states without altering your live overlay layout."
+    "previewCollapsedNote": "Preview collapsed. Use \"Open Stage\" above to inspect interactive states without altering your live overlay layout.",
+    "triggerNotif": "Test Toast",
+    "triggerQuickSettings": "Quick Settings",
+    "triggerSmartCompact": "Smart Compact",
+    "sampleNotifTitle": "Sample Notification",
+    "sampleNotifBody": "Now Playing · Instant Studio preview"
+  },
+  "preview": {
+    "backdropLabel": "Wallpaper",
+    "backdrops": {
+      "purple-glow": "Purple Glow",
+      "sunset": "Sunset Sky",
+      "cyan-flow": "Cyan Ocean",
+      "obsidian": "Obsidian",
+      "daylight": "Daylight"
+    }
   },
   "appearance": {
     "title": "Appearance",
     "subtitle": "Configure silhouette style, Liquid Glass material profile, dimensions, and system theme.",
+    "livePreviewTitle": "Live Theme & Surface Preview",
+    "livePreviewDesc": "Hover or select any theme above to preview your Notch/Island live across wallpapers.",
     "materialSection": "Material & Theme",
     "materialSectionDesc": "Applied cleanly to the Dynamic Island runtime overlay.",
     "enableRuntime": "Enable Dynamic Island Engine",
@@ -50,11 +67,16 @@
     "liveCanvasTitle": "Real-Time Three.js Renderer",
     "liveCanvasDesc": "Uses the same shader pipeline and Adaptive Visualizer Color Engine as the runtime.",
     "presetsDesc": "Curated combinations of shader mode, sensitivity, and palette contrast.",
-    "modesDesc": "Switch the active 3D geometry rendered inside media cards."
+    "modesDesc": "Switch the active 3D geometry rendered inside media cards.",
+    "islandClipPreview": "Live preview clipped inside your active Island theme"
   },
   "media": {
     "title": "Media",
     "subtitle": "Inspect Windows GSMTC sessions, content classification, and supported playback apps.",
+    "previewTitle": "Live Media Presentation & System HUD Preview",
+    "previewDesc": "Hover or click a presentation style to preview interactive playback with sample media fallback.",
+    "hudPreviewTitle": "Volume & Brightness HUD Preview",
+    "hudPreviewDesc": "Drag sliders to preview capsule styling under your active Island theme.",
     "detectionTitle": "Live Source Detection",
     "detectionDesc": "Real-time classification combining Windows SMTC metadata and browser context.",
     "activeSource": "Detected Application",
@@ -86,7 +108,9 @@
     "hoverSectionDesc": "Adjust responsiveness when pointing at or leaving the Dynamic Island.",
     "autoCollapseSeconds": "Auto-collapse Delay",
     "placementDesc": "Anchor display monitor, horizontal alignment, and fullscreen suppression.",
-    "notificationsDesc": "System volume/brightness HUD overlays and desktop notification testing."
+    "placementPreviewTitle": "Multi-Monitor & Anchor Placement Map",
+    "notificationsDesc": "System volume/brightness HUD overlays and desktop notification testing.",
+    "notificationPreviewTitle": "Live Inline Notification Preview"
   },
   "preferences": {
     "environmentTitle": "Application Environment",

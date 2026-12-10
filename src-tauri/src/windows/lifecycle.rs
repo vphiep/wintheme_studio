@@ -134,6 +134,7 @@ impl WindowLifecycleManager {
 
             if let Ok(window) = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::App(url.into()))
                 .title("WinTheme Studio")
+                .additional_browser_args(webview_power::WEBVIEW_BROWSER_ARGS)
                 .inner_size(1340.0, 860.0)
                 .min_inner_size(1080.0, 700.0)
                 .resizable(true)
@@ -171,7 +172,15 @@ impl WindowLifecycleManager {
             WindowEvent::Resized(_) => {
                 if let Some(main) = window.app_handle().get_webview_window("main") {
                     let minimized = window.is_minimized().unwrap_or(false);
-                    if minimized && !Self::is_exiting() && MINIMIZE_TO_TRAY.load(Ordering::Relaxed) {
+                    // Only park to tray on explicit user minimize — when Win+D / Show Desktop
+                    // minimizes all windows, keep Studio dormant on the taskbar so a second
+                    // Win+D restores it smoothly.
+                    let show_desktop_active = minimized && Win32Platform::is_desktop_shell_foreground();
+                    if minimized
+                        && !show_desktop_active
+                        && !Self::is_exiting()
+                        && MINIMIZE_TO_TRAY.load(Ordering::Relaxed)
+                    {
                         Self::park_main_in_tray(window.app_handle());
                     } else {
                         webview_power::set_main_dormant(&main, minimized);

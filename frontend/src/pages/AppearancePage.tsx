@@ -1,8 +1,14 @@
+import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { useLiquidGlass } from '../design-system/liquid-glass';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
-import type { GlassMaterialVariant, IslandAppearanceMode } from '../types/liquidGlass';
+import type {
+  DynamicIslandMode,
+  GlassMaterialVariant,
+  IslandAppearanceMode,
+  IslandThemeId,
+} from '../types/liquidGlass';
 import {
   StudioButton,
   StudioPageHeader,
@@ -12,6 +18,8 @@ import {
   StudioSlider,
   StudioToggle,
 } from '../components/studio/StudioPrimitives';
+import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
+import { IslandThemePicker } from '../components/dynamic-island/IslandThemePicker';
 import { IslandGlassMaterialPanel } from '../components/dynamic-island/IslandGlassMaterialPanel';
 import { EntranceAnimationPanel } from '../components/dynamic-island/EntranceAnimationPanel';
 
@@ -32,6 +40,8 @@ export function AppearancePage() {
   const appearance = useAppStore((s) => s.appearance);
   const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
   const setThemeMode = useAppStore((s) => s.setThemeMode);
+  const [hoveredThemeId, setHoveredThemeId] = useState<IslandThemeId | null>(null);
+  const [previewMode, setPreviewMode] = useState<DynamicIslandMode>('media');
   const { theme: glassTheme, setTheme: setGlassTheme, resetTheme: resetGlassTheme } = useLiquidGlass();
 
   if (!islandState) return null;
@@ -57,6 +67,58 @@ export function AppearancePage() {
         title={t('studio:appearance.title')}
         description={t('studio:appearance.subtitle')}
       />
+
+      {/* Whole-Island Theme Selector (Glass, Frosted, Solid Pitch-Black Notch) */}
+      <StudioSection
+        title={t('dynamic-island:themes.title')}
+        description={t('dynamic-island:themes.subtitle')}
+      >
+        <IslandThemePicker
+          value={cfg.theme_id ?? 'liquid-glass'}
+          appearanceMode={cfg.appearance_mode}
+          onHoverTheme={setHoveredThemeId}
+          onChange={(themeId) =>
+            void updateIslandConfig({
+              ...cfg,
+              theme_id: themeId,
+            })
+          }
+        />
+      </StudioSection>
+
+      {/* Live Theme & Surface Preview Stage */}
+      <StudioSection
+        title={t('studio:appearance.livePreviewTitle')}
+        description={t('studio:appearance.livePreviewDesc')}
+      >
+        <IslandFeaturePreview
+          state={islandState}
+          lighting={workspace?.lighting}
+          accentHex={appearance?.accent_color}
+          darkMode={darkMode}
+          mode={previewMode}
+          configPatch={{ theme_id: hoveredThemeId ?? cfg.theme_id ?? 'liquid-glass' }}
+          minHeightClassName={previewMode === 'expanded' || previewMode === 'media' ? 'min-h-[340px]' : 'min-h-[210px]'}
+          toolbarLeft={
+            <div className="flex flex-wrap gap-1">
+              {(['compact', 'media', 'expanded'] as const).map((modeId) => (
+                <button
+                  key={modeId}
+                  type="button"
+                  onClick={() => setPreviewMode(modeId)}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                    previewMode === modeId
+                      ? 'border-white bg-white text-[#090909]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
+                  }`}
+                >
+                  {t(`dynamic-island:modes.${modeId}`)}
+                </button>
+              ))}
+            </div>
+          }
+        />
+      </StudioSection>
 
       {/* Notch / Dynamic Island Appearance Mode */}
       <StudioSection

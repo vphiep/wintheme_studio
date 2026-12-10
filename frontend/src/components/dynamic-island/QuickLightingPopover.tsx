@@ -35,11 +35,13 @@ import { useLiquidGlass, useResolvedGlassMaterial } from '../../design-system/li
 import { useI18n } from '../../localization';
 import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import type {
+  IslandThemeId,
   LightingStudioConfig,
   MediaSessionInfo,
   SystemTelemetry,
   VisualizerMode,
 } from '../../types/liquidGlass';
+import { resolveAccessoryThemeOverrides } from './islandThemes';
 import { GlassButton, GlassSlider, GlassToggle } from '../glass';
 import { NetworkIcon } from './NetworkIcon';
 import { MarqueeText } from './MarqueeText';
@@ -72,6 +74,7 @@ interface QuickLightingPopoverProps {
   telemetry?: SystemTelemetry;
   media?: MediaSessionInfo;
   darkMode?: boolean;
+  themeId?: IslandThemeId;
   onSetVolume?: (percent: number) => void;
   onToggleMute?: () => void;
   onToggleMic?: () => void;
@@ -119,6 +122,7 @@ export function QuickLightingPopover({
   telemetry,
   media,
   darkMode = true,
+  themeId,
   onSetVolume,
   onToggleMute,
   onToggleMic,
@@ -156,8 +160,10 @@ export function QuickLightingPopover({
     }
   };
 
+  const themeOverride = resolveAccessoryThemeOverrides(themeId);
   const glass = useResolvedGlassMaterial({
     preset: 'thick',
+    appearance: themeOverride.toneOverride,
     borderRadius: POPOVER_RADIUS,
     tint: ambient.palette.primary,
     shadowIntensity: 0.56,
@@ -361,9 +367,10 @@ export function QuickLightingPopover({
           <div
             style={{
               ...surfacePaintStyles,
-              backdropFilter: innerBackdrop,
-              WebkitBackdropFilter: innerWebkitBackdrop,
-              color: glass.textColor,
+              ...themeOverride.style,
+              backdropFilter: themeOverride.style?.backdropFilter ?? innerBackdrop,
+              WebkitBackdropFilter: themeOverride.style?.WebkitBackdropFilter ?? innerWebkitBackdrop,
+              color: themeOverride.style?.color ?? glass.textColor,
               borderRadius: POPOVER_RADIUS,
               clipPath: `inset(0 round ${POPOVER_RADIUS}px)`,
               overflowY: 'auto',

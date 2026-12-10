@@ -23,7 +23,8 @@
         "transparent": false,
         "visible": false,
         "center": true,
-        "backgroundColor": "#070A10"
+        "backgroundColor": "#070A10",
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=--expose-gc"
       }
     ],
     "security": {

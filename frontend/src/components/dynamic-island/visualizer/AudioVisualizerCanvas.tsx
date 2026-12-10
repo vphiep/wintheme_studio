@@ -12,6 +12,8 @@ interface AudioVisualizerCanvasProps {
   paused?: boolean;
   /** Caps the drawing buffer at about this many pixels; omit to follow the quality profile only. */
   pixelBudget?: number;
+  /** Orb mode: draw the orb in the middle of the canvas (fullscreen stages) instead of to the right. */
+  centred?: boolean;
   className?: string;
 }
 
@@ -22,6 +24,7 @@ export function AudioVisualizerCanvas({
   isPlaying,
   paused = false,
   pixelBudget = 0,
+  centred = false,
   className = '',
 }: AudioVisualizerCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -51,6 +54,7 @@ export function AudioVisualizerCanvas({
       );
       engineRef.current = engine;
       engine.setPixelBudget(pixelBudget);
+      engine.setOrbCentred(centred);
     } catch {
       canvas.remove();
       canvasRef.current = null;
@@ -89,7 +93,8 @@ export function AudioVisualizerCanvas({
 
   useEffect(() => {
     engineRef.current?.setPixelBudget(pixelBudget);
-  }, [pixelBudget]);
+    engineRef.current?.setOrbCentred(centred);
+  }, [pixelBudget, centred]);
 
   useEffect(() => {
     if (adaptivePalette) {

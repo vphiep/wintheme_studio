@@ -7,6 +7,19 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Browser arguments for EVERY webview window. They all share one WebView2 environment, so the
+/// arguments must be identical (a window built with different ones fails to create); the `main`
+/// window from `tauri.conf.json` carries the same string (`additionalBrowserArgs`, checked by a
+/// test below).
+///
+/// - The `--disable-features` list is wry's default, kept because setting any argument replaces it.
+/// - `--expose-gc` lets the pages run a full "last-resort" GC once they are idle
+///   (`frontend/src/services/memoryJanitor.ts`). Chromium otherwise collects garbage only when a
+///   heap reaches its growth limit, so the style/animation garbage of a few page switches stayed
+///   resident: measured 535 -> 400 MB after one sweep, and run-to-run swings of ~150 MB.
+pub const WEBVIEW_BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=--expose-gc";
+
 use tauri::{Runtime, WebviewWindow};
 
 static MAIN_DORMANT: AtomicBool = AtomicBool::new(false);
@@ -57,3 +70,19 @@ fn set_dormant<R: Runtime>(window: &WebviewWindow<R>, dormant: bool) {
 
 #[cfg(not(target_os = "windows"))]
 fn set_dormant<R: Runtime>(_window: &WebviewWindow<R>, _dormant: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::WEBVIEW_BROWSER_ARGS;
+
+    #[test]
+    fn main_window_config_uses_the_shared_browser_args() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).expect("tauri.conf.json");
+        let main = conf["app"]["windows"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["label"] == "main"))
+            .expect("main window in tauri.conf.json");
+        assert_eq!(main["additionalBrowserArgs"].as_str(), Some(WEBVIEW_BROWSER_ARGS));
+    }
+}

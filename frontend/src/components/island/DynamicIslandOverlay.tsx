@@ -155,7 +155,9 @@ export function DynamicIslandOverlay() {
     void tauriClient.updateIslandConfig({ ...cfg, pinned_media: next }).then(setIslandState);
   }, []);
   const exitGenerationRef = useRef<Map<number, number>>(new Map());
-  const lastBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const committedBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const targetBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const shrinkBoundsTimerRef = useRef<number | null>(null);
   const lastPopoverRef = useRef<boolean | null>(null);
   const revealedRef = useRef(false);
 
@@ -173,12 +175,57 @@ export function DynamicIslandOverlay() {
     if (entranceReplay.reveal) void tauriClient.revealIslandWindow();
   }, [entranceReplay.nonce]);
 
+  useEffect(() => {
+    return () => {
+      if (shrinkBoundsTimerRef.current !== null) {
+        window.clearTimeout(shrinkBoundsTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleLayoutBoundsChange = useCallback((width: number, height: number) => {
     const rw = Math.round(width);
     const rh = Math.round(height);
-    if (lastBoundsRef.current.w === rw && lastBoundsRef.current.h === rh) return;
-    lastBoundsRef.current = { w: rw, h: rh };
-    void tauriClient.setIslandLayoutBounds(rw, rh);
+    if (targetBoundsRef.current.w === rw && targetBoundsRef.current.h === rh) return;
+    targetBoundsRef.current = { w: rw, h: rh };
+
+    const cur = committedBoundsRef.current;
+    const commit = (w: number, h: number) => {
+      if (committedBoundsRef.current.w === w && committedBoundsRef.current.h === h) return;
+      committedBoundsRef.current = { w, h };
+      void tauriClient.setIslandLayoutBounds(w, h);
+    };
+
+    if (cur.w === 0 && cur.h === 0) {
+      commit(rw, rh);
+      return;
+    }
+
+    const growsW = rw > cur.w;
+    const growsH = rh > cur.h;
+    const shrinksW = rw < cur.w;
+    const shrinksH = rh < cur.h;
+
+    if (growsW || growsH) {
+      if (shrinkBoundsTimerRef.current !== null) {
+        window.clearTimeout(shrinkBoundsTimerRef.current);
+        shrinkBoundsTimerRef.current = null;
+      }
+      commit(Math.max(rw, cur.w), Math.max(rh, cur.h));
+    }
+
+    // Delay shrinking the OS window until Framer Motion's spring animation settles (~380 ms),
+    // preventing mid-animation clipping and 1-frame SetWindowPos resize/reposition jumps.
+    if (shrinksW || shrinksH) {
+      if (shrinkBoundsTimerRef.current !== null) {
+        window.clearTimeout(shrinkBoundsTimerRef.current);
+      }
+      shrinkBoundsTimerRef.current = window.setTimeout(() => {
+        shrinkBoundsTimerRef.current = null;
+        const target = targetBoundsRef.current;
+        commit(target.w, target.h);
+      }, 380);
+    }
   }, []);
 
   // Lighting patches sent from this window whose responses have not arrived yet; they stay
@@ -363,6 +410,7 @@ export function DynamicIslandOverlay() {
     void listen(ISLAND_UNPARK_EVENT, () => {
       exitGenerationRef.current.clear();
       dismissExitNoncesRef.current.clear();
+      setExitRequest(null);
       visibilityRef.current?.reset();
       setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null, reveal: true }));
     }).then((fn) => {
@@ -385,7 +433,8 @@ export function DynamicIslandOverlay() {
     // Re-enabled while the exit was running: the window stays, so bring the island back in.
     void listen(ISLAND_EXIT_CANCEL_EVENT, () => {
       exitGenerationRef.current.clear();
-      setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null }));
+      setExitRequest(null);
+      setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null, reveal: true }));
     }).then((fn) => {
       unlistenExitCancel = fn;
     });

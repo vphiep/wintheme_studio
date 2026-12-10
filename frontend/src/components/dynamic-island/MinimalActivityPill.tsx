@@ -4,12 +4,14 @@ import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
 import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
-import type { GlassMaterialVariant } from '../../types/liquidGlass';
+import type { GlassMaterialVariant, IslandThemeId } from '../../types/liquidGlass';
 import type { SecondaryActivityItem } from './IslandStateMachine';
+import { resolveAccessoryThemeOverrides } from './islandThemes';
 
 interface MinimalActivityPillProps {
   item: SecondaryActivityItem;
   variant: GlassMaterialVariant;
+  themeId?: IslandThemeId;
   tone: 'dark' | 'light' | 'adaptive';
   accentHex: string;
   height?: number;
@@ -27,6 +29,7 @@ interface MinimalActivityPillProps {
 export function MinimalActivityPill({
   item,
   variant,
+  themeId,
   tone,
   accentHex,
   height = 40,
@@ -36,10 +39,11 @@ export function MinimalActivityPill({
 }: MinimalActivityPillProps) {
   const { getSpring, reducedMotion } = useMotionEngine();
   const spring = accessibleSpring(getSpring('bouncy'), reducedMotion);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId);
 
   const glass = useResolvedGlassMaterial({
     preset: variant,
-    appearance: tone,
+    appearance: themeOverride.toneOverride ?? tone,
     borderRadius: 999,
     tint: accentHex,
     opacity: isDesktopOverlay ? 0.34 : undefined,
@@ -78,13 +82,14 @@ export function MinimalActivityPill({
       aria-label={item.label}
       style={{
         ...glass.containerStyle,
+        ...themeOverride.style,
         height,
         minWidth: height,
-        color: glass.textColor,
+        color: themeOverride.style?.color ?? glass.textColor,
       }}
       className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5 shadow-xl"
     >
-      {glass.renderSpecularLayer && (
+      {glass.renderSpecularLayer && !themeOverride.isMatte && (
         <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
       )}
       <Icon

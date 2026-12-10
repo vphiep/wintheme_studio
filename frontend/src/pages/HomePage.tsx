@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { ArrowUpRight, Eye, EyeOff } from 'lucide-react';
-import { DynamicIsland } from '../components/dynamic-island/DynamicIsland';
+import { ArrowUpRight, Bell, Eye, EyeOff, Minimize2, Palette, Sparkles } from 'lucide-react';
+import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import {
   StudioBadge,
   StudioButton,
@@ -36,19 +36,17 @@ export function HomePage() {
   const setActiveNav = useAppStore((s) => s.setActiveNav);
   const setIslandMode = useAppStore((s) => s.setIslandMode);
   const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
-  const updateLighting = useAppStore((s) => s.updateLighting);
   const pushIslandNotification = useAppStore((s) => s.pushIslandNotification);
-  const dismissIslandNotification = useAppStore((s) => s.dismissIslandNotification);
-  const updateIslandMedia = useAppStore((s) => s.updateIslandMedia);
-  const controlMediaSession = useAppStore((s) => s.controlMediaSession);
-  const seekMediaSession = useAppStore((s) => s.seekMediaSession);
-  const selectMediaSession = useAppStore((s) => s.selectMediaSession);
-  const setSystemVolume = useAppStore((s) => s.setSystemVolume);
-  const setSystemMute = useAppStore((s) => s.setSystemMute);
-  const setSystemBrightness = useAppStore((s) => s.setSystemBrightness);
-  const setThemeMode = useAppStore((s) => s.setThemeMode);
 
-  const [showStagePreview, setShowStagePreview] = useState(false);
+  const [showStagePreview, setShowStagePreview] = useState(true);
+  const [previewNotification, setPreviewNotification] = useState<{
+    id: string;
+    title: string;
+    body: string;
+  } | null>(null);
+  const [previewQuickSettingsNonce, setPreviewQuickSettingsNonce] = useState(0);
+  const [previewEntranceNonce, setPreviewEntranceNonce] = useState(0);
+  const [previewSmartCompact, setPreviewSmartCompact] = useState(false);
 
   if (!islandState || !workspace) return null;
 
@@ -254,54 +252,101 @@ export function HomePage() {
       >
         {showStagePreview ? (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  ['compact', 'media', 'expanded', 'interactive', 'notification', 'system_status'] as const
-                ).map((modeId) => (
-                  <button
-                    key={modeId}
-                    type="button"
-                    onClick={() => void setIslandMode(modeId)}
-                    className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-                      islandState.mode === modeId
-                        ? 'border-white bg-white text-[#090909]'
-                        : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
-                    }`}
+            <IslandFeaturePreview
+              state={islandState}
+              lighting={workspace.lighting}
+              accentHex={appearance?.accent_color ?? '#38BDF8'}
+              darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
+              mode={previewNotification ? 'notification' : islandState.mode}
+              notificationOverride={previewNotification}
+              smartCompact={previewSmartCompact}
+              openQuickSettingsNonce={previewQuickSettingsNonce}
+              entranceReplay={
+                previewEntranceNonce > 0 ? { nonce: previewEntranceNonce } : undefined
+              }
+              minHeightClassName={
+                islandState.mode === 'expanded' || islandState.mode === 'media'
+                  ? 'min-h-[340px]'
+                  : 'min-h-[240px]'
+              }
+              toolbarLeft={
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      'compact',
+                      'media',
+                      'expanded',
+                      'interactive',
+                      'notification',
+                      'system_status',
+                    ] as const
+                  ).map((modeId) => (
+                    <button
+                      key={modeId}
+                      type="button"
+                      onClick={() => {
+                        setPreviewNotification(null);
+                        setPreviewSmartCompact(false);
+                        void setIslandMode(modeId);
+                      }}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                        !previewNotification && islandState.mode === modeId
+                          ? 'border-white bg-white text-[#090909]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
+                      }`}
+                    >
+                      {t(`dynamic-island:modes.${modeId}`)}
+                    </button>
+                  ))}
+                </div>
+              }
+              toolbarRight={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StudioButton
+                    size="sm"
+                    variant={previewNotification ? 'primary' : 'secondary'}
+                    onClick={() => {
+                      if (previewNotification) {
+                        setPreviewNotification(null);
+                      } else {
+                        setPreviewNotification({
+                          id: 'home-preview-notif',
+                          title: t('studio:home.sampleNotifTitle'),
+                          body: t('studio:home.sampleNotifBody'),
+                        });
+                      }
+                    }}
                   >
-                    {t(`dynamic-island:modes.${modeId}`)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="relative flex min-h-[260px] items-start justify-center rounded-xl border border-[var(--border-subtle)] bg-[#050505] p-6">
-              <DynamicIsland
-                state={islandState}
-                lighting={workspace.lighting}
-                accentHex={appearance?.accent_color ?? '#38BDF8'}
-                darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
-                tone="dark"
-                onDismissNotification={(id) => void dismissIslandNotification(id)}
-                onModeChange={(mode) => void setIslandMode(mode)}
-                onUpdateMedia={(media) => void updateIslandMedia(media)}
-                onMediaAction={(action) => void controlMediaSession(action)}
-                onSeekMedia={(pos) => seekMediaSession(pos)}
-                onSelectSession={(sid) => void selectMediaSession(sid)}
-                onSetVolume={(pct) => void setSystemVolume(pct)}
-                onToggleMute={(muted) => void setSystemMute(muted)}
-                onSetBrightness={(pct) => void setSystemBrightness(pct)}
-                onToggleThemeMode={() => {
-                  if (!appearance) return;
-                  void setThemeMode(appearance.app_mode === 'dark' ? 'light' : 'dark');
-                }}
-                onChangeLighting={(patch) => void updateLighting(patch)}
-                onToggleAudioReactivity={(enabled) =>
-                  void updateLighting({ audio_reactivity_enabled: enabled })
-                }
-                onOpenFullLightingStudio={() => setActiveNav('lighting')}
-              />
-            </div>
+                    <Bell className="h-3 w-3" />
+                    {t('studio:home.triggerNotif')}
+                  </StudioButton>
+                  <StudioButton
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setPreviewQuickSettingsNonce((n) => n + 1)}
+                  >
+                    <Palette className="h-3 w-3" />
+                    {t('studio:home.triggerQuickSettings')}
+                  </StudioButton>
+                  <StudioButton
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setPreviewEntranceNonce((n) => n + 1)}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {t('dynamic-island:entrance.preview')}
+                  </StudioButton>
+                  <StudioButton
+                    size="sm"
+                    variant={previewSmartCompact ? 'primary' : 'secondary'}
+                    onClick={() => setPreviewSmartCompact((v) => !v)}
+                  >
+                    <Minimize2 className="h-3 w-3" />
+                    {t('studio:home.triggerSmartCompact')}
+                  </StudioButton>
+                </div>
+              }
+            />
           </div>
         ) : (
           <p className="text-xs text-[var(--text-muted)]">

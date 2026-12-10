@@ -24,6 +24,7 @@ import {
   StudioToggle,
 } from '../../studio/StudioPrimitives';
 import { normalizeSmartPositioning, parseProcessList } from './smartSettings';
+import { getIslandTheme } from '../islandThemes';
 
 const KINDS: SmartAppKind[] = ['browser', 'ide', 'design', 'music_player', 'video_player', 'game', 'generic'];
 const newId = (prefix: string) =>
@@ -47,9 +48,126 @@ export function SmartIslandPanel({ config, onChange }: SmartIslandPanelProps) {
 
   const status = useSmartStatus(smart.enabled);
   const off = !smart.enabled;
+  const [scenario, setScenario] = useState<'clear' | 'collision' | 'fullscreen'>('collision');
+  const activeTheme = getIslandTheme(config.theme_id);
+  const previewPillBg =
+    activeTheme.surfaceStyle === 'matte' && activeTheme.solidColor
+      ? `rgb(${activeTheme.solidColor.join(',')})`
+      : activeTheme.polarity === 'light'
+      ? 'rgba(248, 250, 252, 0.9)'
+      : 'rgba(15, 23, 42, 0.92)';
+
+  const simulatedOutcome = (() => {
+    if (!smart.enabled) return { position: 'default' as const, reasonKey: 'reason_disabled' };
+    if (scenario === 'clear') return { position: 'default' as const, reasonKey: 'reason_no_collision' };
+    if (scenario === 'fullscreen') {
+      if (smart.fullscreen_behavior === 'auto_hide') {
+        return { position: 'hidden' as const, reasonKey: 'reason_fullscreen_video' };
+      }
+      if (smart.fullscreen_behavior === 'compact') {
+        return { position: 'compact' as const, reasonKey: 'reason_fullscreen_compact' };
+      }
+      return { position: 'default' as const, reasonKey: 'reason_fullscreen_keep' };
+    }
+    if (!smart.occlusion_awareness) {
+      return { position: 'default' as const, reasonKey: 'reason_occlusion_off' };
+    }
+    if (smart.collision_fallback === 'auto_hide') {
+      return { position: 'hidden' as const, reasonKey: 'reason_collision' };
+    }
+    if (smart.collision_fallback === 'compact') {
+      return { position: 'compact' as const, reasonKey: 'reason_collision' };
+    }
+    if (smart.allow_left) return { position: 'left' as const, reasonKey: 'reason_collision' };
+    if (smart.allow_right) return { position: 'right' as const, reasonKey: 'reason_collision' };
+    return { position: 'compact' as const, reasonKey: 'reason_collision' };
+  })();
 
   return (
     <div className="space-y-5">
+      <StudioSection
+        title={t('dynamic-island:smart.previewTitle')}
+        description={t('dynamic-island:smart.previewDesc')}
+        right={
+          <div className="flex flex-wrap gap-1.5">
+            {(['clear', 'collision', 'fullscreen'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setScenario(id)}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                  scenario === id
+                    ? 'border-white bg-white text-[#090909]'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                {t(`dynamic-island:smart.scenarios.${id}`)}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        <div className="space-y-2">
+          <div className="relative h-28 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[#09090B]">
+            {/* Simulated Desktop / App Window */}
+            {scenario !== 'fullscreen' ? (
+              <div className="absolute inset-x-4 bottom-0 top-2 rounded-t-md border border-white/15 bg-zinc-900/90">
+                {scenario === 'collision' && (
+                  <div className="mx-auto mt-1 flex h-6 w-48 items-center justify-center rounded border border-amber-400/50 bg-amber-500/15 px-2 text-[9.5px] font-medium text-amber-200">
+                    {t('dynamic-island:smart.simulatedToolbar')}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-indigo-950/90 via-slate-900 to-zinc-950 text-[11px] font-medium text-white/60">
+                {t('dynamic-island:smart.reason_fullscreen_video')}
+              </div>
+            )}
+
+            {/* Simulated Island Position */}
+            {simulatedOutcome.position !== 'hidden' && (
+              <div
+                className={`absolute transition-all duration-300 ${
+                  config.appearance_mode === 'notch' ? 'top-0 rounded-b-lg' : 'top-1.5 rounded-full'
+                } border border-white/25 px-2.5 py-1 text-[10px] font-medium ${
+                  activeTheme.polarity === 'light' ? 'text-slate-900' : 'text-white'
+                }`}
+                style={{
+                  background: previewPillBg,
+                  left:
+                    simulatedOutcome.position === 'left'
+                      ? '18%'
+                      : simulatedOutcome.position === 'right'
+                      ? '82%'
+                      : '50%',
+                  transform: 'translateX(-50%)',
+                  width: simulatedOutcome.position === 'compact' ? '82px' : '128px',
+                  textAlign: 'center',
+                }}
+              >
+                {simulatedOutcome.position === 'compact' ? '11:52' : 'Studio · Live'}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+            <span>
+              {t(`dynamic-island:smart.${simulatedOutcome.reasonKey}`)}
+            </span>
+            <span className="font-mono text-[10.5px] text-white">
+              {simulatedOutcome.position === 'hidden'
+                ? t('dynamic-island:smart.vis_auto_hidden')
+                : t(
+                    `dynamic-island:smart.pos_${
+                      simulatedOutcome.position === 'default'
+                        ? 'default'
+                        : simulatedOutcome.position
+                    }`
+                  )}
+            </span>
+          </div>
+        </div>
+      </StudioSection>
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <StudioSection
           title={t('dynamic-island:smart.title')}

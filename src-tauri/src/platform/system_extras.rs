@@ -63,6 +63,7 @@ pub fn set_screen_light(app: &AppHandle, on: bool) -> Result<bool, String> {
         WebviewUrl::App("index.html?window=screen-light".into()),
     )
     .title("Screen light")
+    .additional_browser_args(crate::platform::webview_power::WEBVIEW_BROWSER_ARGS)
     .decorations(false)
     .resizable(false)
     .always_on_top(true)

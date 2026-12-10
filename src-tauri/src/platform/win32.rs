@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use crate::errors::{AppError, AppResult};
 use crate::models::settings::{CurrentAppearanceSnapshot, ThemeMode, WindowsVersionInfo};
@@ -6,6 +7,11 @@ use crate::platform::registry::RegistryPlatform;
 
 const PERSONALIZE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const DWM_KEY: &str = r"Software\Microsoft\Windows\DWM";
+
+static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
+static OLD_OVERLAY_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+static OVERLAY_INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
+static OVERLAY_INTENTIONALLY_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 pub struct Win32Platform;
 
@@ -118,8 +124,109 @@ impl Win32Platform {
     #[cfg(not(target_os = "windows"))]
     pub fn apply_window_backdrop(_hwnd_raw: isize) {}
 
+    #[cfg(target_os = "windows")]
+    unsafe extern "system" fn overlay_wnd_proc(
+        hwnd: windows::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: windows::Win32::Foundation::WPARAM,
+        lparam: windows::Win32::Foundation::LPARAM,
+    ) -> windows::Win32::Foundation::LRESULT {
+        use windows::Win32::Foundation::LRESULT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CallWindowProcW, DefWindowProcW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
+            SC_MAXIMIZE, SC_MINIMIZE, SIZE_MINIMIZED, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_NCDESTROY, WM_SIZE,
+            WM_STYLECHANGING, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        };
+
+        const WM_RESTORE_OVERLAY_ZORDER: u32 = 0x8000 + 0x57; // WM_APP + 0x57
+
+        match msg {
+            // Never let Explorer Show Desktop (Win+D) or Win+M minimize the island overlay.
+            WM_SYSCOMMAND => {
+                let cmd = (wparam.0 as u32) & 0xFFF0;
+                if cmd == SC_MINIMIZE || cmd == SC_MAXIMIZE {
+                    return LRESULT(0);
+                }
+            }
+            WM_SIZE => {
+                if wparam.0 == SIZE_MINIMIZED as usize
+                    && !OVERLAY_INTENTIONALLY_HIDDEN.load(Ordering::SeqCst)
+                {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(hwnd),
+                        WM_RESTORE_OVERLAY_ZORDER,
+                        windows::Win32::Foundation::WPARAM(0),
+                        windows::Win32::Foundation::LPARAM(0),
+                    );
+                }
+            }
+            WM_RESTORE_OVERLAY_ZORDER => {
+                if !OVERLAY_INTENTIONALLY_HIDDEN.load(Ordering::SeqCst) {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+                return LRESULT(0);
+            }
+            // Prevent tao/WebView2 from stripping WS_EX_TOOLWINDOW or restoring WS_EX_APPWINDOW.
+            WM_STYLECHANGING => {
+                if wparam.0 == GWL_EXSTYLE.0 as usize && lparam.0 != 0 {
+                    let styles = &mut *(lparam.0 as *mut STYLESTRUCT);
+                    let mut next = (styles.styleNew & !WS_EX_APPWINDOW.0)
+                        | WS_EX_TOOLWINDOW.0
+                        | WS_EX_TOPMOST.0;
+                    if !OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed) {
+                        next |= WS_EX_NOACTIVATE.0;
+                    }
+                    styles.styleNew = next;
+                }
+            }
+            WM_NCDESTROY => {
+                let old = OLD_OVERLAY_WNDPROC.swap(0, Ordering::SeqCst);
+                OVERLAY_HWND.store(0, Ordering::SeqCst);
+                if old != 0 {
+                    let prev_fn: unsafe extern "system" fn(
+                        windows::Win32::Foundation::HWND,
+                        u32,
+                        windows::Win32::Foundation::WPARAM,
+                        windows::Win32::Foundation::LPARAM,
+                    ) -> LRESULT = std::mem::transmute(old as usize);
+                    return CallWindowProcW(Some(prev_fn), hwnd, msg, wparam, lparam);
+                }
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            }
+            _ => {}
+        }
+
+        let old = OLD_OVERLAY_WNDPROC.load(Ordering::SeqCst);
+        if old != 0 {
+            let prev_fn: unsafe extern "system" fn(
+                windows::Win32::Foundation::HWND,
+                u32,
+                windows::Win32::Foundation::WPARAM,
+                windows::Win32::Foundation::LPARAM,
+            ) -> LRESULT = std::mem::transmute(old as usize);
+            CallWindowProcW(Some(prev_fn), hwnd, msg, wparam, lparam)
+        } else {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    pub fn set_overlay_hidden_state(hidden: bool) {
+        OVERLAY_INTENTIONALLY_HIDDEN.store(hidden, Ordering::SeqCst);
+    }
+
     /// Preserves tao/WebView2 per-pixel alpha composition while hiding overlay from Alt-Tab
-    /// and disabling DWM native border outline without overwriting DWM blur-behind transparency.
+    /// and Windows Show Desktop (`Win + D`), and disables DWM native border outline.
     #[cfg(target_os = "windows")]
     pub fn configure_overlay_hwnd(hwnd_raw: isize) {
         use windows::Win32::Foundation::HWND;
@@ -127,19 +234,60 @@ impl Win32Platform {
             DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
             DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         };
+        use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GetWindowLongPtrW, GetWindowThreadProcessId, SetWindowLongPtrW, SetWindowPos,
+            GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
         };
 
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         let corner = DWMWCP_DONOTROUND.0;
         let no_border = DWMWA_COLOR_NONE;
         unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let next_style = style & !((WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize);
+            if next_style != style {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+            }
+
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next_ex = ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
+            let mut next_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
+                | (WS_EX_TOOLWINDOW.0 as isize)
+                | (WS_EX_TOPMOST.0 as isize);
+            if OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed) {
+                next_ex &= !(WS_EX_NOACTIVATE.0 as isize);
+            } else {
+                next_ex |= WS_EX_NOACTIVATE.0 as isize;
+            }
             if next_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
             }
+
+            // Subclass only on the HWND's owning thread.
+            let hwnd_tid = GetWindowThreadProcessId(hwnd, None);
+            if hwnd_tid != 0 && hwnd_tid == GetCurrentThreadId() {
+                let proc_ptr = Self::overlay_wnd_proc as *const () as isize;
+                let cur_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+                if cur_proc != 0 && cur_proc != proc_ptr {
+                    OVERLAY_HWND.store(hwnd_raw, Ordering::SeqCst);
+                    let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_ptr);
+                    if prev != 0 && prev != proc_ptr {
+                        OLD_OVERLAY_WNDPROC.store(prev, Ordering::SeqCst);
+                    }
+                }
+            }
+
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
 
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -153,6 +301,107 @@ impl Win32Platform {
                 &no_border as *const _ as *const std::ffi::c_void,
                 std::mem::size_of_val(&no_border) as u32,
             );
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn ensure_overlay_topmost(hwnd_raw: isize) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+            SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        };
+
+        if hwnd_raw == 0 || OVERLAY_INTENTIONALLY_HIDDEN.load(Ordering::SeqCst) {
+            return;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let styles_bad = (ex & WS_EX_TOOLWINDOW.0) == 0
+                || (ex & WS_EX_TOPMOST.0) == 0
+                || (ex & WS_EX_APPWINDOW.0) != 0;
+            if styles_bad {
+                Self::configure_overlay_hwnd(hwnd_raw);
+            }
+            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    pub fn is_desktop_or_shell_class(class_name: &str) -> bool {
+        matches!(
+            class_name,
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Shell_Desktop"
+                | "ApplicationManager_DesktopShellWindow"
+                | "Windows.UI.Core.CoreWindow"
+                | "Windows.UI.Input.InputSite.WindowClass"
+                | "XamlExplorerHostIslandWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+                | "NotifyIconOverflowWindow"
+                | "TaskListThumbnailWnd"
+                | "EdgeUiInputWndClass"
+                | "EdgeUiInputTopWndClass"
+                | "DummyDWMListenerWindow"
+                | "ForegroundStaging"
+                | "DesktopWindowXamlSource"
+                | "SysShadow"
+                | "CEF-OSC-WIDGET"
+        )
+    }
+
+    pub fn is_shell_or_overlay_process(process_name: &str, class_name: &str) -> bool {
+        if process_name == "explorer.exe"
+            && !matches!(class_name, "CabinetWClass" | "ExploreWClass")
+        {
+            return true;
+        }
+        matches!(
+            process_name,
+            "searchhost.exe"
+                | "startmenuexperiencehost.exe"
+                | "shellexperiencehost.exe"
+                | "textinputhost.exe"
+                | "widgets.exe"
+                | "lockapp.exe"
+                | "screenclippinghost.exe"
+                | "wallpaper32.exe"
+                | "wallpaper64.exe"
+                | "lively.exe"
+        )
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn is_desktop_shell_foreground() -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut buf = [0u16; 64];
+            let len = GetClassNameW(fg, &mut buf);
+            if len <= 0 {
+                return false;
+            }
+            let cls = String::from_utf16_lossy(&buf[..len as usize]);
+            matches!(cls.as_str(), "Progman" | "WorkerW")
         }
     }
 
@@ -199,6 +448,14 @@ impl Win32Platform {
     pub fn configure_overlay_hwnd(_hwnd_raw: isize) {}
 
     #[cfg(not(target_os = "windows"))]
+    pub fn ensure_overlay_topmost(_hwnd_raw: isize) {}
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn is_desktop_shell_foreground() -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "windows"))]
     pub fn set_exclude_from_capture(_hwnd_raw: isize, _exclude: bool) -> bool {
         false
     }
@@ -210,16 +467,23 @@ impl Win32Platform {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, GWL_EXSTYLE,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         };
 
+        OVERLAY_INPUT_ACTIVE.store(active, Ordering::Relaxed);
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let next_ex = if active {
-                (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_NOACTIVATE.0 as isize)
+                ((ex & !(WS_EX_APPWINDOW.0 as isize))
+                    | (WS_EX_TOOLWINDOW.0 as isize)
+                    | (WS_EX_TOPMOST.0 as isize))
+                    & !(WS_EX_NOACTIVATE.0 as isize)
             } else {
-                ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize)
+                (ex & !(WS_EX_APPWINDOW.0 as isize))
+                    | (WS_EX_TOOLWINDOW.0 as isize)
+                    | (WS_EX_TOPMOST.0 as isize)
+                    | (WS_EX_NOACTIVATE.0 as isize)
             };
             if next_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
@@ -492,33 +756,54 @@ impl Win32Platform {
         wl <= ml + TOL && wt <= mt + TOL && wr >= mr - TOL && wb >= mb - TOL
     }
 
-    /// Returns true if a visible, non-shell foreground window currently covers `mon_rect`
+    /// Returns true if a visible, non-shell window currently covers `mon_rect`
     /// fullscreen (e.g. YouTube fullscreen, VLC, games), ignoring WinTheme Studio itself.
+    ///
+    /// First checks the foreground window; if the user is focused on another monitor in a
+    /// multi-monitor setup, walks the Z-order on `mon_rect` so a fullscreen video or game still
+    /// running on `mon_rect` is not uncovered when the user clicks another screen.
     #[cfg(target_os = "windows")]
     pub fn is_foreground_fullscreen_on_monitor(mon_rect: (i32, i32, i32, i32)) -> bool {
-        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
         use windows::Win32::System::Threading::GetCurrentProcessId;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-            IsIconic, IsWindowVisible,
+            GetClassNameW, GetForegroundWindow, GetLayeredWindowAttributes, GetTopWindow,
+            GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT, LWA_ALPHA, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
         };
 
-        unsafe {
-            let fg = GetForegroundWindow();
-            if fg.0.is_null() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
-                return false;
+        unsafe fn is_hidden_or_shell(hwnd: HWND, own_pid: u32) -> bool {
+            if hwnd.0.is_null() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return true;
             }
-
-            let mut fg_pid: u32 = 0;
-            GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-            if fg_pid == 0 || fg_pid == GetCurrentProcessId() {
-                return false;
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == own_pid {
+                return true;
             }
-
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TRANSPARENT.0 != 0 {
+                return true;
+            }
+            if ex & WS_EX_LAYERED.0 != 0 {
+                let mut alpha: u8 = 255;
+                let mut lwa_flags = windows::Win32::UI::WindowsAndMessaging::LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut lwa_flags))
+                    .is_ok()
+                    && (lwa_flags.0 & LWA_ALPHA.0 != 0)
+                    && alpha == 0
+                {
+                    return true;
+                }
+            }
             let mut cloaked: u32 = 0;
             if DwmGetWindowAttribute(
-                fg,
+                hwnd,
                 DWMWA_CLOAKED,
                 &mut cloaked as *mut u32 as *mut std::ffi::c_void,
                 std::mem::size_of::<u32>() as u32,
@@ -526,27 +811,77 @@ impl Win32Platform {
             .is_ok()
                 && cloaked != 0
             {
-                return false;
+                return true;
             }
-
             let mut class_buf = [0u16; 128];
-            let len = GetClassNameW(fg, &mut class_buf);
+            let len = GetClassNameW(hwnd, &mut class_buf);
             if len > 0 {
                 let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
-                if matches!(
-                    class_name.as_str(),
-                    "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-                ) {
-                    return false;
+                if Win32Platform::is_desktop_or_shell_class(&class_name) {
+                    return true;
+                }
+            }
+            false
+        }
+
+        unsafe {
+            let own_pid = GetCurrentProcessId();
+            let fg = GetForegroundWindow();
+            if !is_hidden_or_shell(fg, own_pid) {
+                let mut rect = RECT::default();
+                if GetWindowRect(fg, &mut rect).is_ok() {
+                    let wr = (rect.left, rect.top, rect.right, rect.bottom);
+                    if Self::rect_covers_monitor(wr, mon_rect) {
+                        return true;
+                    }
+                    // If the foreground window is already on `mon_rect` (and not fullscreen),
+                    // the user is interacting with a normal window on this monitor.
+                    let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if !hmon.0.is_null() && GetMonitorInfoW(hmon, &mut info).as_bool() {
+                        let r = info.rcMonitor;
+                        if (r.left, r.top, r.right, r.bottom) == mon_rect {
+                            return false;
+                        }
+                    }
                 }
             }
 
-            let mut rect = RECT::default();
-            if GetWindowRect(fg, &mut rect).is_err() {
-                return false;
+            // Foreground is on another monitor (or shell/own): inspect the topmost real window on `mon_rect`.
+            let mon_area = (i64::from(mon_rect.2 - mon_rect.0).max(1))
+                * (i64::from(mon_rect.3 - mon_rect.1).max(1));
+            let mut w = GetTopWindow(None).unwrap_or_default();
+            let mut guard = 0;
+            while !w.0.is_null() && guard < 256 {
+                guard += 1;
+                let next = GetWindow(w, GW_HWNDNEXT).unwrap_or_default();
+                if is_hidden_or_shell(w, own_pid) {
+                    w = next;
+                    continue;
+                }
+                let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
+                if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0 {
+                    w = next;
+                    continue;
+                }
+                let mut rect = RECT::default();
+                if GetWindowRect(w, &mut rect).is_ok() {
+                    let wr = (rect.left, rect.top, rect.right, rect.bottom);
+                    if Self::rect_covers_monitor(wr, mon_rect) {
+                        return true;
+                    }
+                    let iw = (i64::from(wr.2.min(mon_rect.2)) - i64::from(wr.0.max(mon_rect.0))).max(0);
+                    let ih = (i64::from(wr.3.min(mon_rect.3)) - i64::from(wr.1.max(mon_rect.1))).max(0);
+                    if (iw * ih) as f64 / (mon_area as f64) >= 0.5 {
+                        return false;
+                    }
+                }
+                w = next;
             }
-
-            Self::rect_covers_monitor((rect.left, rect.top, rect.right, rect.bottom), mon_rect)
+            false
         }
     }
 
@@ -573,7 +908,7 @@ impl Win32Platform {
             GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetForegroundWindow, IsIconic, IsWindowVisible,
+            GetClassNameW, GetForegroundWindow, IsIconic, IsWindowVisible,
         };
 
         if monitors.len() <= 1 {
@@ -587,6 +922,16 @@ impl Win32Platform {
                 || IsIconic(fg).as_bool()
             {
                 return None;
+            }
+            let mut class_buf = [0u16; 64];
+            let len = GetClassNameW(fg, &mut class_buf);
+            if len > 0 {
+                let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
+                // Clicking empty desktop focuses Progman/WorkerW which belongs to the primary
+                // monitor in Windows; ignore it so the island stays on its current monitor.
+                if matches!(class_name.as_str(), "Progman" | "WorkerW") {
+                    return None;
+                }
             }
             let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
             if hmon.0.is_null() {
@@ -705,5 +1050,19 @@ mod tests {
             Win32Platform::find_matching_monitor_index((-1920, 0, 0, 1080), &monitors),
             None
         );
+    }
+
+    #[test]
+    fn filters_desktop_shell_and_overlay_hosts() {
+        assert!(Win32Platform::is_desktop_or_shell_class("Progman"));
+        assert!(Win32Platform::is_desktop_or_shell_class("WorkerW"));
+        assert!(Win32Platform::is_desktop_or_shell_class("CEF-OSC-WIDGET"));
+        assert!(!Win32Platform::is_desktop_or_shell_class("Chrome_WidgetWin_1"));
+
+        assert!(Win32Platform::is_shell_or_overlay_process("explorer.exe", "WorkerW"));
+        assert!(!Win32Platform::is_shell_or_overlay_process("explorer.exe", "CabinetWClass"));
+        assert!(Win32Platform::is_shell_or_overlay_process("searchhost.exe", "Windows.UI.Core.CoreWindow"));
+        assert!(Win32Platform::is_shell_or_overlay_process("wallpaper64.exe", "WPClass"));
+        assert!(!Win32Platform::is_shell_or_overlay_process("chrome.exe", "Chrome_WidgetWin_1"));
     }
 }

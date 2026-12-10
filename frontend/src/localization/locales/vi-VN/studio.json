@@ -28,14 +28,31 @@
       "tray": "Khay Hệ thống"
     },
     "previewTitle": "Sân khấu Thử nghiệm Tách biệt",
-    "previewDesc": "Khung xem trước cục bộ tùy chọn, tách riêng hoàn toàn khỏi Dynamic Island trên màn hình.",
+    "previewDesc": "Khung xem trước cục bộ tương tác đầy đủ, tách riêng khỏi Dynamic Island ngoài desktop.",
     "showPreview": "Mở Sân khấu",
     "hidePreview": "Ẩn Sân khấu",
-    "previewCollapsedNote": "Đang thu gọn. Nhấn \"Mở Sân khấu\" ở trên khi cần thử nghiệm tương tác trực tiếp trong cửa sổ Studio."
+    "previewCollapsedNote": "Đang thu gọn. Nhấn \"Mở Sân khấu\" ở trên khi cần thử nghiệm tương tác trực tiếp trong cửa sổ Studio.",
+    "triggerNotif": "Thử Thông báo",
+    "triggerQuickSettings": "Cài đặt Nhanh",
+    "triggerSmartCompact": "Smart Thu gọn",
+    "sampleNotifTitle": "Thông báo Thử nghiệm",
+    "sampleNotifBody": "Đang phát nhạc · Xem trước ngay trong Studio"
+  },
+  "preview": {
+    "backdropLabel": "Nền thử",
+    "backdrops": {
+      "purple-glow": "Tím Neon",
+      "sunset": "Hoàng hôn",
+      "cyan-flow": "Xanh Cyan",
+      "obsidian": "Tối sâu",
+      "daylight": "Nền sáng"
+    }
   },
   "appearance": {
     "title": "Giao diện",
     "subtitle": "Thiết lập kiểu dáng tai thỏ/viên thuốc, chất liệu Liquid Glass, kích thước và chế độ Sáng/Tối.",
+    "livePreviewTitle": "Xem trước Theme & Hình dáng Trực tiếp",
+    "livePreviewDesc": "Di chuột hoặc chọn theme ở trên để xem ngay giao diện Notch/Island trên các màu nền khác nhau.",
     "materialSection": "Chất liệu & Chủ đề",
     "materialSectionDesc": "Áp dụng trực tiếp lên Dynamic Island runtime ngoài desktop.",
     "enableRuntime": "Bật Động cơ Dynamic Island",
@@ -50,11 +67,16 @@
     "liveCanvasTitle": "Bộ kết xuất Three.js Trực tiếp",
     "liveCanvasDesc": "Dùng chung pipeline shader và bộ cân bằng tương phản thích ứng với Dynamic Island.",
     "presetsDesc": "Bộ cấu hình cân chỉnh sẵn giữa hiệu ứng 3D, độ nhạy và độ tương phản.",
-    "modesDesc": "Chọn hình khối 3D hiển thị trong thẻ trình phát nhạc."
+    "modesDesc": "Chọn hình khối 3D hiển thị trong thẻ trình phát nhạc.",
+    "islandClipPreview": "Xem trước ánh sáng lồng trong Island theo theme hiện tại"
   },
   "media": {
     "title": "Media",
     "subtitle": "Kiểm tra phiên Windows GSMTC, phân loại nội dung và danh sách ứng dụng hỗ trợ.",
+    "previewTitle": "Xem trước Kiểu Trình phát & Thanh HUD",
+    "previewDesc": "Di chuột hoặc chọn kiểu trình phát để thử tương tác ngay với dữ liệu mẫu khi chưa bật nhạc.",
+    "hudPreviewTitle": "Xem trước HUD Âm lượng & Độ sáng",
+    "hudPreviewDesc": "Kéo thử thanh trượt để xem màu sắc và chất liệu HUD theo theme Island.",
     "detectionTitle": "Nhận diện Nguồn phát Trực tiếp",
     "detectionDesc": "Phân tích kết hợp dữ liệu Windows SMTC và ngữ cảnh trình duyệt.",
     "activeSource": "Ứng dụng Đang phát",
@@ -86,7 +108,9 @@
     "hoverSectionDesc": "Cân chỉnh độ nhạy khi đưa chuột vào hoặc rời khỏi Dynamic Island.",
     "autoCollapseSeconds": "Thời gian Tự thu gọn",
     "placementDesc": "Chọn màn hình hiển thị, căn lề ngang và tự ẩn khi toàn màn hình.",
-    "notificationsDesc": "Tùy chọn HUD âm lượng/độ sáng và thử nghiệm gửi thông báo."
+    "placementPreviewTitle": "Bản đồ Vị trí trên Nhiều màn hình",
+    "notificationsDesc": "Tùy chọn HUD âm lượng/độ sáng và thử nghiệm gửi thông báo.",
+    "notificationPreviewTitle": "Xem trước Thông báo ngay tại đây"
   },
   "preferences": {
     "environmentTitle": "Môi trường Ứng dụng",

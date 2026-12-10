@@ -216,8 +216,9 @@ impl IslandService {
         crate::services::smart_island::profiles::normalize_profiles(&mut config.smart_positioning.app_profiles);
         let smart_active = crate::services::smart_island::is_active(&config);
         let pin_changed = apply_media_pin(&config);
-        let next = {
+        let (next, was_active) = {
             let mut guard = self.lock_state()?;
+            let prev_active = guard.config.enabled && guard.config.overlay_window_open;
             guard.config = config.clone();
             if pin_changed {
                 // Re-select immediately so the pinned session (or its absence) shows at once.
@@ -228,12 +229,13 @@ impl IslandService {
                     guard.media.pinned_session_available = None;
                 }
             }
-            guard.clone()
+            (guard.clone(), prev_active)
         };
 
         // Drive the overlay window immediately so tray/button toggles have zero SQLite latency.
         if config.overlay_window_open && config.enabled {
-            if !config.respect_fullscreen && !smart_active {
+            IslandWindowManager::cancel_temporary();
+            if !was_active || (!config.respect_fullscreen && !smart_active) {
                 let _ = IslandWindowManager::set_fullscreen_suppressed(app, false);
             }
             if !config.follow_active_monitor {
@@ -246,7 +248,7 @@ impl IslandService {
             }
             IslandWindowManager::open_or_update(app, &config, next.mode)?;
         } else {
-            // Plays the exit (the entrance backwards) before the window really closes.
+            // Plays the exit (the entrance backwards) before the window parks cleanly.
             IslandWindowManager::close_animated(app)?;
         }
 
@@ -309,7 +311,11 @@ impl IslandService {
             return IslandWindowManager::set_fullscreen_suppressed(app, true);
         }
         if !active || !config.respect_fullscreen {
-            return IslandWindowManager::set_fullscreen_suppressed(app, false);
+            IslandWindowManager::set_fullscreen_suppressed(app, false)?;
+            if active {
+                IslandWindowManager::ensure_visible_topmost(app);
+            }
+            return Ok(());
         }
 
         let effective_index = IslandWindowManager::effective_monitor_index(&config);
@@ -320,7 +326,11 @@ impl IslandService {
         };
         let fullscreen =
             crate::platform::win32::Win32Platform::is_foreground_fullscreen_on_monitor(mon_rect);
-        IslandWindowManager::set_fullscreen_suppressed(app, fullscreen)
+        IslandWindowManager::set_fullscreen_suppressed(app, fullscreen)?;
+        if !fullscreen {
+            IslandWindowManager::ensure_visible_topmost(app);
+        }
+        Ok(())
     }
 
     pub fn push_notification(

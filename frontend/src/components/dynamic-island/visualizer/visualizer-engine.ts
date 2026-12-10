@@ -30,6 +30,9 @@ function toColorSlots(p: AdaptiveVisualizerPalette): PaletteColorSlots {
   };
 }
 
+/** Orb offset to the right in the island, where the content sits on its left. */
+const ORB_SIDE_X = 0.68;
+
 export class AudioVisualizerEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -67,6 +70,8 @@ export class AudioVisualizerEngine {
   // Mode handles
   private orbMesh?: THREE.Mesh;
   private orbWire?: THREE.Mesh;
+  /** Fullscreen stages centre the orb; in the island it sits beside the content (x = ORB_SIDE_X). */
+  private orbCentred = false;
   private orbMat?: THREE.ShaderMaterial;
   private wireMat?: THREE.MeshBasicMaterial;
   private waveMats: THREE.ShaderMaterial[] = [];
@@ -125,6 +130,13 @@ export class AudioVisualizerEngine {
   }
 
   /** Caps the drawing buffer at about this many pixels (0 lifts the cap). */
+  public setOrbCentred(on: boolean) {
+    this.orbCentred = on;
+    const x = on ? 0 : ORB_SIDE_X;
+    this.orbMesh?.position.setX(x);
+    this.orbWire?.position.setX(x);
+  }
+
   public setPixelBudget(pixels: number) {
     this.pixelBudget = Math.max(0, pixels);
     this.applyPixelRatio();
@@ -254,7 +266,7 @@ export class AudioVisualizerEngine {
       const geo = new THREE.IcosahedronGeometry(0.56, profile.orbDetail);
       const mat = createOrbMaterial(this.config, this.paletteSpec, wf, sp);
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(0.68, 0.04, 0);
+      mesh.position.set(this.orbCentred ? 0 : ORB_SIDE_X, 0.04, 0);
 
       const wireGeo = new THREE.IcosahedronGeometry(0.64, 2);
       const wireMat = new THREE.MeshBasicMaterial({
@@ -264,7 +276,7 @@ export class AudioVisualizerEngine {
         opacity: 0.14,
       });
       const wire = new THREE.Mesh(wireGeo, wireMat);
-      wire.position.set(0.68, 0.04, 0);
+      wire.position.set(this.orbCentred ? 0 : ORB_SIDE_X, 0.04, 0);
 
       this.modeGroup.add(mesh, wire);
       this.orbMesh = mesh;

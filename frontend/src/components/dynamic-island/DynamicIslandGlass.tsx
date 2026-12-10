@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { animate, useMotionValue, type ValueAnimationTransition } from 'framer-motion';
+import { animate, cancelFrame, frame, useMotionValue, type ValueAnimationTransition } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
 import {
@@ -21,6 +21,8 @@ import { useLiveBackdropLens } from './useLiveBackdropLens';
 
 /** Extra scene captured around the glass so the rim can bend in what lies just beyond it. */
 const LENS_MARGIN_PX = 10;
+/** Backdrop mask rebuild cap while the silhouette animates (~20/s; see applyBackdropMasks). */
+const MASK_MIN_INTERVAL_MS = 48;
 import {
   EntranceAnimationController,
   type ContentChoreographyMode,
@@ -36,8 +38,10 @@ import {
 import type {
   AudioSpectrumFrame,
   GlassMaterialVariant,
+  IslandThemeId,
   LightingStudioConfig,
 } from '../../types/liquidGlass';
+import { getIslandTheme } from './islandThemes';
 import { AudioReactiveGlow } from './lighting/AudioReactiveGlow';
 import { GlassReflection } from './lighting/GlassReflection';
 import { AudioVisualizer } from './visualizer/AudioVisualizer';
@@ -64,6 +68,7 @@ const smoothstep = (edge0: number, edge1: number, x: number) => {
 interface DynamicIslandGlassProps {
   children: ReactNode;
   variant?: GlassMaterialVariant;
+  themeId?: IslandThemeId;
   tone?: 'dark' | 'light' | 'adaptive';
   silhouette?: 'notch' | 'dynamic_island';
   animationSpeed?: number;
@@ -116,6 +121,7 @@ interface DynamicIslandGlassProps {
 export function DynamicIslandGlass({
   children,
   variant = 'regular',
+  themeId = 'liquid-glass',
   tone = 'adaptive',
   silhouette = 'dynamic_island',
   animationSpeed = 1.0,
@@ -159,21 +165,30 @@ export function DynamicIslandGlass({
   const isNotchSilhouette = silhouette === 'notch';
   const targetOuterW = isNotchSilhouette ? width + NOTCH_EAR_PX * 2 : width;
 
+  const islandTheme = useMemo(() => getIslandTheme(themeId), [themeId]);
   const materialSettings = useMemo(() => normalizeIslandGlassSettings(material), [material]);
-  const backdrop = useIslandBackdrop(isDesktopOverlay && materialSettings.adaptive_backdrop);
+  const backdrop = useIslandBackdrop(
+    isDesktopOverlay && materialSettings.adaptive_backdrop && islandTheme.surfaceStyle !== 'matte'
+  );
   // Live lens: the real desktop behind the glass, streamed natively into a canvas inside the
   // surface so it can be refracted & frosted (a transparent window cannot see the desktop).
   const lensCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lensWanted = isDesktopOverlay && materialSettings.backdrop_lensing;
+  const lensWanted =
+    isDesktopOverlay && materialSettings.backdrop_lensing && islandTheme.usesLiveLens;
   const liveLens = useLiveBackdropLens(lensWanted, lensCanvasRef);
-  const resolvedPolarity = resolveIslandSurfacePolarity({
-    variant,
-    tone,
-    silhouette,
-    isDesktopOverlay,
-    backdrop,
-    adaptiveBackdrop: materialSettings.adaptive_backdrop,
-  });
+  const resolvedPolarity =
+    islandTheme.polarity === 'light'
+      ? 'light'
+      : islandTheme.polarity === 'dark'
+      ? 'dark'
+      : resolveIslandSurfacePolarity({
+          variant,
+          tone,
+          silhouette,
+          isDesktopOverlay,
+          backdrop,
+          adaptiveBackdrop: materialSettings.adaptive_backdrop,
+        });
 
   // First resolve base surface polarity from the shared LiquidGlassMaterial Engine
   const baseGlass = useResolvedGlassMaterial({
@@ -201,6 +216,7 @@ export function DynamicIslandGlass({
   }, [hasMediaSession, artworkUrl, ambient.setSource]);
 
   const ambientActiveForMedia =
+    !islandTheme.suppressAmbientWash &&
     ambient.enabled &&
     (hasMediaSession ||
       ambient.preset === 'youtube-ambient' ||
@@ -307,11 +323,15 @@ export function DynamicIslandGlass({
   // ── Shared LiquidGlassMaterial optics ────────────────────────────────────────────────
   // ONE material config + ONE optics resolution drive both silhouettes; geometry is the only
   // per-mode difference.
-  const hasAmbientSource = ambientActiveForMedia || visualizerActive;
-  const materialConfig = useMemo(
-    () => materialConfigFromSettings(materialSettings, effectiveAmbientHex, variant),
-    [materialSettings, effectiveAmbientHex, variant]
-  );
+  const hasAmbientSource = !islandTheme.suppressAmbientWash && (ambientActiveForMedia || visualizerActive);
+  const materialConfig = useMemo(() => {
+    const base = materialConfigFromSettings(materialSettings, effectiveAmbientHex, variant);
+    return {
+      ...base,
+      ambientTint: Math.min(1, Math.max(0, base.ambientTint * islandTheme.ambientTintBoost)),
+      dispersion: Math.min(1, Math.max(0, base.dispersion * islandTheme.dispersionBoost)),
+    };
+  }, [materialSettings, effectiveAmbientHex, variant, islandTheme.ambientTintBoost, islandTheme.dispersionBoost]);
   const optics = useMemo(
     () =>
       resolveLiquidGlassOptics(materialConfig, {
@@ -321,12 +341,17 @@ export function DynamicIslandGlass({
         pressed,
         // Only the in-app preview has real HTML behind it; a transparent top-level WebView2
         // window cannot see the desktop, so backdrop sampling there is done natively instead.
-        canSampleBackdrop: !isDesktopOverlay,
+        canSampleBackdrop: !isDesktopOverlay && islandTheme.surfaceStyle !== 'matte',
         liveLens,
         hasAmbientSource,
         quality: resolved.config.performanceQuality,
         silhouette,
         variant,
+        surfaceStyle: islandTheme.surfaceStyle,
+        solidColor: islandTheme.solidColor,
+        solidAlpha: islandTheme.solidAlpha,
+        edgeAlphaScale: islandTheme.edgeAlphaScale,
+        specularAlphaScale: islandTheme.specularAlphaScale,
       }),
     [
       materialConfig,
@@ -340,6 +365,11 @@ export function DynamicIslandGlass({
       resolved.config.performanceQuality,
       silhouette,
       variant,
+      islandTheme.surfaceStyle,
+      islandTheme.solidColor,
+      islandTheme.solidAlpha,
+      islandTheme.edgeAlphaScale,
+      islandTheme.specularAlphaScale,
     ]
   );
 
@@ -709,6 +739,98 @@ export function DynamicIslandGlass({
     sweepGradRef.current?.setAttribute('gradientTransform', `translate(${(v - 0.5).toFixed(3)} 0)`);
   };
 
+  // Backdrop masks are SVG data URLs: every new URL makes Chromium parse and rasterise a
+  // whole SVG document (its own Page/Document), which is far heavier than the clip-path
+  // string. Rebuilt on every frame of an animation (several motion values each fire a sync),
+  // that left the renderer's heaps hundreds of MB larger after a few entrances. So: skip
+  // unchanged shapes, rebuild at most every MASK_MIN_INTERVAL_MS while the shape moves (the
+  // last mask is stretched to the box via mask-size, and the exact clip-path still bounds it),
+  // and always land on the exact final shape with a trailing rebuild.
+  const maskStateRef = useRef<{
+    key: string;
+    at: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    next: { w: number; h: number; fillPath: string } | null;
+  }>({ key: '', at: 0, timer: null, next: null });
+
+  const writeBackdropMasks = (w: number, h: number, fillPath: string) => {
+    const clipEl = clipContainerRef.current;
+    if (!clipEl) return;
+    // Chromium/WebView2 clips backdrop-filter only to the clip-path's bounding box, so every
+    // concave part of the contour (ears, shoulders, drips) showed a blurred, darkened rectangle.
+    // A mask with the same path does clip the backdrop exactly.
+    if (backdropOpticsRef.current.backdrop.enabled) {
+      const lr = backdropOpticsRef.current.lensRim;
+      const rimEl = lensRimRef.current;
+      const key = `${w.toFixed(1)}|${h.toFixed(1)}|${fillPath}|${rimEl && lr.enabled ? lr.widthPx : 0}`;
+      const st = maskStateRef.current;
+      if (st.key === key && clipEl.style.maskImage) return;
+      st.key = key;
+      st.at = performance.now();
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w.toFixed(2)} ${h.toFixed(2)}' preserveAspectRatio='none'><path d='${fillPath}'/></svg>`;
+      const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+      clipEl.style.maskImage = mask;
+      clipEl.style.setProperty('-webkit-mask-image', mask);
+      clipEl.style.maskSize = '100% 100%';
+      clipEl.style.setProperty('-webkit-mask-size', '100% 100%');
+      clipEl.style.maskRepeat = 'no-repeat';
+      clipEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
+
+      if (rimEl && lr.enabled) {
+        // Feathered ring: a hard-edged stroke left the core visibly duller than the saturated
+        // bezel, which read as a dark bar across thin islands. The blur makes the lens ramp up
+        // smoothly from the core to the edge, like real glass thickening toward the rim.
+        const feather = Math.max(1.5, lr.widthPx * 0.55);
+        const rimSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w.toFixed(2)} ${h.toFixed(2)}' preserveAspectRatio='none'><filter id='f' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='${feather.toFixed(1)}'/></filter><path d='${fillPath}' fill='none' stroke='white' stroke-width='${(lr.widthPx * 2.4).toFixed(1)}' stroke-linejoin='round' filter='url(#f)'/></svg>`;
+        const rimMask = `url("data:image/svg+xml,${encodeURIComponent(rimSvg)}")`;
+        rimEl.style.maskImage = rimMask;
+        rimEl.style.setProperty('-webkit-mask-image', rimMask);
+        rimEl.style.maskSize = '100% 100%';
+        rimEl.style.setProperty('-webkit-mask-size', '100% 100%');
+        rimEl.style.maskRepeat = 'no-repeat';
+        rimEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
+      }
+    } else {
+      maskStateRef.current.key = '';
+      if (clipEl.style.maskImage) {
+        clipEl.style.maskImage = '';
+        clipEl.style.removeProperty('-webkit-mask-image');
+      }
+      if (lensRimRef.current?.style.maskImage) {
+        lensRimRef.current.style.maskImage = '';
+        lensRimRef.current.style.removeProperty('-webkit-mask-image');
+      }
+    }
+  };
+
+  const applyBackdropMasks = (w: number, h: number, fillPath: string) => {
+    const st = maskStateRef.current;
+    st.next = { w, h, fillPath };
+    if (st.timer) return; // a trailing rebuild is already queued; it will use `next`
+    const wait = MASK_MIN_INTERVAL_MS - (performance.now() - st.at);
+    if (wait <= 0 || !backdropOpticsRef.current.backdrop.enabled) {
+      writeBackdropMasks(w, h, fillPath);
+      return;
+    }
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      const n = st.next;
+      if (n) writeBackdropMasks(n.w, n.h, n.fillPath);
+    }, wait);
+  };
+
+  useEffect(
+    () => () => {
+      const st = maskStateRef.current;
+      if (st.timer) clearTimeout(st.timer);
+      // Must be reset: StrictMode re-runs effects on the same refs, and a stale id here would
+      // make applyBackdropMasks believe a rebuild is still queued forever.
+      st.timer = null;
+      st.key = '';
+    },
+    []
+  );
+
   const syncGeometryToDom = () => {
     const outerEl = motionOuterRef.current;
     const clipEl = clipContainerRef.current;
@@ -737,43 +859,7 @@ export function DynamicIslandGlass({
     const pathFn = `path("${fillPath}")`;
     clipEl.style.clipPath = pathFn;
     clipEl.style.setProperty('-webkit-clip-path', pathFn);
-    // Chromium/WebView2 clips backdrop-filter only to the clip-path's bounding box, so every
-    // concave part of the contour (ears, shoulders, drips) showed a blurred, darkened rectangle.
-    // A mask with the same path does clip the backdrop exactly.
-    if (backdropOpticsRef.current.backdrop.enabled) {
-      const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w.toFixed(2)} ${h.toFixed(2)}' preserveAspectRatio='none'><path d='${fillPath}'/></svg>`;
-      const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-      clipEl.style.maskImage = mask;
-      clipEl.style.setProperty('-webkit-mask-image', mask);
-      clipEl.style.maskSize = '100% 100%';
-      clipEl.style.setProperty('-webkit-mask-size', '100% 100%');
-      clipEl.style.maskRepeat = 'no-repeat';
-      clipEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
-
-      const rimEl = lensRimRef.current;
-      const lr = backdropOpticsRef.current.lensRim;
-      if (rimEl && lr.enabled) {
-        // Feathered ring: a hard-edged stroke left the core visibly duller than the saturated
-        // bezel, which read as a dark bar across thin islands. The blur makes the lens ramp up
-        // smoothly from the core to the edge, like real glass thickening toward the rim.
-        const feather = Math.max(1.5, lr.widthPx * 0.55);
-        const rimSvg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w.toFixed(2)} ${h.toFixed(2)}' preserveAspectRatio='none'><filter id='f' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='${feather.toFixed(1)}'/></filter><path d='${fillPath}' fill='none' stroke='white' stroke-width='${(lr.widthPx * 2.4).toFixed(1)}' stroke-linejoin='round' filter='url(#f)'/></svg>`;
-        const rimMask = `url("data:image/svg+xml,${encodeURIComponent(rimSvg)}")`;
-        rimEl.style.maskImage = rimMask;
-        rimEl.style.setProperty('-webkit-mask-image', rimMask);
-        rimEl.style.maskSize = '100% 100%';
-        rimEl.style.setProperty('-webkit-mask-size', '100% 100%');
-        rimEl.style.maskRepeat = 'no-repeat';
-        rimEl.style.setProperty('-webkit-mask-repeat', 'no-repeat');
-      }
-    } else if (clipEl.style.maskImage) {
-      clipEl.style.maskImage = '';
-      clipEl.style.removeProperty('-webkit-mask-image');
-      if (lensRimRef.current?.style.maskImage) {
-        lensRimRef.current.style.maskImage = '';
-        lensRimRef.current.style.removeProperty('-webkit-mask-image');
-      }
-    }
+    applyBackdropMasks(w, h, fillPath);
     const vb = `0 0 ${w.toFixed(2)} ${h.toFixed(2)}`;
     for (const svg of svgRefs.current) svg.setAttribute('viewBox', vb);
     fillPathRef.current?.setAttribute('d', fillPath);
@@ -837,20 +923,32 @@ export function DynamicIslandGlass({
     applyMaterial();
     applyContent();
     applySweep();
+    // Up to seven shape values move together on each animation frame; each used to run a full
+    // geometry sync of its own. Coalesce them into one sync in framer's render step instead.
+    let geometryQueued = false;
+    let materialQueued = false;
+    const flushGeometry = () => {
+      geometryQueued = false;
+      syncGeometryToDom();
+      if (materialQueued) {
+        materialQueued = false;
+        if (materialMv.get() < 0.999) applyMaterial();
+      }
+    };
+    const queueGeometry = (withMaterial = false) => {
+      if (withMaterial) materialQueued = true;
+      if (geometryQueued) return;
+      geometryQueued = true;
+      frame.render(flushGeometry);
+    };
     const unsubs = [
-      wMv.on('change', syncGeometryToDom),
-      hMv.on('change', syncGeometryToDom),
-      rMv.on('change', syncGeometryToDom),
-      attachMv.on('change', syncGeometryToDom),
-      bulgeMv.on('change', syncGeometryToDom),
-      deformMv.on('change', () => {
-        syncGeometryToDom();
-        if (materialMv.get() < 0.999) applyMaterial();
-      }),
-      deformPhaseMv.on('change', () => {
-        syncGeometryToDom();
-        if (materialMv.get() < 0.999) applyMaterial();
-      }),
+      wMv.on('change', () => queueGeometry()),
+      hMv.on('change', () => queueGeometry()),
+      rMv.on('change', () => queueGeometry()),
+      attachMv.on('change', () => queueGeometry()),
+      bulgeMv.on('change', () => queueGeometry()),
+      deformMv.on('change', () => queueGeometry(true)),
+      deformPhaseMv.on('change', () => queueGeometry(true)),
       revealMaskMv.on('change', applyMaterial),
       scaleMv.on('change', applyTransform),
       exMv.on('change', applyTransform),
@@ -869,7 +967,10 @@ export function DynamicIslandGlass({
         if (el) el.style.opacity = v >= 0.999 ? '' : v.toFixed(3);
       }),
     ];
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      unsubs.forEach((u) => u());
+      cancelFrame(flushGeometry);
+    };
   }, []);
 
   const shapeSpring: ValueAnimationTransition<number> =
@@ -1143,6 +1244,7 @@ export function DynamicIslandGlass({
     (ambientActiveForMedia || hasOverlaySpatialBackdrop || liveLens);
 
   const spatialBackdropBackground = useMemo(() => {
+    if (islandTheme.surfaceStyle === 'matte') return undefined;
     const g = backdrop?.paletteGrid;
     if (!isDesktopOverlay || liveLens || !g || g.length < 8) return undefined;
     // g = [tl, tcl, tcr, tr, bl, bcl, bcr, br]

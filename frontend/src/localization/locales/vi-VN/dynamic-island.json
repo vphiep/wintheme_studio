@@ -454,6 +454,49 @@
     "reason_own_window": "WinTheme Studio đang ở trước",
     "respectFullscreenManaged": "Do Smart Island quản lý (xem mục Toàn màn hình bên dưới).",
     "compactHint": "Đã thu gọn để không che nút của ứng dụng. Rê chuột để hiện island đầy đủ.",
-    "timer": "Hẹn giờ"
+    "timer": "Hẹn giờ",
+    "previewTitle": "Xem trước Tình huống Smart Island",
+    "previewDesc": "Thử nhanh cách island né nút công cụ hoặc tự thu gọn/ẩn khi toàn màn hình.",
+    "simulatedToolbar": "Thanh công cụ / Tab ứng dụng",
+    "scenarios": {
+      "clear": "Mép trên trống",
+      "collision": "Vướng thanh công cụ",
+      "fullscreen": "Video toàn màn hình"
+    }
+  },
+  "themes": {
+    "title": "Theme Toàn bộ Island",
+    "subtitle": "Chọn một phong cách thống nhất cho thân Island, thanh công cụ bên dưới và các viên phụ — giữ nguyên thông số kính tuỳ chỉnh của bạn.",
+    "badges": {
+      "glass": "Kính trong",
+      "matte": "Đen đặc / Nhám",
+      "frosted": "Kính mờ"
+    },
+    "items": {
+      "liquid-glass": {
+        "title": "Liquid Glass",
+        "description": "Kính khúc xạ sống động theo màn hình nền với viền sáng specular tinh tế."
+      },
+      "obsidian-matte": {
+        "title": "Obsidian Matte (Notch Đen Đặc)",
+        "description": "Mặt đen tuyền #000000 không trong suốt giống MacBook Notch, nổi bật sắc nét trên mọi hình nền."
+      },
+      "frosted-slate": {
+        "title": "Frosted Slate",
+        "description": "Bề mặt xám xanh mờ mịn giảm chói nhưng vẫn tách nền dịu mắt."
+      },
+      "arctic-frost": {
+        "title": "Arctic Frost",
+        "description": "Kính sáng thanh lịch theo tông sáng với chữ đen tương phản cao."
+      },
+      "aurora-prism": {
+        "title": "Aurora Prism",
+        "description": "Kính khúc xạ mạnh với ánh sắc cầu vồng nổi bật theo màu nhạc và hình nền."
+      },
+      "minimal-ink": {
+        "title": "Minimal Ink",
+        "description": "Mặt than chì mịn tối giản, loại bỏ hoàn toàn viền loé khi làm việc ban đêm."
+      }
+    }
   }
 }

@@ -4,12 +4,15 @@ import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
 import { useResolvedGlassMaterial } from '../../design-system/liquid-glass';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
+import type { IslandThemeId } from '../../types/liquidGlass';
+import { resolveAccessoryThemeOverrides } from './islandThemes';
 
 interface SideHudPillProps {
   icon: ReactNode;
   value: number; // 0..100
   label: string;
   tintHex?: string;
+  themeId?: IslandThemeId;
   isLightSurface?: boolean;
   isDesktopOverlay?: boolean;
   onChange: (nextValue: number) => void;
@@ -26,6 +29,7 @@ export function SideHudPill({
   value,
   label,
   tintHex,
+  themeId,
   isLightSurface = false,
   isDesktopOverlay = false,
   onChange,
@@ -36,11 +40,13 @@ export function SideHudPill({
   const spring = accessibleSpring(getSpring('smooth'), reducedMotion);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId);
+  const lightText = themeOverride.toneOverride ? themeOverride.toneOverride === 'light' : isLightSurface;
 
   const glass = useResolvedGlassMaterial({
     preset: 'regular',
     borderRadius: 999,
-    appearance: isLightSurface ? 'light' : 'dark',
+    appearance: lightText ? 'light' : 'dark',
     tint: tintHex,
     opacity: isDesktopOverlay ? 0.34 : undefined,
     highlightIntensity: 0.72,
@@ -91,13 +97,14 @@ export function SideHudPill({
       onPointerDown={(e) => e.stopPropagation()}
       style={{
         ...glass.containerStyle,
-        color: isLightSurface ? '#0F172A' : '#FFFFFF',
+        ...themeOverride.style,
+        color: themeOverride.style?.color ?? (lightText ? '#0F172A' : '#FFFFFF'),
       }}
       className="pointer-events-auto relative flex h-9 w-[166px] shrink-0 items-center gap-2.5 overflow-hidden px-3"
       aria-label={label}
       title={`${label}: ${clamped}%`}
     >
-      {glass.renderSpecularLayer && (
+      {glass.renderSpecularLayer && !themeOverride.isMatte && (
         <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
       )}
 
@@ -131,14 +138,14 @@ export function SideHudPill({
         <div
           className="relative h-[5px] w-full rounded-full"
           style={{
-            backgroundColor: isLightSurface ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.24)',
+            backgroundColor: lightText ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.24)',
           }}
         >
           <div
             className="h-full rounded-full transition-[width] duration-75"
             style={{
               width: `${clamped}%`,
-              backgroundColor: isLightSurface ? '#0F172A' : 'rgba(255, 255, 255, 0.94)',
+              backgroundColor: lightText ? '#0F172A' : 'rgba(255, 255, 255, 0.94)',
             }}
           />
           <span

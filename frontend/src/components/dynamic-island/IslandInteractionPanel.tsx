@@ -1,7 +1,12 @@
-import { ChevronsUp, Palette, Pin } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronsUp, EyeOff, Hourglass, Palette, Pin, RotateCcw } from 'lucide-react';
 import { NAV_ITEMS } from './notch/NotchIconNavBar';
 import { NOTCH_HUB_PAGES } from './notch/NotchChrome';
-import { normalizePageDock } from './notch/IslandPageDock';
+import { IslandPageDock, normalizePageDock } from './notch/IslandPageDock';
+import { MinimalActivityPill } from './MinimalActivityPill';
+import { DynamicIslandGlass } from './DynamicIslandGlass';
+import { DEFAULT_LIGHTING_CONFIG } from './DynamicIsland';
+import { resolveAccessoryThemeOverrides } from './islandThemes';
 import { useI18n } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import { ENTRANCE_PRESET_IDS } from '../../animations/entrance/entrance-presets';
@@ -53,6 +58,13 @@ export function IslandInteractionPanel({
   const setP = (patch: Partial<IslandPinnedMediaSettings>) =>
     onChange({ ...config, pinned_media: { ...pm, ...patch } });
   const dock = normalizePageDock(config.page_dock);
+  const [simDismissed, setSimDismissed] = useState(false);
+  const [previewDockOpen, setPreviewDockOpen] = useState(dock.open_by_default);
+  useEffect(() => {
+    setPreviewDockOpen(dock.open_by_default);
+  }, [dock.open_by_default]);
+  const themeOverride = resolveAccessoryThemeOverrides(config.theme_id);
+  const noop = () => undefined;
   const setDock = (patch: Partial<IslandPageDockSettings>) =>
     onChange({ ...config, page_dock: { ...dock, ...patch } });
   const toggleDockItem = (id: string) => {
@@ -122,6 +134,59 @@ export function IslandInteractionPanel({
         <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
           {shortcut ? k('shortcutHint', { shortcut: shortcut.toUpperCase() }) : k('shortcutDisabledHint')}
         </p>
+
+        {/* Live Temporary Dismiss Preview */}
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[#0A0D16] px-3 py-3">
+          {simDismissed ? (
+            <div className="flex w-full items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {k('hideTemporarily', { seconds: Math.round(d.duration_ms / 1000) })}
+              </span>
+              <StudioButton size="sm" variant="secondary" onClick={() => setSimDismissed(false)}>
+                <RotateCcw className="h-3 w-3" />
+                {k('restoreNow')}
+              </StudioButton>
+            </div>
+          ) : (
+            <div className="flex w-full items-center justify-center gap-2">
+              {d.enabled && (
+                <button
+                  type="button"
+                  onClick={() => setSimDismissed(true)}
+                  title={k('hideTemporarily', { seconds: Math.round(d.duration_ms / 1000) })}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/75 text-white/85 transition hover:scale-105 hover:text-white"
+                  style={themeOverride.style}
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <DynamicIslandGlass
+                variant={config.material}
+                themeId={config.theme_id}
+                tone="dark"
+                silhouette="dynamic_island"
+                width={152}
+                height={32}
+                radius={16}
+                hovered={false}
+                pressed={false}
+                isPlaying={false}
+                visualizerActive={false}
+                lighting={DEFAULT_LIGHTING_CONFIG}
+                material={config.glass_material}
+                onMouseEnter={noop}
+                onMouseLeave={noop}
+                onMouseMove={noop}
+                onClick={noop}
+              >
+                <div className="flex h-full w-full items-center justify-between px-3 text-[11px] font-medium">
+                  <span className="font-tabular">11:52</span>
+                  <span className="opacity-70">{d.enabled ? k('dismissEnabled').split(' ')[0] : '82%'}</span>
+                </div>
+              </DynamicIslandGlass>
+            </div>
+          )}
+        </div>
       </StudioSection>
 
       <StudioSection title={k('timerTitle')} description={k('timerSubtitle')}>
@@ -152,6 +217,58 @@ export function IslandInteractionPanel({
           onChange={(completion_notification) => setT({ completion_notification })}
           label={k('completionNotification')}
         />
+
+        {/* Live Timer Capsule Style Preview */}
+        <div
+          className={`mt-2 flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[#0A0D16] px-3 py-3 ${
+            tm.show_on_island ? '' : 'opacity-45'
+          }`}
+        >
+          <DynamicIslandGlass
+            variant={config.material}
+            themeId={config.theme_id}
+            tone="dark"
+            silhouette="dynamic_island"
+            width={168}
+            height={34}
+            radius={17}
+            hovered={false}
+            pressed={false}
+            isPlaying={false}
+            visualizerActive={false}
+            lighting={DEFAULT_LIGHTING_CONFIG}
+            material={config.glass_material}
+            onMouseEnter={noop}
+            onMouseLeave={noop}
+            onMouseMove={noop}
+            onClick={noop}
+          >
+            <div className="flex h-full w-full items-center justify-between px-3 text-[11px] font-medium">
+              <div className="flex items-center gap-1.5">
+                {tm.compact_style === 'ring' ? (
+                  <svg className="h-4 w-4 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
+                    <circle cx="10" cy="10" r="7" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="2.4" />
+                    <circle
+                      cx="10"
+                      cy="10"
+                      r="7"
+                      fill="none"
+                      stroke="#38BDF8"
+                      strokeWidth="2.4"
+                      strokeDasharray={44}
+                      strokeDashoffset={14}
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                ) : (
+                  <Hourglass className="h-3.5 w-3.5 text-sky-400" />
+                )}
+                <span>{t('dynamic-island:smart.timer')}</span>
+              </div>
+              <span className="font-tabular font-semibold text-sky-300">04:32</span>
+            </div>
+          </DynamicIslandGlass>
+        </div>
       </StudioSection>
 
       <StudioSection title={k('pinTitle')} description={k('pinSubtitle')}>
@@ -191,6 +308,30 @@ export function IslandInteractionPanel({
           )}
         </div>
         <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{k('providersHint')}</p>
+
+        {/* Live Pinned Media Capsule Preview */}
+        <div
+          className={`mt-2 flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[#0A0D16] px-3 py-3 ${
+            pm.pin_activity_enabled ? '' : 'opacity-45'
+          }`}
+        >
+          <MinimalActivityPill
+            item={{
+              id: 'preview-pinned-media',
+              kind: 'media',
+              pinned: true,
+              label: MEDIA_PROVIDER_LABEL[pinProvider],
+              sublabel: 'Lose Control',
+              active: pm.always_visible,
+            }}
+            variant={config.material}
+            themeId={config.theme_id}
+            tone="dark"
+            accentHex="#38BDF8"
+            height={36}
+            onActivate={noop}
+          />
+        </div>
       </StudioSection>
 
       <StudioSection
@@ -218,6 +359,26 @@ export function IslandInteractionPanel({
               setDock({ show_collapse: !dock.show_collapse })
             )}
           </div>
+        </div>
+
+        {/* Live Page Dock Preview */}
+        <div className="mt-3 flex flex-col items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[#0A0D16] px-4 py-3">
+          <div className="mb-1 text-[10.5px] text-[var(--text-secondary)]">
+            {dock.enabled ? t('dynamic-island:pageDock.show') : t('dynamic-island:pageDock.hide')}
+          </div>
+          <IslandPageDock
+            settings={{ ...dock, enabled: true }}
+            open={previewDockOpen}
+            onToggle={() => setPreviewDockOpen((v) => !v)}
+            activePage="media"
+            onSelectPage={noop}
+            onToggleQuickSettings={noop}
+            onCollapse={noop}
+            variant={config.material}
+            themeId={config.theme_id}
+            tone="dark"
+            accentHex="#38BDF8"
+          />
         </div>
       </StudioSection>
     </div>

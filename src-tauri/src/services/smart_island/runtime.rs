@@ -293,6 +293,7 @@ struct Worker {
 
 struct Context {
     config: DynamicIslandConfig,
+    mode: DynamicIslandMode,
 }
 
 impl Worker {
@@ -323,8 +324,8 @@ impl Worker {
 
     fn context(&self) -> Option<Context> {
         let st = self.app.try_state::<AppState>()?;
-        let (config, _mode) = st.island.cached_config_and_mode().ok()?;
-        Some(Context { config })
+        let (config, mode) = st.island.cached_config_and_mode().ok()?;
+        Some(Context { config, mode })
     }
 
     fn run(mut self, rx: Receiver<Msg>) {
@@ -473,6 +474,36 @@ impl Worker {
             return;
         }
         self.engaged = true;
+        if ctx.config.follow_active_monitor {
+            let overlay_hwnd = self
+                .app
+                .get_webview_window(DYNAMIC_ISLAND_LABEL)
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
+            let rects = DisplayPlatform::enumerate_monitor_full_rects();
+            if let Some(idx) =
+                crate::platform::win32::Win32Platform::active_foreground_monitor_index(
+                    &rects,
+                    overlay_hwnd,
+                )
+            {
+                if IslandWindowManager::sync_active_monitor_from_smart(
+                    &self.app,
+                    &ctx.config,
+                    ctx.mode,
+                    Some(idx),
+                )
+                .unwrap_or(false)
+                {
+                    // Switched to another monitor: reset the old monitor's stabilizer/cache so the
+                    // island evaluates the new display cleanly without a double-jump.
+                    self.stabilizer = Stabilizer::default();
+                    self.reveal = Reveal::default();
+                    self.uia_cache = None;
+                }
+            }
+        }
         let smart = ctx.config.smart_positioning.clone();
         let (raw, mut diag) = self.raw_decision(&ctx, &smart, forced);
         let now = self.now_ms();
@@ -584,6 +615,7 @@ impl Worker {
                 IslandWindowManager::mark_fullscreen_suppressed(&self.app, false);
             } else {
                 let _ = IslandWindowManager::set_fullscreen_suppressed(&self.app, false);
+                IslandWindowManager::ensure_visible_topmost(&self.app);
             }
         } else {
             let _ = IslandWindowManager::set_fullscreen_suppressed(&self.app, true);
@@ -651,7 +683,9 @@ impl Worker {
         diag: &mut SmartIslandDiagnostics,
     ) -> Decision {
         let config = &ctx.config;
-        let index = IslandWindowManager::effective_monitor_index(config);
+        let index = DisplayPlatform::resolve_monitor_index(
+            IslandWindowManager::effective_monitor_index(config),
+        );
         let monitors = DisplayPlatform::enumerate_monitor_full_rects();
         let works = DisplayPlatform::enumerate_display_bounds();
         let Some(monitor) = monitors
@@ -715,34 +749,59 @@ impl Worker {
             return Decision::new(Placement::HIDDEN, DecisionReason::OwnPlayer);
         }
 
-        let Some(snap) = window_observer::capture_foreground() else {
+        let mut snap = match window_observer::capture_foreground() {
+            Some(s) => s,
+            None => match window_observer::capture_top_on_monitor(monitor) {
+                Some(s) => s,
+                None => {
+                    self.reveal.ctx = None;
+                    return Decision::new(Placement::DEFAULT, DecisionReason::Desktop);
+                }
+            },
+        };
+        if snap.own_process && !snap.minimized {
+            // Studio window or the island itself: keep a visible placement, but do not stay
+            // hidden for an app (or our player) that is no longer in front.
+            diag.foreground_app = "wintheme-studio".into();
+            diag.window_title = snap.title.chars().take(96).collect();
+            diag.window_class_name = snap.class_name.clone();
+            diag.frame = Some(snap.frame);
+            diag.foreground_dpi = snap.dpi;
             self.reveal.ctx = None;
-            return Decision::new(Placement::DEFAULT, DecisionReason::Desktop);
-        };
-        diag.foreground_app = if snap.own_process {
-            "wintheme-studio".into()
-        } else {
-            snap.process_name.clone()
-        };
+            return decide_own_window(self.stabilizer.current());
+        }
+        if snap.shell || !snap.visible || snap.cloaked || snap.minimized || snap.monitor != monitor {
+            if snap.shell {
+                // Show Desktop (Win+D) or desktop click focuses Progman/WorkerW: make sure
+                // Explorer's desktop transition cannot bury or minimize our topmost overlay.
+                IslandWindowManager::ensure_visible_topmost(&self.app);
+            }
+            // If the user focused another monitor (or shell/desktop), inspect the topmost window
+            // still visible on the island's monitor so fullscreen videos/games stay covered and
+            // open toolbars stay unoccluded instead of bouncing on every cross-screen click.
+            let fallback_reason = if snap.monitor != monitor && !snap.shell && snap.visible && !snap.cloaked {
+                DecisionReason::OtherMonitor
+            } else {
+                DecisionReason::Desktop
+            };
+            match window_observer::capture_top_on_monitor(monitor) {
+                Some(mon_snap) => snap = mon_snap,
+                None => {
+                    diag.foreground_app = snap.process_name.clone();
+                    diag.window_title = snap.title.chars().take(96).collect();
+                    diag.window_class_name = snap.class_name.clone();
+                    diag.frame = Some(snap.frame);
+                    diag.foreground_dpi = snap.dpi;
+                    self.reveal.ctx = None;
+                    return Decision::new(Placement::DEFAULT, fallback_reason);
+                }
+            }
+        }
+        diag.foreground_app = snap.process_name.clone();
         diag.window_title = snap.title.chars().take(96).collect();
         diag.window_class_name = snap.class_name.clone();
         diag.frame = Some(snap.frame);
         diag.foreground_dpi = snap.dpi;
-
-        if snap.own_process {
-            // Studio window or the island itself: keep a visible placement, but do not stay
-            // hidden for an app (or our player) that is no longer in front.
-            self.reveal.ctx = None;
-            return decide_own_window(self.stabilizer.current());
-        }
-        if snap.shell || !snap.visible || snap.cloaked {
-            self.reveal.ctx = None;
-            return Decision::new(Placement::DEFAULT, DecisionReason::Desktop);
-        }
-        if snap.monitor != monitor {
-            self.reveal.ctx = None;
-            return Decision::new(Placement::DEFAULT, DecisionReason::OtherMonitor);
-        }
 
         let class = classify(&WindowFacts {
             frame: snap.frame,

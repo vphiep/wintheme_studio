@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { getIslandTheme } from '../components/dynamic-island/islandThemes';
+import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import { IslandInteractionPanel } from '../components/dynamic-island/IslandInteractionPanel';
@@ -17,6 +19,8 @@ import {
 export function BehaviorPage() {
   const { t } = useI18n();
   const islandState = useAppStore((s) => s.islandState);
+  const workspace = useAppStore((s) => s.workspace);
+  const appearance = useAppStore((s) => s.appearance);
   const displays = useAppStore((s) => s.displays);
   const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
   const pushIslandNotification = useAppStore((s) => s.pushIslandNotification);
@@ -177,6 +181,109 @@ export function BehaviorPage() {
               value={cfg.top_offset_px}
               onChange={(v) => void updateIslandConfig({ ...cfg, top_offset_px: v })}
             />
+
+            {/* Visual Multi-Monitor & Anchor Placement Preview */}
+            {displays.length > 0 && (() => {
+              const minX = Math.min(...displays.map((d) => d.x));
+              const minY = Math.min(...displays.map((d) => d.y));
+              const maxX = Math.max(...displays.map((d) => d.x + d.width));
+              const maxY = Math.max(...displays.map((d) => d.y + d.height));
+              const spanW = Math.max(1, maxX - minX);
+              const spanH = Math.max(1, maxY - minY);
+              const activeTheme = getIslandTheme(cfg.theme_id);
+              const pillBg =
+                activeTheme.surfaceStyle === 'matte' && activeTheme.solidColor
+                  ? `rgb(${activeTheme.solidColor.join(',')})`
+                  : activeTheme.polarity === 'light'
+                  ? 'rgba(248, 250, 252, 0.92)'
+                  : 'rgba(15, 23, 42, 0.9)';
+
+              return (
+                <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-3">
+                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+                    <span>{t('studio:behavior.placementPreviewTitle')}</span>
+                    <span className="font-tabular">
+                      {cfg.follow_active_monitor
+                        ? t('dynamic-island:placement.followActiveMonitor')
+                        : `#${cfg.monitor_index + 1}`}
+                      {' · '}
+                      {t(`dynamic-island:placement.anchors.${cfg.anchor}`)} · {cfg.top_offset_px}px
+                    </span>
+                  </div>
+                  <div className="relative h-28 w-full overflow-hidden rounded-md bg-[#09090B]">
+                    {displays.map((d) => {
+                      const leftPct = ((d.x - minX) / spanW) * 100;
+                      const topPct = ((d.y - minY) / spanH) * 100;
+                      const widthPct = (d.width / spanW) * 100;
+                      const heightPct = (d.height / spanH) * 100;
+                      const isTarget = !cfg.follow_active_monitor
+                        ? d.index === cfg.monitor_index
+                        : d.is_primary;
+                      const anchorJustify =
+                        cfg.anchor === 'left'
+                          ? 'justify-start pl-1.5'
+                          : cfg.anchor === 'right'
+                          ? 'justify-end pr-1.5'
+                          : 'justify-center';
+                      const topPadPx =
+                        cfg.appearance_mode === 'notch'
+                          ? 0
+                          : Math.max(2, Math.round((cfg.top_offset_px / 48) * 10));
+
+                      return (
+                        <button
+                          key={d.index}
+                          type="button"
+                          onClick={() =>
+                            void updateIslandConfig({
+                              ...cfg,
+                              follow_active_monitor: false,
+                              monitor_index: d.index,
+                            })
+                          }
+                          title={`${d.width}×${d.height}`}
+                          style={{
+                            left: `${leftPct}%`,
+                            top: `${topPct}%`,
+                            width: `${widthPct}%`,
+                            height: `${heightPct}%`,
+                            padding: '3px',
+                          }}
+                          className="absolute text-left"
+                        >
+                          <div
+                            className={`relative flex h-full w-full flex-col justify-between overflow-hidden rounded border transition ${
+                              isTarget
+                                ? 'border-sky-400/80 bg-slate-900/90'
+                                : 'border-white/15 bg-zinc-900/60 hover:border-white/35'
+                            }`}
+                          >
+                            {isTarget && (
+                              <div
+                                className={`flex w-full ${anchorJustify}`}
+                                style={{ paddingTop: `${topPadPx}px` }}
+                              >
+                                <span
+                                  className={`h-2 w-8 border border-white/25 ${
+                                    cfg.appearance_mode === 'notch'
+                                      ? 'rounded-b-md'
+                                      : 'rounded-full'
+                                  }`}
+                                  style={{ background: pillBg }}
+                                />
+                              </div>
+                            )}
+                            <span className="mt-auto px-1.5 pb-1 font-tabular text-[9px] text-[var(--text-secondary)]">
+                              #{d.index + 1} · {d.width}×{d.height}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </StudioSection>
       </div>
@@ -308,6 +415,25 @@ export function BehaviorPage() {
                   {t('dynamic-island:notifications.sendTest')}
                 </StudioButton>
               </div>
+              <IslandFeaturePreview
+                state={islandState}
+                lighting={workspace?.lighting}
+                accentHex={appearance?.accent_color ?? '#38BDF8'}
+                darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
+                mode="notification"
+                notificationOverride={{
+                  id: 'behavior-live-preview',
+                  title: notifTitle || t('dynamic-island:notifications.testTitle'),
+                  body: notifBody || t('dynamic-island:notifications.testBody'),
+                }}
+                showBackdropPicker={false}
+                minHeightClassName="min-h-[150px]"
+                toolbarLeft={
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    {t('studio:behavior.notificationPreviewTitle')}
+                  </span>
+                }
+              />
             </div>
           </div>
         </StudioSection>

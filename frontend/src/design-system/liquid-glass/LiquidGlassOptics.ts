@@ -90,6 +90,14 @@ export interface OpticsEnvironment {
   quality?: 'low' | 'balanced' | 'high' | 'ultra';
   silhouette?: 'notch' | 'dynamic_island';
   variant?: string;
+  /** Whole-island theme surface behavior (default `'glass'`). */
+  surfaceStyle?: 'glass' | 'matte' | 'frosted';
+  /** Solid RGB base for `'matte'` or `'frosted'` themes. */
+  solidColor?: [number, number, number];
+  /** Override body opacity for `'matte'` or `'frosted'` themes. */
+  solidAlpha?: number;
+  edgeAlphaScale?: number;
+  specularAlphaScale?: number;
 }
 
 export interface ResolvedLiquidGlassOptics {
@@ -286,6 +294,11 @@ export function resolveLiquidGlassOptics(
   const hover = env.hovered ? 1 : 0;
   const press = env.pressed ? 1 : 0;
   const isNotch = env.silhouette === 'notch';
+  const surfaceStyle = env.surfaceStyle ?? 'glass';
+  const isMatte = surfaceStyle === 'matte';
+  const isFrosted = surfaceStyle === 'frosted';
+  const edgeScale = env.edgeAlphaScale ?? 1;
+  const specScale = env.specularAlphaScale ?? 1;
 
   const lx = cfg.lightDirection.x;
   const ly = cfg.lightDirection.y;
@@ -316,7 +329,16 @@ export function resolveLiquidGlassOptics(
   let litRgb: [number, number, number];
   let baseRgb: [number, number, number];
   let shadeRgb: [number, number, number];
-  if (isLight) {
+  if (isMatte) {
+    const matteBase = env.solidColor ?? [0, 0, 0];
+    baseRgb = matteBase;
+    litRgb = mixRgb(matteBase, [24, 24, 28], 0.12);
+    shadeRgb = matteBase;
+  } else if (isFrosted && env.solidColor) {
+    baseRgb = mixRgb(env.solidColor, envRgb, 0.1 * cfg.ambientTint);
+    litRgb = mixRgb(baseRgb, [96, 112, 138], 0.16);
+    shadeRgb = mixRgb(baseRgb, [4, 7, 14], 0.25);
+  } else if (isLight) {
     const lightBase: [number, number, number] = canSee ? [242, 246, 252] : [234, 240, 248];
     baseRgb = mixRgb(lightBase, envRgb, (canSee ? 0.12 : 0.16) * cfg.ambientTint);
     litRgb = mixRgb(baseRgb, [255, 255, 255], canSee ? 0.68 : 0.56);
@@ -330,53 +352,62 @@ export function resolveLiquidGlassOptics(
   }
 
   // Apple Liquid Glass stays crystal-clear & light-transmissive rather than opaque paint.
-  // Even legacy 0.78 settings map onto a translucent glass density curve.
+  // Matte / Frosted island themes intentionally raise surface opacity for crisp contrast.
   const notchObsidianLift = isNotch && !isLight ? 0.14 : 0;
   let bodyAlpha: number;
-  if (canSee) {
-    bodyAlpha = isLight
-      ? 0.06 + cfg.opacity * 0.28 + lum * 0.04 + press * 0.03
-      : 0.12 + cfg.opacity * 0.34 + lum * 0.08 + notchObsidianLift + press * 0.03;
-  } else if (hasSpatialOverlayBackdrop) {
-    bodyAlpha = isLight
-      ? 0.1 + cfg.opacity * 0.3 + lum * 0.05 + press * 0.03
-      : 0.18 + cfg.opacity * 0.36 + lum * 0.08 + notchObsidianLift + press * 0.03;
+  if (isMatte) {
+    bodyAlpha = clamp(env.solidAlpha ?? 1.0, 0.85, 1.0, 1.0);
+  } else if (isFrosted) {
+    bodyAlpha = clamp((env.solidAlpha ?? 0.86) + press * 0.03, 0.7, 0.96, 0.86);
   } else {
-    bodyAlpha = isLight
-      ? 0.18 + cfg.opacity * 0.38 + lum * 0.06 + press * 0.03
-      : 0.26 + cfg.opacity * 0.42 + lum * 0.08 + notchObsidianLift + press * 0.03;
+    if (canSee) {
+      bodyAlpha = isLight
+        ? 0.06 + cfg.opacity * 0.28 + lum * 0.04 + press * 0.03
+        : 0.12 + cfg.opacity * 0.34 + lum * 0.08 + notchObsidianLift + press * 0.03;
+    } else if (hasSpatialOverlayBackdrop) {
+      bodyAlpha = isLight
+        ? 0.1 + cfg.opacity * 0.3 + lum * 0.05 + press * 0.03
+        : 0.18 + cfg.opacity * 0.36 + lum * 0.08 + notchObsidianLift + press * 0.03;
+    } else {
+      bodyAlpha = isLight
+        ? 0.18 + cfg.opacity * 0.38 + lum * 0.06 + press * 0.03
+        : 0.26 + cfg.opacity * 0.42 + lum * 0.08 + notchObsidianLift + press * 0.03;
+    }
+    if (live) {
+      // Liquid Glass transmits the scene; legibility comes from dimming the lensed backdrop
+      // (see `brightness` below), not from paint. Even "thick"/"dark" settings stay see-through.
+      bodyAlpha = isLight
+        ? 0.05 + cfg.opacity * 0.12 + press * 0.03
+        : 0.06 + cfg.opacity * 0.16 + notchObsidianLift * 0.6 + press * 0.03;
+    }
+    bodyAlpha = clamp(bodyAlpha, 0.06, 0.78, 0.28);
   }
-  if (live) {
-    // Liquid Glass transmits the scene; legibility comes from dimming the lensed backdrop
-    // (see `brightness` below), not from paint. Even "thick"/"dark" settings stay see-through.
-    bodyAlpha = isLight
-      ? 0.05 + cfg.opacity * 0.12 + press * 0.03
-      : 0.06 + cfg.opacity * 0.16 + notchObsidianLift * 0.6 + press * 0.03;
-  }
-  bodyAlpha = clamp(bodyAlpha, 0.06, 0.78, 0.28);
 
   const edgeBoost = 1 + (isLight ? lum * 0.12 : darkness * 0.42) + hover * 0.22;
-  const e = cfg.edgeLightingIntensity * edgeBoost;
-  const s = cfg.specularIntensity * (1 + hover * 0.32 - press * 0.18);
+  const e = cfg.edgeLightingIntensity * edgeBoost * edgeScale;
+  const s = cfg.specularIntensity * (1 + hover * 0.32 - press * 0.18) * specScale;
 
   // Highlights stay near-neutral; they only pick up a whisper of the environment.
   const highlightRgb = mixRgb([255, 255, 255], envRgb, 0.1 * cfg.ambientTint);
 
   // Live lens: a light frost so shapes and colours of the scene stay recognisable (Apple's
   // "regular" glass), and a luminance-aware dim under dark glass so white text stays legible.
-  const blurPx = live
+  const blurPx = isMatte
+    ? 0
+    : live
     ? Math.round(clamp(cfg.blur * 0.42, 3, 12, 7) * (lowQ ? 0.6 : 1))
     : Math.round(cfg.blur * (lowQ ? 0.5 : 1));
   const saturation = live ? Math.round(175 + thick * 40) : Math.round(185 + thick * 45);
   const brightness = live
     ? Number((isLight ? 1.06 + darkness * 0.04 : clamp(0.98 - lum * 0.3, 0.62, 0.98, 0.82)).toFixed(2))
     : Number((isLight ? 1.1 : 1.03).toFixed(2));
-  const backdropEnabled = canSee && blurPx > 0;
+  const backdropEnabled = !isMatte && canSee && blurPx > 0;
   const backdropFilter = backdropEnabled
     ? `blur(${blurPx}px) saturate(${saturation}%) brightness(${brightness.toFixed(2)})`
     : 'none';
 
-  const lensRimEnabled = !lowQ && cfg.refraction > 0.03 && (canSee || hasSpatialOverlayBackdrop);
+  const lensRimEnabled =
+    !isMatte && !lowQ && cfg.refraction > 0.03 && (canSee || hasSpatialOverlayBackdrop);
 
   return {
     light,
@@ -392,7 +423,9 @@ export function resolveLiquidGlassOptics(
       shadeColor: rgb(shadeRgb),
       alpha: bodyAlpha,
       tintColor: rgb(mixRgb(envRgb, [255, 255, 255], isLight ? 0.35 : 0.06)),
-      tintAlpha: hasAmbient
+      tintAlpha: isMatte
+        ? 0
+        : hasAmbient
         ? clamp(cfg.ambientTint * (isLight ? 0.2 : canSee ? 0.26 : 0.32), 0, 0.38, 0.16)
         : backdropRgb
         ? clamp(cfg.ambientTint * (isLight ? 0.14 : 0.2), 0, 0.18, 0.08)
@@ -406,9 +439,11 @@ export function resolveLiquidGlassOptics(
       brightness,
     },
     refraction: {
-      enabled: !lowQ && cfg.refraction > 0.03,
+      enabled: !isMatte && !lowQ && cfg.refraction > 0.03,
       // The live lens bends real content, so it gets the full-strength rim refraction.
-      scale: Math.round(cfg.refraction * (10 + thick * 16) * (live ? 1.7 : 1) * (1 + press * 0.15)),
+      scale: isMatte
+        ? 0
+        : Math.round(cfg.refraction * (10 + thick * 16) * (live ? 1.7 : 1) * (1 + press * 0.15)),
     },
     lensRim: {
       enabled: lensRimEnabled,
@@ -422,9 +457,9 @@ export function resolveLiquidGlassOptics(
     },
     innerShadow: {
       color: isLight ? 'rgb(30, 41, 59)' : 'rgb(2, 6, 16)',
-      alpha: clamp(cfg.innerShadowIntensity * (isLight ? 0.14 : 0.34), 0, 0.55, 0.16),
+      alpha: isMatte ? 0 : clamp(cfg.innerShadowIntensity * (isLight ? 0.14 : 0.34), 0, 0.55, 0.16),
       width: 4 + thick * 8,
-      blur: lowQ ? 0 : 2.5 + thick * 3.5,
+      blur: lowQ || isMatte ? 0 : 2.5 + thick * 3.5,
     },
     specular: {
       cx: 0.5 + light.x * 0.3,
@@ -432,8 +467,8 @@ export function resolveLiquidGlassOptics(
       rx: 0.44 + thick * 0.12,
       ry: 0.38,
       color: rgb(highlightRgb),
-      alpha: clamp(s * (isLight ? 0.62 : 0.32), 0, 0.72, 0.24),
-      sheenAlpha: clamp(s * (isLight ? 0.36 : 0.18), 0, 0.48, 0.14),
+      alpha: isMatte ? 0.03 : clamp(s * (isLight ? 0.62 : 0.32), 0, 0.72, 0.24),
+      sheenAlpha: isMatte ? 0 : clamp(s * (isLight ? 0.36 : 0.18), 0, 0.48, 0.14),
     },
     edge: {
       color: rgb(highlightRgb),
@@ -441,20 +476,22 @@ export function resolveLiquidGlassOptics(
       falloffAlpha: clamp(e * (isLight ? 0.34 : 0.24), 0, 0.5, 0.22),
       // Strong opposite-corner Fresnel bounce characteristic of Apple Liquid Glass.
       farAlpha: clamp(e * (isLight ? 0.68 : 0.56), 0, 0.85, 0.42),
-      innerGlowAlpha: lowQ ? 0 : clamp(e * (isLight ? 0.52 : 0.34), 0, 0.6, 0.24),
+      innerGlowAlpha: lowQ || isMatte ? 0 : clamp(e * (isLight ? 0.52 : 0.34), 0, 0.6, 0.24),
       innerGlowWidth: 3.5 + thick * 5.5,
     },
     dispersion: {
-      enabled: !lowQ && cfg.dispersion > 0.03,
+      enabled: !isMatte && !lowQ && cfg.dispersion > 0.03,
       alpha: clamp(cfg.dispersion * e * 0.52, 0, 0.48, 0.16),
       offset: 0.75 + cfg.dispersion * 1.35,
     },
     outerShadow: {
       color: isLight ? 'rgb(15, 23, 42)' : 'rgb(0, 0, 0)',
-      alpha: clamp((isLight ? 0.14 : 0.38) * (0.5 + cfg.depth * 0.7) * (1 + hover * 0.15), 0, 0.65, 0.26),
-      blur: Math.round(10 + cfg.depth * 14 + hover * 2),
-      dx: Math.round(-light.x * (2 + cfg.depth * 4)),
-      dy: Math.round(6 + cfg.depth * 10 + hover * 2 - press * 3),
+      alpha: isMatte
+        ? 0.54
+        : clamp((isLight ? 0.14 : 0.38) * (0.5 + cfg.depth * 0.7) * (1 + hover * 0.15), 0, 0.65, 0.26),
+      blur: isMatte ? 18 : Math.round(10 + cfg.depth * 14 + hover * 2),
+      dx: isMatte ? 0 : Math.round(-light.x * (2 + cfg.depth * 4)),
+      dy: isMatte ? 8 : Math.round(6 + cfg.depth * 10 + hover * 2 - press * 3),
     },
     textColor: isLight ? '#0F172A' : '#F8FAFC',
     motion: {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, MicVocal, Minimize2, Music2, Settings2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minimize2, Music2, Settings2 } from 'lucide-react';
 import { I18nProvider, useI18n } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import type {
@@ -15,6 +15,7 @@ import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
 import { MUSIC_VIEW_STORAGE_KEY } from '../../media/musicViewStorage';
 import { MEDIA_PROVIDER_LABEL, detectMediaProvider } from '../dynamic-island/activity/islandActivityCoordinator';
 import { FullscreenLighting, LIGHTING_LEVELS, type LightingLevel } from './FullscreenLighting';
+import { SHOWCASE, lightingStage, showcaseGridTemplate, showcaseLayout } from './fullscreenLayout';
 import {
   FULL_BLEED_VIEWS,
   FULLSCREEN_VIEWS,
@@ -256,8 +257,11 @@ function MediaFullscreen() {
       },
       onVolume: changeVolume,
       onActivity: wake,
+      // The lyrics card is all lyrics: no toggle there.
+      lyricsOpen,
+      onToggleLyrics: activeView === 'lyrics_card' ? undefined : () => setLyricsOpen((v) => !v),
     };
-  }, [media, accent, shownVolume, changeVolume, wake]);
+  }, [media, accent, shownVolume, changeVolume, wake, lyricsOpen, activeView]);
 
   const stepView = useCallback((dir: 1 | -1) => {
     setView((v) => {
@@ -317,6 +321,10 @@ function MediaFullscreen() {
     provider !== 'unknown' ? MEDIA_PROVIDER_LABEL[provider] : media?.source_app_name || MEDIA_PROVIDER_LABEL.unknown;
   const fullBleed = FULL_BLEED_VIEWS.includes(activeView);
   const split = lyricsOpen && !OWN_LYRICS_VIEWS.includes(activeView);
+  const hasVisibleLighting = Boolean(lighting && controls && !suspended && lightingLevel !== 'off');
+  // Card (+ lyrics) + 3D stage as one centred composition; see fullscreenLayout.ts.
+  const showcase = showcaseLayout(activeView, split, hasVisibleLighting);
+  const stage = lightingStage(activeView, split, showcase);
   const look = backdropLook(backdrop, backdropBlur, activeView === 'lyrics_card');
   const chrome: FullscreenChrome = {
     glass: theme === 'liquid_glass',
@@ -386,15 +394,16 @@ function MediaFullscreen() {
           accent={accent}
           hasArtwork={Boolean(media?.artwork_data_url)}
           view={activeView}
+          stage={stage}
           level={lightingLevel}
           isPlaying={Boolean(media?.is_playing)}
         />
       )}
 
-      {/* Top bar: source · lighting · lyrics · back to island */}
+      {/* Top bar: source · settings · back to island (lyrics live with the controls) */}
       <motion.header
         animate={chromeFade}
-        className="absolute inset-x-0 top-0 z-10 grid grid-cols-[1fr_auto_1fr] items-center px-10 pt-8"
+        className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_auto_1fr] items-center px-10 pt-8"
       >
         <span className="flex items-center gap-2.5 text-[13px] font-medium text-white/70">
           <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10">
@@ -406,7 +415,7 @@ function MediaFullscreen() {
 
         <span />
 
-        <span className="flex items-center justify-end gap-2">
+        <span className="pointer-events-auto flex items-center justify-end gap-2">
           <button
             type="button"
             data-fs-settings-open
@@ -420,20 +429,6 @@ function MediaFullscreen() {
             <Settings2 className="h-4 w-4" />
             {t('dynamic-island:fullscreenPlayer.settings')}
           </button>
-          {activeView !== 'lyrics_card' && (
-            <button
-              type="button"
-              data-fs-lyrics
-              aria-pressed={lyricsOpen}
-              onClick={() => setLyricsOpen((v) => !v)}
-              disabled={!controls}
-              {...pill(lyricsOpen ? 'bg-white/18 text-white' : 'bg-white/8', lyricsOpen)}
-            >
-              {pillSkin?.layers}
-              <MicVocal className="h-4 w-4" />
-              {t('dynamic-island:fullscreenPlayer.lyrics')}
-            </button>
-          )}
           <button
             type="button"
             data-fs-close
@@ -458,10 +453,17 @@ function MediaFullscreen() {
         <main
           className={
             fullBleed
-              ? 'absolute inset-0'
-              : `relative mx-auto flex h-full w-full max-w-[1480px] items-center px-16 pb-28 pt-24 ${
+              ? 'absolute inset-0 z-10'
+              : showcase !== 'none'
+              ? 'relative z-10 grid h-full w-full grid-rows-1 items-center justify-center pb-28 pt-24'
+              : `relative z-10 mx-auto flex h-full w-full max-w-[1480px] items-center px-16 pb-28 pt-24 ${
                   split ? 'justify-between gap-16' : 'justify-center'
                 }`
+          }
+          style={
+            showcase !== 'none'
+              ? { gridTemplateColumns: showcaseGridTemplate(showcase), columnGap: SHOWCASE[showcase].gap }
+              : undefined
           }
         >
           <AnimatePresence mode="wait" initial={false}>
@@ -476,8 +478,18 @@ function MediaFullscreen() {
               className={
                 fullBleed
                   ? 'absolute inset-0'
-                  : `flex h-full min-w-0 items-center ${split ? 'w-[min(44vw,620px)] shrink-0' : 'w-full justify-center'}`
+                  : showcase !== 'none'
+                  ? 'flex h-full w-full min-w-0 items-center justify-center'
+                  : `flex h-full min-w-0 items-center ${
+                      split
+                        ? 'w-[min(44vw,620px)] shrink-0'
+                        : activeView === 'compact_bar' && hasVisibleLighting
+                        ? 'w-full justify-center pt-[32vh]'
+                        : 'w-full justify-center'
+                    }`
               }
+              // Explicit cells: an exiting view or lyrics column must not push the stage track.
+              style={showcase !== 'none' ? { gridColumn: 1, gridRow: 1 } : undefined}
             >
               {view && (
                 <FullscreenViewBody
@@ -502,7 +514,8 @@ function MediaFullscreen() {
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 40 }}
                 transition={spring}
-                className="h-[70vh] min-w-0 flex-1"
+                className={showcase !== 'none' ? 'h-[68vh] w-full min-w-0' : 'h-[70vh] min-w-0 flex-1'}
+                style={showcase !== 'none' ? { gridColumn: 2, gridRow: 1 } : undefined}
               >
                 <LyricsColumn lyrics={lyrics} accent={accent} reducedMotion={reducedMotion} />
               </motion.section>

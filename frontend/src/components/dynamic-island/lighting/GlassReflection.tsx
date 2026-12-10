@@ -1,4 +1,3 @@
-import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import type { AudioSpectrumFrame } from '../../../types/liquidGlass';
 
@@ -9,6 +8,13 @@ interface GlassReflectionProps {
   reactivityEnabled: boolean;
 }
 
+/**
+ * Sheen sliding across the glass with the music. The island re-renders on every spectrum frame
+ * (~20 Hz); a framer `animate` here restarted a JS-driven animation each time and wrote
+ * `transform` on every display frame (200/s on a 200 Hz screen), which kept the renderer's style
+ * heap churning. A CSS transition on transform/opacity runs on the compositor instead, and the
+ * quantised targets leave the DOM untouched when the music barely moves.
+ */
 export function GlassReflection({
   frame,
   isPlaying,
@@ -20,19 +26,22 @@ export function GlassReflection({
   const mid = active ? frame?.mid ?? 0 : 0;
   const treble = active ? frame?.treble ?? 0 : 0;
 
+  const x = active && !reducedMotion ? Math.round((mid - treble) * 20) / 2 : hovered ? 4 : 0;
+  const opacity = Math.round((active ? 0.14 + mid * 0.12 : hovered ? 0.16 : 0.09) * 100) / 100;
+  const duration = reducedMotion ? 80 : 320;
+
   return (
-    <motion.div
+    <div
       aria-hidden
-      animate={{
-        x: active && !reducedMotion ? `${(mid - treble) * 10}%` : hovered ? '4%' : '0%',
-        opacity: active ? 0.14 + mid * 0.12 : hovered ? 0.16 : 0.09,
-      }}
-      transition={{ duration: reducedMotion ? 0.08 : 0.32, ease: 'easeOut' }}
       className="pointer-events-none absolute -inset-x-[14%] inset-y-0 z-0"
       style={{
         borderRadius: 'inherit',
         background:
           'linear-gradient(126deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.03) 32%, transparent 54%, rgba(255,255,255,0.06) 100%)',
+        transform: `translate3d(${x}%, 0, 0)`,
+        opacity,
+        transition: `transform ${duration}ms ease-out, opacity ${duration}ms ease-out`,
+        willChange: 'transform, opacity',
       }}
     />
   );

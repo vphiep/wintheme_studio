@@ -553,7 +553,7 @@ function DynamicIslandView({
   const hoverExpandedVisual =
     hovered && state.config.enable_hover_expansion !== false;
 
-  const { natural: naturalDims, resting: restingDims } = useMemo(() => {
+  const { natural: naturalDims, resting: restingDims, compactHoverWidth } = useMemo(() => {
     const build = (hoverExpandedVisual: boolean) => {
       if (inLightingStudio) {
         return {
@@ -654,7 +654,13 @@ function DynamicIslandView({
           musicViewMode === 'artwork_hero' ? base.radius : Math.min(36, configuredRadius),
       };
     };
-    return { natural: build(hoverExpandedVisual), resting: build(false) };
+    const natural = build(hoverExpandedVisual);
+    const resting = build(false);
+    const compactHoverWidth =
+      state.mode === 'compact' && !inLightingStudio
+        ? build(state.config.enable_hover_expansion !== false).width
+        : natural.width;
+    return { natural, resting, compactHoverWidth };
   }, [
     inLightingStudio,
     expandedW,
@@ -722,13 +728,23 @@ function DynamicIslandView({
     const leftRail = dismissEnabled ? accessoryOffset + capsuleH + ACCESSORY_SHADOW : 0;
     const rightRail = pillsAllowed && pillRailW > 0 ? accessoryOffset + pillRailW + ACCESSORY_SHADOW : 0;
     const sideReserve = Math.max(0, Math.max(leftRail, rightRail) - OVERLAY_SIDE_PAD);
+    // Keep compact hover headroom reserved in the window width so hovering/unhovering never
+    // triggers an OS SetWindowPos resize/move (eliminates horizontal hover jitter).
+    const stableBodyW =
+      state.mode === 'compact' && !smartCompactActive && !inLightingStudio
+        ? Math.max(dims.width, compactHoverWidth)
+        : dims.width;
     return {
-      width: dims.width + sideHudExtra + notchEarExtra + 2 * sideReserve,
+      width: stableBodyW + sideHudExtra + notchEarExtra + 2 * sideReserve,
       height: dims.height + (showPageDock ? pageDockExtraHeight(dockOpen) : 0),
     };
   }, [
     dims.width,
     dims.height,
+    compactHoverWidth,
+    state.mode,
+    smartCompactActive,
+    inLightingStudio,
     showMusicSideHuds,
     pillsAllowed,
     pillRailW,
@@ -1240,6 +1256,7 @@ function DynamicIslandView({
     <IslandDismissButton
       visible={dismissButtonVisible}
       variant={state.config.material}
+      themeId={state.config.theme_id}
       tone={overlayPillTone}
       accentHex={accentHex}
       isDesktopOverlay={isDesktopOverlay}
@@ -1275,6 +1292,7 @@ function DynamicIslandView({
             value={localBrightness}
             label={t('media:brightness')}
             tintHex={sideHudTint}
+            themeId={state.config.theme_id}
             isLightSurface={sideHudIsLight}
             isDesktopOverlay={isDesktopOverlay}
             onChange={handleBrightnessChange}
@@ -1287,6 +1305,7 @@ function DynamicIslandView({
       <div ref={islandAnchorRef} data-island-anchor className="pointer-events-auto relative">
         <DynamicIslandGlass
           variant={state.config.material}
+          themeId={state.config.theme_id}
           tone={tone}
           silhouette={silhouette}
           animationSpeed={state.config.animation_speed ?? 1}
@@ -1611,6 +1630,7 @@ function DynamicIslandView({
                   item={item}
                   timerHoldMs={timerSettings.completion_hold_ms}
                   variant={state.config.material}
+                  themeId={state.config.theme_id}
                   tone={overlayPillTone}
                   accentHex={accentHex}
                   height={capsuleH}
@@ -1633,6 +1653,7 @@ function DynamicIslandView({
               onCollapse={collapseFromDock}
               onActivity={bumpActivity}
               variant={state.config.material}
+              themeId={state.config.theme_id}
               tone={overlayPillTone}
               accentHex={accentHex}
               isDesktopOverlay={isDesktopOverlay}
@@ -1668,6 +1689,7 @@ function DynamicIslandView({
           telemetry={telemetryWithLocalValues}
           media={state.media}
           darkMode={darkMode}
+          themeId={state.config.theme_id}
           onSetVolume={handleVolumeChange}
           onToggleMute={() => {
             const nextMute = !localMuted;
@@ -1710,6 +1732,7 @@ function DynamicIslandView({
             value={localMuted ? 0 : localVol}
             label={t('media:volume')}
             tintHex={sideHudTint}
+            themeId={state.config.theme_id}
             isLightSurface={sideHudIsLight}
             isDesktopOverlay={isDesktopOverlay}
             onChange={handleVolumeChange}

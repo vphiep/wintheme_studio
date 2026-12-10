@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { accessibleSpring } from '../../../animations/reduced-motion';
 import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
-import type { GlassMaterialVariant } from '../../../types/liquidGlass';
+import type { GlassMaterialVariant, IslandThemeId } from '../../../types/liquidGlass';
+import { resolveAccessoryThemeOverrides } from '../islandThemes';
 
 /** Hover must rest this long before the button appears (passing the cursor over does nothing). */
 export const DISMISS_HOVER_DWELL_MS = 280;
@@ -15,6 +16,7 @@ export const DISMISS_BUTTON_SIZE = 28;
 interface IslandDismissButtonProps {
   visible: boolean;
   variant: GlassMaterialVariant;
+  themeId?: IslandThemeId;
   tone: 'dark' | 'light' | 'adaptive';
   accentHex: string;
   isDesktopOverlay?: boolean;
@@ -36,6 +38,7 @@ interface IslandDismissButtonProps {
 export function IslandDismissButton({
   visible,
   variant,
+  themeId,
   tone,
   accentHex,
   isDesktopOverlay,
@@ -50,6 +53,7 @@ export function IslandDismissButton({
   const [shown, setShown] = useState(false);
   const shownAtRef = useRef(0);
   const pressedRef = useRef(false);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId);
 
   useEffect(() => {
     if (!visible) {
@@ -65,7 +69,7 @@ export function IslandDismissButton({
 
   const glass = useResolvedGlassMaterial({
     preset: variant,
-    appearance: tone,
+    appearance: themeOverride.toneOverride ?? tone,
     borderRadius: 999,
     tint: accentHex,
     opacity: isDesktopOverlay ? 0.36 : undefined,
@@ -108,17 +112,20 @@ export function IslandDismissButton({
           }}
           style={{
             ...glass.containerStyle,
+            ...themeOverride.style,
             position: 'absolute',
             top: centerY ?? '50%',
             right: `calc(100% + ${gapPx}px)`,
             marginTop: -size / 2,
             width: size,
             height: size,
-            color: glass.textColor,
+            color: themeOverride.style?.color ?? glass.textColor,
           }}
           className="pointer-events-auto z-20 flex items-center justify-center overflow-hidden shadow-lg"
         >
-          {glass.renderSpecularLayer && <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />}
+          {glass.renderSpecularLayer && !themeOverride.isMatte && (
+            <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+          )}
           <EyeOff className="relative z-10 h-3.5 w-3.5 opacity-90" />
         </motion.button>
       )}

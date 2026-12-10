@@ -53,10 +53,19 @@ export function EntranceAnimationPanel({
   const [compareSurface, setCompareSurface] = useState<'notch' | 'dynamic_island'>('notch');
   const [compareNonce, setCompareNonce] = useState(0);
   const e = normalizeEntranceSettings(config.entrance_animation);
+  const defaultPreviewSurface: 'notch' | 'dynamic_island' =
+    config.appearance_mode === 'notch' ? 'notch' : 'dynamic_island';
+  const defaultPreviewPreset: EntrancePresetId =
+    defaultPreviewSurface === 'notch' ? e.notch_preset : e.island_preset;
+  const [inlineReplay, setInlineReplay] = useState<{ nonce: number; preset: EntrancePresetId }>({
+    nonce: 1,
+    preset: defaultPreviewPreset,
+  });
   const set = (patch: Partial<EntranceAnimationSettings>) =>
     onChange({ ...config, entrance_animation: { ...e, ...patch } });
 
   const preview = (preset: EntrancePresetId) => {
+    setInlineReplay((prev) => ({ nonce: prev.nonce + 1, preset }));
     onPreview(preset);
     if (isTauriRuntime()) {
       void emit(ISLAND_REPLAY_ENTRANCE_EVENT, { preset, surface: null });
@@ -200,6 +209,7 @@ export function EntranceAnimationPanel({
                 >
                   <DynamicIslandGlass
                     variant={config.material}
+                    themeId={config.theme_id}
                     tone="dark"
                     silhouette={compareSurface}
                     width={compareDims.w}
@@ -243,6 +253,59 @@ export function EntranceAnimationPanel({
           </div>
         </div>
       )}
+
+      {/* Inline Live Entrance Preview Stage */}
+      <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+            {t(`dynamic-island:entrance.presets.${inlineReplay.preset}`)}
+          </div>
+          <StudioButton size="sm" variant="secondary" onClick={() => preview(inlineReplay.preset)}>
+            <Play className="h-3 w-3" />
+            {t('dynamic-island:entrance.preview')}
+          </StudioButton>
+        </div>
+        <div
+          onClick={() => preview(inlineReplay.preset)}
+          className={`relative flex h-[92px] cursor-pointer items-start justify-center overflow-hidden rounded-lg border border-[var(--border-subtle)] ${
+            defaultPreviewSurface === 'notch' ? 'pt-0' : 'pt-4'
+          }`}
+          style={{ background: COMPARE_BACKDROP }}
+        >
+          <DynamicIslandGlass
+            variant={config.material}
+            themeId={config.theme_id}
+            tone="dark"
+            silhouette={defaultPreviewSurface}
+            width={defaultPreviewSurface === 'notch' ? 224 : 244}
+            height={defaultPreviewSurface === 'notch' ? 32 : 40}
+            radius={defaultPreviewSurface === 'notch' ? 16 : 22}
+            hovered={false}
+            pressed={false}
+            isPlaying={false}
+            visualizerActive={false}
+            lighting={lighting}
+            material={config.glass_material}
+            entrance={e}
+            entranceReplay={inlineReplay}
+            playEntranceOnMount
+            topOffsetPx={defaultPreviewSurface === 'notch' ? 0 : 16}
+            onMouseEnter={noop}
+            onMouseLeave={noop}
+            onMouseMove={noop}
+            onClick={() => preview(inlineReplay.preset)}
+          >
+            <div className="flex h-full w-full items-center justify-between px-3 text-[11px] font-medium font-tabular">
+              <div className="flex items-center gap-1.5">
+                <span data-entrance-slot="weather" className="text-amber-300">☀</span>
+                <span data-entrance-slot="temp" className="opacity-85">26°</span>
+                <span data-entrance-slot="clock" className="font-bold">11:52</span>
+              </div>
+              <span data-entrance-slot="battery" className="opacity-85">{batteryPct}%</span>
+            </div>
+          </DynamicIslandGlass>
+        </div>
+      </div>
       </div>
     </StudioSection>
   );

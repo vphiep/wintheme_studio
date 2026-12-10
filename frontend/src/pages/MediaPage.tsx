@@ -1,10 +1,13 @@
-import { Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Sun, Trash2, Volume2 } from 'lucide-react';
 import { useI18n } from '../localization';
 import { useMediaOverrideStore } from '../media/MediaOverrideStore';
 import type { MediaContentType } from '../media/MediaTypeClassifier';
 import { useMediaClassification } from '../media/useMediaClassification';
 import { useAppStore } from '../stores/useAppStore';
 import type { DefaultMediaPresentation } from '../types/liquidGlass';
+import { SideHudPill } from '../components/dynamic-island/SideHudPill';
+import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import {
   StudioBadge,
   StudioButton,
@@ -35,8 +38,15 @@ const SUPPORTED_APPS = [
 export function MediaPage() {
   const { t } = useI18n();
   const islandState = useAppStore((s) => s.islandState);
+  const workspace = useAppStore((s) => s.workspace);
+  const appearance = useAppStore((s) => s.appearance);
   const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
   const selectMediaSession = useAppStore((s) => s.selectMediaSession);
+  const [hoveredPresentation, setHoveredPresentation] = useState<DefaultMediaPresentation | null>(
+    null
+  );
+  const [hudVolume, setHudVolume] = useState(64);
+  const [hudBrightness, setHudBrightness] = useState(80);
   const overrides = useMediaOverrideStore((s) => s.overrides);
   const setOverride = useMediaOverrideStore((s) => s.setOverride);
   const clearOverrides = useMediaOverrideStore((s) => s.clearOverrides);
@@ -66,6 +76,85 @@ export function MediaPage() {
         title={t('studio:media.title')}
         description={t('studio:media.subtitle')}
       />
+
+      {/* Live Media Presentation & System HUD Preview */}
+      <StudioSection
+        title={t('studio:media.previewTitle')}
+        description={t('studio:media.previewDesc')}
+      >
+        <div className="space-y-4">
+          <div
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6"
+            onMouseLeave={() => setHoveredPresentation(null)}
+          >
+            {MEDIA_PRESENTATIONS.map((pres) => {
+              const selected = (cfg.default_media_presentation ?? 'compact_pill') === pres;
+              return (
+                <button
+                  key={pres}
+                  type="button"
+                  onMouseEnter={() => setHoveredPresentation(pres)}
+                  onClick={() =>
+                    void updateIslandConfig({
+                      ...cfg,
+                      default_media_presentation: pres,
+                    })
+                  }
+                  className={`rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition ${
+                    selected
+                      ? 'border-white bg-white text-[#090909]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
+                  }`}
+                >
+                  {t(`dynamic-island:behavior.presentations.${pres}`)}
+                </button>
+              );
+            })}
+          </div>
+
+          <IslandFeaturePreview
+            state={islandState}
+            lighting={workspace?.lighting}
+            accentHex={appearance?.accent_color ?? '#38BDF8'}
+            darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
+            mode="media"
+            configPatch={{
+              default_media_presentation:
+                hoveredPresentation ?? cfg.default_media_presentation ?? 'compact_pill',
+            }}
+            minHeightClassName="min-h-[340px]"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-3 py-2.5">
+            <div>
+              <p className="text-[11px] font-medium text-[var(--text-primary)]">
+                {t('studio:media.hudPreviewTitle')}
+              </p>
+              <p className="text-[10.5px] text-[var(--text-secondary)]">
+                {t('studio:media.hudPreviewDesc')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <SideHudPill
+                icon={<Volume2 className="h-3.5 w-3.5" />}
+                value={hudVolume}
+                label={t('dynamic-island:systemStatus.volume')}
+                tintHex={appearance?.accent_color ?? '#38BDF8'}
+                themeId={cfg.theme_id}
+                onChange={setHudVolume}
+              />
+              <SideHudPill
+                icon={<Sun className="h-3.5 w-3.5" />}
+                value={hudBrightness}
+                label={t('dynamic-island:systemStatus.brightness')}
+                tintHex={appearance?.accent_color ?? '#38BDF8'}
+                themeId={cfg.theme_id}
+                onChange={setHudBrightness}
+              />
+            </div>
+          </div>
+        </div>
+      </StudioSection>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Live Source Detection & Classification */}

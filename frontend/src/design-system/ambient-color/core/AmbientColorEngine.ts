@@ -203,15 +203,11 @@ export class AmbientColorEngine {
     const qualityBlurCap = config.quality === 'low' ? 22 : config.quality === 'balanced' ? 42 : 52;
     const blurPx = Math.round((clamp(config.blurPercentage, 0, 100) / 100) * qualityBlurCap);
 
-    // Preset-aware brightness (YouTube Ambient boosts softly without clipping)
-    const audioBrightnessDelta = playing
-      ? rms * 0.08 * config.audioReactiveIntensity
-      : 0;
-    const brightnessFactor = clamp(
-      config.brightnessBoost + audioBrightnessDelta,
-      0.82,
-      1.26
-    );
+    // Preset-aware brightness (YouTube Ambient boosts softly without clipping). Deliberately NOT
+    // audio-driven: it feeds the ambient layer's `filter: blur() brightness()`, and changing that
+    // filter on every spectrum frame made Chromium re-rasterise the whole large blur ~20x/s.
+    // The audio "breathing" lives in AmbientGlow's opacity, which the compositor applies for free.
+    const brightnessFactor = clamp(config.brightnessBoost, 0.82, 1.26);
 
     const c1 = palette.swatches[0] ?? palette.primary;
     const c2 = palette.swatches[1] ?? palette.secondary;

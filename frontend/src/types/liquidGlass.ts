@@ -6,6 +6,14 @@ export type GlassMaterialVariant =
   | 'dark'
   | 'light';
 
+export type IslandThemeId =
+  | 'liquid-glass'
+  | 'obsidian-matte'
+  | 'frosted-slate'
+  | 'arctic-frost'
+  | 'aurora-prism'
+  | 'minimal-ink';
+
 export type DynamicIslandMode =
   | 'compact'
   | 'expanded'
@@ -28,6 +36,7 @@ export interface DynamicIslandConfig {
   enabled: boolean;
   overlay_window_open: boolean;
   material: GlassMaterialVariant;
+  theme_id?: IslandThemeId;
   monitor_index: number;
   anchor: IslandHorizontalAnchor;
   top_offset_px: number;

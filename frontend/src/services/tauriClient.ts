@@ -49,6 +49,7 @@ let previewWorkspace: LiquidGlassWorkspace = {
     enabled: true,
     overlay_window_open: false,
     material: 'dark',
+    theme_id: 'liquid-glass',
     monitor_index: 0,
     anchor: 'center',
     top_offset_px: 12,

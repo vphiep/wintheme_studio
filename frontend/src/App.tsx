@@ -10,6 +10,7 @@ import {
 import { I18nProvider, useI18n } from './localization';
 import { useSystemBootstrap } from './hooks/useSystemBootstrap';
 import { AppShell } from './layouts/AppShell';
+import { requestGarbageSweep } from './services/memoryJanitor';
 import { isTauriRuntime } from './services/tauriClient';
 import { normalizeNavSection, useAppStore } from './stores/useAppStore';
 
@@ -93,6 +94,9 @@ export function App() {
     } catch {
       // ignore
     }
+    // The page that was just left (and its preview entrances) leaves a lot of dead DOM/style
+    // objects behind; sweep them once the new page has settled.
+    requestGarbageSweep();
   }, [activeNav]);
 
   const renderPage = () => {

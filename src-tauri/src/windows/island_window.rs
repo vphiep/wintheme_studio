@@ -76,6 +76,17 @@ struct IslandExitPayload {
     generation: u32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PhysicalWindowRect {
+    px: i32,
+    py: i32,
+    pw: i32,
+    ph: i32,
+    scale: f64,
+    logical_w: f64,
+    logical_h: f64,
+}
+
 pub struct IslandWindowManager;
 
 impl IslandWindowManager {
@@ -99,20 +110,100 @@ impl IslandWindowManager {
         mode: DynamicIslandMode,
         monitor_idx: Option<usize>,
     ) -> AppResult<()> {
-        let next = monitor_idx.map(|i| i as isize).unwrap_or(-1);
-        let prev = ACTIVE_MONITOR_OVERRIDE.swap(next, Ordering::Relaxed);
-        if prev != next && config.enabled && config.overlay_window_open {
-            Self::open_or_update(app, config, mode)?;
-        }
-        if prev != next {
+        if Self::sync_active_monitor_internal(app, config, mode, monitor_idx)? {
             // The island is on another monitor now: Smart Island's decision was for the old one.
             crate::services::smart_island::notify(true);
         }
         Ok(())
     }
 
+    /// Updates `ACTIVE_MONITOR_OVERRIDE` from Smart Island without re-notifying it (avoids
+    /// extra debounce cycles and double-jumps when `follow_active_monitor` is enabled).
+    pub fn sync_active_monitor_from_smart(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+        mode: DynamicIslandMode,
+        monitor_idx: Option<usize>,
+    ) -> AppResult<bool> {
+        Self::sync_active_monitor_internal(app, config, mode, monitor_idx)
+    }
+
+    fn sync_active_monitor_internal(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+        mode: DynamicIslandMode,
+        monitor_idx: Option<usize>,
+    ) -> AppResult<bool> {
+        let next = monitor_idx.map(|i| i as isize).unwrap_or(-1);
+        let prev = ACTIVE_MONITOR_OVERRIDE.swap(next, Ordering::Relaxed);
+        if prev == next {
+            return Ok(false);
+        }
+        {
+            let _glide = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            GLIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+            if let Ok(mut g) = SMART_CENTER_FRAC.lock() {
+                *g = None;
+            }
+            if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
+                *g = 0.0;
+            }
+            if let Ok(mut g) = LAST_WINDOW_RECT.lock() {
+                *g = None;
+            }
+        }
+        if config.enabled && config.overlay_window_open {
+            Self::open_or_update(app, config, mode)?;
+        }
+        Ok(true)
+    }
+
     pub fn is_fullscreen_suppressed() -> bool {
         FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
+    }
+
+    fn show_and_configure_overlay(app: &AppHandle) {
+        Win32Platform::set_overlay_hidden_state(false);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                let _ = window.unminimize();
+                let _ = window.show();
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = window.hwnd() {
+                    Win32Platform::configure_overlay_hwnd(hwnd.0 as isize);
+                    Win32Platform::ensure_overlay_topmost(hwnd.0 as isize);
+                }
+            }
+        });
+    }
+
+    fn hide_overlay_window(window: &WebviewWindow) {
+        Win32Platform::set_overlay_hidden_state(true);
+        let _ = window.hide();
+    }
+
+    pub fn ensure_visible_topmost(app: &AppHandle) {
+        if PARKED.load(Ordering::SeqCst)
+            || FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
+            || TEMP_HIDDEN.load(Ordering::SeqCst)
+            || EXIT_PENDING.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        if app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_none() {
+            return;
+        }
+        Win32Platform::set_overlay_hidden_state(false);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = window.hwnd() {
+                    Win32Platform::ensure_overlay_topmost(hwnd.0 as isize);
+                }
+            }
+        });
     }
 
     /// Temporarily hides or restores the overlay window when a fullscreen app covers its
@@ -126,9 +217,9 @@ impl IslandWindowManager {
             return Ok(());
         };
         if suppressed {
-            let _ = existing.hide();
+            Self::hide_overlay_window(&existing);
         } else if !PARKED.load(Ordering::SeqCst) && !TEMP_HIDDEN.load(Ordering::SeqCst) {
-            let _ = existing.show();
+            Self::show_and_configure_overlay(app);
         }
         Ok(())
     }
@@ -139,7 +230,7 @@ impl IslandWindowManager {
         FULLSCREEN_SUPPRESSED.store(suppressed, Ordering::Relaxed);
         if suppressed {
             if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
-                let _ = window.hide();
+                Self::hide_overlay_window(&window);
             }
         }
     }
@@ -171,18 +262,18 @@ impl IslandWindowManager {
         if let Ok(mut g) = SMART_CENTER_FRAC.lock() {
             *g = prev;
         }
-        let (from_x, ..) = Self::compute_window_rect(app, &config, mode);
+        let from_rect = Self::compute_window_rect_physical(app, &config, mode);
         if let Ok(mut g) = SMART_CENTER_FRAC.lock() {
             *g = frac;
         }
         if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
             *g = 0.0;
         }
-        let (to_x, y, w, h) = Self::compute_window_rect(app, &config, mode);
-        let start = from_x - to_x;
+        let to_rect = Self::compute_window_rect_physical(app, &config, mode);
+        let start = (from_rect.px - to_rect.px) as f64 / to_rect.scale;
         let visible = window.is_visible().unwrap_or(false);
         if !animate || !visible || start.abs() < 1.0 {
-            return Self::reposition_window(&window, to_x, y, w, h);
+            return Self::reposition_window_physical(&window, to_rect);
         }
         if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
             *g = start;
@@ -206,8 +297,8 @@ impl IslandWindowManager {
                     if let (Some(win), Some((config, mode))) =
                         (app.get_webview_window(DYNAMIC_ISLAND_LABEL), layout)
                     {
-                        let (x, y, w, h) = Self::compute_window_rect(&app, &config, mode);
-                        let _ = Self::reposition_window(&win, x, y, w, h);
+                        let rect = Self::compute_window_rect_physical(&app, &config, mode);
+                        let _ = Self::reposition_window_physical(&win, rect);
                     }
                     if t >= 1.0 {
                         return;
@@ -264,11 +355,11 @@ impl IslandWindowManager {
         (x, y)
     }
 
-    pub fn compute_logical_monitor_rect(
+    fn compute_target_monitor_geometry(
         app: &AppHandle,
         config: &DynamicIslandConfig,
-    ) -> (f64, f64, f64, f64) {
-        let idx = Self::effective_monitor_index(config);
+    ) -> (i32, i32, i32, i32, f64) {
+        let idx = DisplayPlatform::resolve_monitor_index(Self::effective_monitor_index(config));
         let target_full_rect = DisplayPlatform::monitor_full_rect(idx);
         if let Ok(monitors) = app.available_monitors() {
             let matched = target_full_rect.and_then(|(rl, rt, _, _)| {
@@ -276,38 +367,82 @@ impl IslandWindowManager {
                     .iter()
                     .find(|m| m.position().x == rl && m.position().y == rt)
             });
+            let primary = app.primary_monitor().ok().flatten();
             if let Some(m) = matched
                 .or_else(|| monitors.get(idx))
+                .or(primary.as_ref())
                 .or_else(|| monitors.first())
             {
                 let scale = m.scale_factor().max(0.5);
                 let area = m.work_area();
                 return (
-                    area.position.x as f64 / scale,
-                    area.position.y as f64 / scale,
-                    area.size.width as f64 / scale,
-                    area.size.height as f64 / scale,
+                    area.position.x,
+                    area.position.y,
+                    area.size.width as i32,
+                    area.size.height as i32,
+                    scale,
                 );
             }
         }
         let displays = DisplayPlatform::enumerate_display_bounds();
-        match displays.get(idx).or_else(|| displays.first()) {
-            Some(d) => (d.x as f64, d.y as f64, d.width as f64, d.height as f64),
-            None => (0.0, 0.0, 1920.0, 1040.0),
+        match displays
+            .get(idx)
+            .or_else(|| displays.iter().find(|d| d.is_primary))
+            .or_else(|| displays.first())
+        {
+            Some(d) => (d.x, d.y, d.width, d.height, 1.0),
+            None => (0, 0, 1920, 1040, 1.0),
         }
     }
 
-    fn compute_window_rect(
+    pub fn compute_logical_monitor_rect(
+        app: &AppHandle,
+        config: &DynamicIslandConfig,
+    ) -> (f64, f64, f64, f64) {
+        let (px, py, pw, ph, scale) = Self::compute_target_monitor_geometry(app, config);
+        (
+            px as f64 / scale,
+            py as f64 / scale,
+            pw as f64 / scale,
+            ph as f64 / scale,
+        )
+    }
+
+    fn compute_window_rect_physical(
         app: &AppHandle,
         config: &DynamicIslandConfig,
         mode: DynamicIslandMode,
-    ) -> (f64, f64, f64, f64) {
+    ) -> PhysicalWindowRect {
         if let Ok(mut g) = LAST_LAYOUT.lock() {
             *g = Some((config.clone(), mode));
         }
-        let (mx, my, mw, mh) = Self::compute_logical_monitor_rect(app, config);
+        let target = Self::compute_target_monitor_geometry(app, config);
         let (content_w, content_h) = Self::resolved_content_size(mode);
         let popover_open = QUICK_POPOVER_OPEN.load(Ordering::Relaxed);
+        let smart_frac = Self::smart_center_frac();
+        let glide_offset_x = GLIDE_OFFSET_X.lock().map(|g| *g).unwrap_or(0.0);
+        Self::compute_physical_rect_for_monitor(
+            target,
+            config,
+            content_w,
+            content_h,
+            popover_open,
+            smart_frac,
+            glide_offset_x,
+        )
+    }
+
+    fn compute_physical_rect_for_monitor(
+        (phys_mx, phys_my, phys_mw, phys_mh, scale): (i32, i32, i32, i32, f64),
+        config: &DynamicIslandConfig,
+        content_w: f64,
+        content_h: f64,
+        popover_open: bool,
+        smart_frac: Option<f64>,
+        glide_offset_x: f64,
+    ) -> PhysicalWindowRect {
+        let mw = (phys_mw as f64 / scale).max(200.0);
+        let mh = (phys_mh as f64 / scale).max(200.0);
 
         // When popover opens on tall vertical Hero / Hub cards (>280px), Quick Settings overlays cleanly within card height
         // instead of pushing past bottom of smaller screens.
@@ -328,7 +463,6 @@ impl IslandWindowManager {
         let win_w = (effective_w + OVERLAY_PAD_X * 2.0).min(mw);
         let mut desired_h = content_h + OVERLAY_PAD_TOP + OVERLAY_PAD_BOTTOM + extra_popover_h;
         if popover_open {
-            // Make sure the whole popover fits, wherever it is anchored.
             let popover_top = if content_h <= 280.0 {
                 OVERLAY_PAD_TOP + content_h + OVERLAY_POPOVER_GAP
             } else {
@@ -339,25 +473,34 @@ impl IslandWindowManager {
         }
         let win_h = desired_h.min((mh - 8.0).max(200.0));
 
-        // Pin `win_y` cleanly at the top edge of the monitor work area (`my`) and reserve `top_offset_px`
+        // Pin `win_y` cleanly at the top edge of the monitor work area and reserve `top_offset_px`
         // inside the webview padding so transitioning seamlessly between flush MacBook Notch and
         // floating Dynamic Island moves strictly in GPU Framer Motion without OS window jumps.
         let top_reserve = (config.top_offset_px.max(4) as f64) + OVERLAY_PAD_TOP;
         let win_h = (win_h + top_reserve).min((mh - 4.0).max(200.0));
 
-        let x = match Self::smart_center_frac() {
-            // Smart Island placement: centre at a fraction of the work area.
-            Some(frac) => mx + mw * frac - effective_w / 2.0,
+        // Anchor the island's center relative to the monitor work area (`0..mw`) so opening a
+        // wider popover does not shove a left/right-anchored island away from the screen edge.
+        let center_on_mon = match smart_frac {
+            Some(frac) => mw * frac,
             None => match config.anchor {
-                IslandHorizontalAnchor::Left => mx + 24.0,
-                IslandHorizontalAnchor::Center => mx + (mw - effective_w) / 2.0,
-                IslandHorizontalAnchor::Right => mx + mw - effective_w - 24.0,
+                IslandHorizontalAnchor::Left => 24.0 + content_w / 2.0,
+                IslandHorizontalAnchor::Center => mw / 2.0,
+                IslandHorizontalAnchor::Right => mw - 24.0 - content_w / 2.0,
             },
         };
-        let x = x + GLIDE_OFFSET_X.lock().map(|g| *g).unwrap_or(0.0);
-        let win_x = (x - OVERLAY_PAD_X).max(mx).min(mx + mw - win_w);
-        let win_y = my;
-        (win_x, win_y, win_w, win_h)
+        let center_on_mon = center_on_mon + glide_offset_x;
+        let win_x_offset = (center_on_mon - win_w / 2.0).max(0.0).min((mw - win_w).max(0.0));
+
+        PhysicalWindowRect {
+            px: phys_mx + (win_x_offset * scale).round() as i32,
+            py: phys_my,
+            pw: (win_w * scale).round().max(1.0) as i32,
+            ph: (win_h * scale).round().max(1.0) as i32,
+            scale,
+            logical_w: win_w,
+            logical_h: win_h,
+        }
     }
 
     pub fn open_or_update(
@@ -365,28 +508,28 @@ impl IslandWindowManager {
         config: &DynamicIslandConfig,
         mode: DynamicIslandMode,
     ) -> AppResult<()> {
-        let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
+        let _glide = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let rect = Self::compute_window_rect_physical(app, config, mode);
         let suppressed = FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed);
 
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
-            Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
+            Self::reposition_window_physical(&existing, rect)?;
+            if EXIT_PENDING.swap(false, Ordering::SeqCst) {
+                EXIT_GENERATION.fetch_add(1, Ordering::SeqCst);
+                let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_EXIT_CANCEL_EVENT, ());
+            }
             if PARKED.swap(false, Ordering::SeqCst) {
                 // Warm re-show: wake the webview; the overlay primes its entrance pose and calls
                 // `reveal_island_window` (same handshake as a fresh window, minus the cold start).
-                // `reveal` keeps it hidden while a fullscreen app suppresses the island.
                 PARK_GENERATION.fetch_add(1, Ordering::SeqCst);
+                Win32Platform::set_overlay_hidden_state(false);
                 webview_power::set_webview_dormant(&existing, false);
                 let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_UNPARK_EVENT, ());
-                Self::spawn_reveal_fallback(app, Duration::from_millis(1200));
+                Self::spawn_reveal_fallback(app, Duration::from_millis(900));
                 return Ok(());
             }
             if !suppressed && !TEMP_HIDDEN.load(Ordering::SeqCst) {
-                let _ = existing.show();
-            }
-            if EXIT_PENDING.swap(false, Ordering::SeqCst) {
-                // Re-enabled while the exit was playing: keep the window, bring the island back.
-                EXIT_GENERATION.fetch_add(1, Ordering::SeqCst);
-                let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_EXIT_CANCEL_EVENT, ());
+                Self::show_and_configure_overlay(app);
             }
             return Ok(());
         }
@@ -397,6 +540,7 @@ impl IslandWindowManager {
             WebviewUrl::App("index.html?window=dynamic-island".into()),
         )
         .title("WinTheme Dynamic Island")
+        .additional_browser_args(crate::platform::webview_power::WEBVIEW_BROWSER_ARGS)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -406,15 +550,23 @@ impl IslandWindowManager {
         .focused(false)
         // Created hidden; `reveal` shows it once the entrance pose is primed (unless suppressed).
         .visible(false)
-        .inner_size(win_w, win_h)
-        .position(win_x, win_y)
+        .inner_size(rect.logical_w, rect.logical_h)
+        .position(rect.px as f64 / rect.scale, rect.py as f64 / rect.scale)
         .build()
         .map_err(|e| AppError::WindowsApi(format!("Failed to spawn Dynamic Island window: {e}")))?;
 
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = window.hwnd() {
-            Win32Platform::configure_overlay_hwnd(hwnd.0 as isize);
-        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(w) = handle.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = w.hwnd() {
+                    Win32Platform::configure_overlay_hwnd(hwnd.0 as isize);
+                }
+            }
+        });
+
+        // Ensure exact physical placement on multi-monitor / mixed-DPI targets right after build.
+        let _ = Self::reposition_window_physical(&window, rect);
 
         // Safety fallback so a slow/stalled webview never stays invisible indefinitely.
         Self::spawn_reveal_fallback(app, Duration::from_millis(2500));
@@ -443,15 +595,13 @@ impl IslandWindowManager {
         if TEMP_HIDDEN.load(Ordering::SeqCst) {
             return; // temporarily dismissed; the restore deadline shows it again
         }
-        if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
-            if !window.is_visible().unwrap_or(true) {
-                let _ = window.show();
-            }
+        if app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some() {
+            Self::show_and_configure_overlay(app);
         }
     }
 
     /// Hides the overlay with its exit animation (the entrance played backwards): the overlay is
-    /// asked to animate out and calls [`Self::finish_exit`] when done; the window closes then (or
+    /// asked to animate out and calls [`Self::finish_exit`] when done; the window parks then (or
     /// after [`EXIT_FALLBACK`] if it never answers).
     pub fn close_animated(app: &AppHandle) -> AppResult<()> {
         Self::cancel_temporary();
@@ -462,7 +612,7 @@ impl IslandWindowManager {
             return Ok(()); // already hidden and asleep
         }
         if !window.is_visible().unwrap_or(false) {
-            return Self::close_if_open(app);
+            return Self::park(app);
         }
         if EXIT_PENDING.swap(true, Ordering::SeqCst) {
             return Ok(()); // already animating out
@@ -504,9 +654,7 @@ impl IslandWindowManager {
         };
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
         PARKED.store(true, Ordering::SeqCst);
-        window
-            .hide()
-            .map_err(|e| AppError::WindowsApi(format!("Failed to hide Dynamic Island: {e}")))?;
+        Self::hide_overlay_window(&window);
         webview_power::set_webview_dormant(&window, true);
         let generation = PARK_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
         let handle = app.clone();
@@ -526,6 +674,7 @@ impl IslandWindowManager {
 
     pub fn close_if_open(app: &AppHandle) -> AppResult<()> {
         Self::cancel_temporary();
+        Win32Platform::set_overlay_hidden_state(false);
         EXIT_PENDING.store(false, Ordering::SeqCst);
         PARKED.store(false, Ordering::SeqCst);
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
@@ -533,8 +682,18 @@ impl IslandWindowManager {
         ACTIVE_MONITOR_OVERRIDE.store(-1, Ordering::Relaxed);
         LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
-        if let Ok(mut last) = LAST_WINDOW_RECT.lock() {
-            *last = None;
+        {
+            let _glide = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            GLIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+            if let Ok(mut g) = SMART_CENTER_FRAC.lock() {
+                *g = None;
+            }
+            if let Ok(mut g) = GLIDE_OFFSET_X.lock() {
+                *g = 0.0;
+            }
+            if let Ok(mut last) = LAST_WINDOW_RECT.lock() {
+                *last = None;
+            }
         }
         if let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
             existing
@@ -557,10 +716,11 @@ impl IslandWindowManager {
         let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
             return Ok(());
         };
-        let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
-        Self::reposition_window(&existing, win_x, win_y, win_w, win_h)?;
+        let _glide = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let rect = Self::compute_window_rect_physical(app, config, mode);
+        Self::reposition_window_physical(&existing, rect)?;
         if open && !TEMP_HIDDEN.load(Ordering::SeqCst) {
-            let _ = existing.show();
+            Self::show_and_configure_overlay(app);
         }
         Ok(())
     }
@@ -576,7 +736,7 @@ impl IslandWindowManager {
         let generation = TEMP_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         TEMP_HIDDEN.store(true, Ordering::SeqCst);
         if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
-            let _ = window.hide();
+            Self::hide_overlay_window(&window);
         }
         let app = app.clone();
         std::thread::Builder::new()
@@ -608,9 +768,7 @@ impl IslandWindowManager {
             serde_json::json!({ "reason": reason }),
         );
         if !PARKED.load(Ordering::SeqCst) && !FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
-            if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
-                let _ = window.show();
-            }
+            Self::show_and_configure_overlay(app);
         }
         Ok(true)
     }
@@ -629,67 +787,89 @@ impl IslandWindowManager {
         width: f64,
         height: f64,
     ) -> AppResult<()> {
+        let _glide = GLIDE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         LAYOUT_OVERRIDE_W.store(width.max(0.0).round() as u32, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(height.max(0.0).round() as u32, Ordering::Relaxed);
         let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
             return Ok(());
         };
-        let (win_x, win_y, win_w, win_h) = Self::compute_window_rect(app, config, mode);
-        Self::reposition_window(&existing, win_x, win_y, win_w, win_h)
+        let rect = Self::compute_window_rect_physical(app, config, mode);
+        Self::reposition_window_physical(&existing, rect)
     }
 
-    fn reposition_window(
-        win: &WebviewWindow,
-        x: f64,
-        y: f64,
-        width: f64,
-        height: f64,
-    ) -> AppResult<()> {
-        let key = (
-            x.round() as i32,
-            y.round() as i32,
-            width.round() as i32,
-            height.round() as i32,
-        );
-        if let Ok(mut guard) = LAST_WINDOW_RECT.lock() {
-            if *guard == Some(key) {
-                return Ok(());
+    fn reposition_window_physical(win: &WebviewWindow, rect: PhysicalWindowRect) -> AppResult<()> {
+        let key = (rect.px, rect.py, rect.pw, rect.ph);
+        let prev_rect = match LAST_WINDOW_RECT.lock() {
+            Ok(mut guard) => {
+                if *guard == Some(key) {
+                    return Ok(());
+                }
+                let prev = *guard;
+                *guard = Some(key);
+                prev
             }
-            *guard = Some(key);
-        }
+            Err(_) => None,
+        };
 
         #[cfg(target_os = "windows")]
         if let Ok(hwnd) = win.hwnd() {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
             };
-            let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
-            let px = (x * scale).round() as i32;
-            let py = (y * scale).round() as i32;
-            let pw = (width * scale).round().max(1.0) as i32;
-            let ph = (height * scale).round().max(1.0) as i32;
+            let old_scale = win.scale_factor().unwrap_or(rect.scale).max(0.5);
+            let dpi_changed = (old_scale - rect.scale).abs() > 0.01;
+            let mut flags = SWP_NOACTIVATE;
+            if !dpi_changed {
+                if let Some((ox, oy, ow, oh)) = prev_rect {
+                    if (ox, oy) == (rect.px, rect.py) {
+                        flags |= SWP_NOMOVE;
+                    }
+                    if (ow, oh) == (rect.pw, rect.ph) {
+                        flags |= SWP_NOSIZE;
+                    }
+                }
+            }
+            let hwnd_win = HWND(hwnd.0 as *mut std::ffi::c_void);
             let ok = unsafe {
                 SetWindowPos(
-                    HWND(hwnd.0 as *mut std::ffi::c_void),
-                    None,
-                    px,
-                    py,
-                    pw,
-                    ph,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
+                    hwnd_win,
+                    Some(HWND_TOPMOST),
+                    rect.px,
+                    rect.py,
+                    rect.pw,
+                    rect.ph,
+                    flags,
                 )
                 .is_ok()
             };
             if ok {
+                // Crossing to a monitor with a different DPI triggers WM_DPICHANGED; re-apply
+                // exact physical bounds so Windows' DPI auto-scaling cannot leave the wrong size.
+                if dpi_changed {
+                    unsafe {
+                        let _ = SetWindowPos(
+                            hwnd_win,
+                            Some(HWND_TOPMOST),
+                            rect.px,
+                            rect.py,
+                            rect.pw,
+                            rect.ph,
+                            SWP_NOACTIVATE,
+                        );
+                    }
+                }
                 return Ok(());
             }
         }
 
-        win.set_size(LogicalSize::new(width, height))
+        win.set_size(LogicalSize::new(rect.logical_w, rect.logical_h))
             .map_err(|e| AppError::WindowsApi(e.to_string()))?;
-        win.set_position(LogicalPosition::new(x, y))
-            .map_err(|e| AppError::WindowsApi(e.to_string()))?;
+        win.set_position(LogicalPosition::new(
+            rect.px as f64 / rect.scale,
+            rect.py as f64 / rect.scale,
+        ))
+        .map_err(|e| AppError::WindowsApi(e.to_string()))?;
         Ok(())
     }
 }
@@ -705,5 +885,74 @@ mod tests {
         assert!(ew > cw && eh > ch);
         assert!(OVERLAY_POPOVER_EXTRA_H >= 420.0);
         assert!(OVERLAY_POPOVER_MIN_W >= 400.0);
+    }
+
+    #[test]
+    fn mixed_dpi_and_negative_coordinate_monitors_compute_exact_physical_bounds() {
+        let cfg = DynamicIslandConfig::default();
+        // Secondary 150% DPI monitor positioned to the right of a 1920px primary monitor.
+        let hidpi = IslandWindowManager::compute_physical_rect_for_monitor(
+            (1920, 0, 2560, 1400, 1.5),
+            &cfg,
+            264.0,
+            42.0,
+            false,
+            None,
+            0.0,
+        );
+        // Logical width = 264 + 80 = 344 -> physical width = 516; centered on [1920..4480].
+        assert_eq!(hidpi.pw, 516);
+        assert_eq!(hidpi.px, 1920 + (2560 - 516) / 2);
+        assert!(hidpi.px >= 1920 && hidpi.px + hidpi.pw <= 1920 + 2560);
+
+        // Portrait monitor on the left with negative x coordinates (-1080..0).
+        let portrait = IslandWindowManager::compute_physical_rect_for_monitor(
+            (-1080, 0, 1080, 1872, 1.0),
+            &cfg,
+            412.0,
+            52.0,
+            false,
+            Some(0.27),
+            0.0,
+        );
+        assert!(portrait.px >= -1080 && portrait.px + portrait.pw <= 0);
+    }
+
+    #[test]
+    fn right_anchor_popover_keeps_island_inside_monitor_work_area() {
+        let mut cfg = DynamicIslandConfig::default();
+        cfg.anchor = IslandHorizontalAnchor::Right;
+        let closed = IslandWindowManager::compute_physical_rect_for_monitor(
+            (-1080, 0, 1080, 1872, 1.0),
+            &cfg,
+            412.0,
+            52.0,
+            false,
+            None,
+            0.0,
+        );
+        let open = IslandWindowManager::compute_physical_rect_for_monitor(
+            (-1080, 0, 1080, 1872, 1.0),
+            &cfg,
+            412.0,
+            52.0,
+            true,
+            None,
+            0.0,
+        );
+        assert!(open.px >= -1080 && open.px + open.pw <= 0);
+        assert_eq!(open.px + open.pw / 2, closed.px + closed.pw / 2);
+
+        // Smaller compact card still clamps cleanly inside the monitor edge when the 400px popover opens.
+        let small_open = IslandWindowManager::compute_physical_rect_for_monitor(
+            (-1080, 0, 1080, 1872, 1.0),
+            &cfg,
+            264.0,
+            42.0,
+            true,
+            None,
+            0.0,
+        );
+        assert!(small_open.px >= -1080 && small_open.px + small_open.pw <= 0);
     }
 }

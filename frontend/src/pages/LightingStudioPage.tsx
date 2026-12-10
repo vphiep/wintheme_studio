@@ -23,6 +23,7 @@ import {
   StudioSlider,
   StudioToggle,
 } from '../components/studio/StudioPrimitives';
+import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type {
@@ -69,6 +70,7 @@ export function LightingStudioPage() {
   const { t, formatNumber } = useI18n();
   const workspace = useAppStore((s) => s.workspace);
   const islandState = useAppStore((s) => s.islandState);
+  const appearance = useAppStore((s) => s.appearance);
   const updateLighting = useAppStore((s) => s.updateLighting);
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
   const aCfg = ambient.config;
@@ -139,14 +141,32 @@ export function LightingStudioPage() {
           </div>
         }
       >
-        <div className="relative h-40 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#050505]">
-          <Suspense fallback={null}>
-            <AudioVisualizerCanvas
-              config={lighting}
-              adaptivePalette={adaptivePalette}
-              isPlaying={previewPlaying || Boolean(islandState?.media.is_playing)}
+        <div className="space-y-3">
+          <div className="relative h-40 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#050505]">
+            <Suspense fallback={null}>
+              <AudioVisualizerCanvas
+                config={lighting}
+                adaptivePalette={adaptivePalette}
+                isPlaying={previewPlaying || Boolean(islandState?.media.is_playing)}
+              />
+            </Suspense>
+          </div>
+          {islandState && (
+            <IslandFeaturePreview
+              state={islandState}
+              lighting={lighting}
+              accentHex={appearance?.accent_color ?? '#38BDF8'}
+              darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
+              mode="compact"
+              forceSampleMedia={previewPlaying}
+              minHeightClassName="min-h-[120px]"
+              toolbarLeft={
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                  {t('studio:lighting.islandClipPreview')}
+                </span>
+              }
             />
-          </Suspense>
+          )}
         </div>
       </StudioSection>
 

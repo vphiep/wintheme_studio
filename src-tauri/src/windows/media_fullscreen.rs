@@ -257,6 +257,7 @@ pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
         WebviewUrl::App("index.html?window=media-fullscreen".into()),
     )
     .title("Now Playing")
+    .additional_browser_args(crate::platform::webview_power::WEBVIEW_BROWSER_ARGS)
     .decorations(false)
     // Transparent so the page can fade/scale in over the desktop instead of flashing a frame.
     .transparent(true)

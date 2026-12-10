@@ -219,8 +219,8 @@ mod windows_impl {
         RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenuEx,
         TranslateMessage, CW_USEDEFAULT, HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR,
         MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON, TPM_NONOTIFY,
-        TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK,
-        WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+        TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP,
+        WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
     const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
@@ -428,6 +428,22 @@ mod windows_impl {
         });
     }
 
+    fn dispatch_open_studio_debounced() {
+        use std::sync::atomic::AtomicU64;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static LAST_OPEN_MS: AtomicU64 = AtomicU64::new(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let prev = LAST_OPEN_MS.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) < 280 {
+            return;
+        }
+        LAST_OPEN_MS.store(now, Ordering::Relaxed);
+        dispatch_action(TrayAction::OpenStudio);
+    }
+
     unsafe extern "system" fn tray_wnd_proc(
         hwnd: HWND,
         msg: u32,
@@ -447,8 +463,8 @@ mod windows_impl {
             WM_TRAY_CALLBACK => {
                 let code = (lparam.0 as u32) & 0xFFFF;
                 match code {
-                    WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                        dispatch_action(TrayAction::OpenStudio);
+                    WM_LBUTTONUP => {
+                        dispatch_open_studio_debounced();
                     }
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
                         show_context_menu(hwnd);

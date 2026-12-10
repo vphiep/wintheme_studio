@@ -1,4 +1,3 @@
-import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import type { ResolvedAmbientVisuals } from '../core/AmbientColorTypes';
 import { rgbaFromHex } from '../processing/ColorNormalizer';
@@ -32,15 +31,17 @@ export function AmbientGlow({
   const audioLift =
     playing && !reducedMotion ? Math.min(0.1, bass * 0.06 + beat * 0.05) : 0;
 
+  // Quantised + CSS transition: a framer `animate` here created a new animation on every
+  // spectrum frame (~20 Hz) even when the value had not visibly changed.
+  const opacity = Math.round(Math.min(0.7, targetOpacity + audioLift) * 100) / 100;
+
   return (
-    <motion.div
+    <div
       aria-hidden
-      animate={{
-        opacity: Math.min(0.7, targetOpacity + audioLift),
-      }}
-      transition={{ duration: reducedMotion ? 0.08 : 0.24, ease: 'easeOut' }}
       className="pointer-events-none absolute inset-0"
       style={{
+        opacity,
+        transition: `opacity ${reducedMotion ? 80 : 240}ms ease-out`,
         background: `radial-gradient(circle at 22% 45%, ${rgbaFromHex(
           visuals.palette.primary,
           0.52

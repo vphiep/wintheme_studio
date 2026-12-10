@@ -454,6 +454,49 @@
     "reason_own_window": "WinTheme Studio in front",
     "respectFullscreenManaged": "Managed by Smart Island (see Fullscreen below).",
     "compactHint": "Compacted to keep the app's controls clear. Hover for the full island.",
-    "timer": "Timer"
+    "timer": "Timer",
+    "previewTitle": "Smart Island Scenario Preview",
+    "previewDesc": "Simulate how the island dodges app toolbars or hides cleanly during fullscreen playback.",
+    "simulatedToolbar": "App Tabs / Toolbar Area",
+    "scenarios": {
+      "clear": "Clear Top Edge",
+      "collision": "Toolbar Collision",
+      "fullscreen": "Fullscreen Video"
+    }
+  },
+  "themes": {
+    "title": "Whole-Island Theme",
+    "subtitle": "Choose one cohesive surface profile for the island body, accessory pills, quick settings, and dock without overwriting your glass sliders.",
+    "badges": {
+      "glass": "Liquid Glass",
+      "matte": "Solid Matte",
+      "frosted": "Frosted"
+    },
+    "items": {
+      "liquid-glass": {
+        "title": "Liquid Glass",
+        "description": "Live desktop refraction glass with adaptive lensing and crisp specular highlights."
+      },
+      "obsidian-matte": {
+        "title": "Obsidian Matte (Pitch-Black Notch)",
+        "description": "Opaque solid #000000 notch surface with zero transparency or lensing — crisp over bright wallpapers."
+      },
+      "frosted-slate": {
+        "title": "Frosted Slate",
+        "description": "Deep diffused slate matte-frost surface balancing readability and subtle depth."
+      },
+      "arctic-frost": {
+        "title": "Arctic Frost",
+        "description": "Bright translucent frost glass tailored for light wallpapers with crisp dark ink."
+      },
+      "aurora-prism": {
+        "title": "Aurora Prism",
+        "description": "High-dispersion chromatic refraction with vibrant rim shimmer synced to artwork."
+      },
+      "minimal-ink": {
+        "title": "Minimal Ink",
+        "description": "Low-glare charcoal matte surface stripped of ambient wash for distraction-free focus."
+      }
+    }
   }
 }

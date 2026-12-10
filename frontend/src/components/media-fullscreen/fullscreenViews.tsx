@@ -9,6 +9,7 @@ import {
   Plus,
   Image as ImageIcon,
   Layers,
+  MicVocal,
   Music2,
   Pause,
   Play,
@@ -78,6 +79,9 @@ export interface PlayerControls {
   onRepeat: () => void;
   onVolume: (percent: number) => void;
   onActivity: () => void;
+  /** Lyrics column state; the toggle sits with the controls (absent in the lyrics card). */
+  lyricsOpen?: boolean;
+  onToggleLyrics?: () => void;
 }
 
 /** Player-level state and actions some views put on screen themselves. */
@@ -258,6 +262,28 @@ function Transport({
   );
 }
 
+/** Lyrics on/off, part of each view's controls (it used to sit in the top bar). */
+function LyricsToggle({ c, className = '' }: { c: PlayerControls; className?: string }) {
+  const { t } = useI18n();
+  if (!c.onToggleLyrics) return null;
+  const on = Boolean(c.lyricsOpen);
+  const label = t('dynamic-island:fullscreenPlayer.lyrics');
+  return (
+    <button
+      type="button"
+      data-fs-lyrics
+      aria-pressed={on}
+      aria-label={label}
+      title={`${label} (L)`}
+      onClick={c.onToggleLyrics}
+      className={`${btn} h-9 w-9 shrink-0 ${on ? 'bg-white/16 text-white ring-1 ring-white/25' : 'text-white/60'} ${className}`}
+    >
+      <MicVocal className="h-[18px] w-[18px]" style={on ? { color: rgba(c.accent, 1) } : undefined} />
+    </button>
+  );
+}
+
+/** Volume slider, plus the lyrics toggle at its end when the view offers lyrics. */
 export function VolumeRow({ c, className = '' }: { c: PlayerControls; className?: string }) {
   const Icon = c.volume === 0 ? VolumeX : c.volume < 50 ? Volume1 : Volume2;
   return (
@@ -272,13 +298,19 @@ export function VolumeRow({ c, className = '' }: { c: PlayerControls; className?
         max={100}
         value={c.volume}
         onChange={(e) => c.onVolume(Number(e.target.value))}
-        className="h-1 flex-1 cursor-pointer appearance-none rounded-full"
+        className="h-1 min-w-0 flex-1 cursor-pointer appearance-none rounded-full"
         style={{
           accentColor: '#fff',
           background: `linear-gradient(90deg, rgba(255,255,255,0.9) ${c.volume}%, rgba(255,255,255,0.18) ${c.volume}%)`,
         }}
       />
       <span className="w-8 text-right text-[11px] tabular-nums">{Math.round(c.volume)}</span>
+      {c.onToggleLyrics && (
+        <>
+          <span aria-hidden className="h-5 w-px shrink-0 bg-white/15" />
+          <LyricsToggle c={c} />
+        </>
+      )}
     </div>
   );
 }
@@ -366,12 +398,12 @@ function ArtworkHeroView({ c, split, reducedMotion, chrome }: ViewProps) {
       </div>
       <Timeline c={c} className={panel ? 'mt-[2vh]' : 'mt-[3vh]'} />
       <Transport c={c} spread={split} className={panel ? 'mt-[1.6vh]' : 'mt-[2.4vh]'} />
-      <VolumeRow c={c} className={`${panel ? 'mt-[1.6vh]' : 'mt-[2.6vh]'} ${split ? '' : 'mx-auto w-full max-w-[320px]'}`} />
+      <VolumeRow c={c} className={`${panel ? 'mt-[1.6vh]' : 'mt-[2.6vh]'} ${split ? '' : 'mx-auto w-full max-w-[380px]'}`} />
     </section>
   );
 }
 
-/** The island's compact bar, blown up into one wide glass card. */
+/** The island's compact bar, blown up into one wide glass card (compact horizontal silhouette). */
 function CompactBarView({ c, split, reducedMotion, chrome }: ViewProps) {
   const panel = useGlassSkin('panel', chrome.glass);
   return (
@@ -379,26 +411,49 @@ function CompactBarView({ c, split, reducedMotion, chrome }: ViewProps) {
       initial={reducedMotion ? false : { opacity: 0, y: 30 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ type: 'spring', stiffness: 220, damping: 26 }}
-      className={`relative flex w-full items-center gap-[clamp(20px,2.4vw,40px)] p-[clamp(20px,2.4vw,36px)] ${
+      className={`relative flex w-full ${
         panel ? '' : 'rounded-[36px] border border-white/12 bg-white/[0.07] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.7)] backdrop-blur-2xl'
-      } ${split ? 'max-w-[640px] flex-col items-stretch' : 'max-w-[1040px]'}`}
+      } ${
+        split
+          ? 'max-w-[500px] flex-col gap-5 p-6'
+          : 'max-w-[1040px] items-center gap-[clamp(20px,2.4vw,40px)] p-[clamp(20px,2.4vw,36px)]'
+      }`}
       style={panel?.style}
     >
       {panel?.layers}
-      <Artwork
-        media={c.media}
-        rounded="rounded-[22px]"
-        className={split ? 'mx-auto' : ''}
-        style={{ width: split ? 'min(30vh, 260px)' : 'min(26vh, 240px)', boxShadow: `0 20px 60px -10px ${rgba(c.accent, 0.35)}` }}
-      />
-      <div className="flex min-w-0 flex-1 flex-col gap-5">
-        <TitleBlock media={c.media} size="lg" />
-        <Timeline c={c} />
-        <div className="flex items-center justify-between gap-6">
-          <Transport c={c} size="md" className="!justify-start !gap-3" />
-          <VolumeRow c={c} className="w-[min(220px,30%)]" />
-        </div>
-      </div>
+      {split ? (
+        <>
+          <div className="flex items-center gap-4">
+            <Artwork
+              media={c.media}
+              rounded="rounded-2xl"
+              style={{ width: 88, boxShadow: `0 16px 40px -10px ${rgba(c.accent, 0.35)}` }}
+            />
+            <TitleBlock media={c.media} size="md" />
+          </div>
+          <Timeline c={c} />
+          <div className="flex flex-col gap-3">
+            <Transport c={c} size="md" spread />
+            <VolumeRow c={c} />
+          </div>
+        </>
+      ) : (
+        <>
+          <Artwork
+            media={c.media}
+            rounded="rounded-[22px]"
+            style={{ width: 'min(26vh, 240px)', boxShadow: `0 20px 60px -10px ${rgba(c.accent, 0.35)}` }}
+          />
+          <div className="flex min-w-0 flex-1 flex-col gap-5">
+            <TitleBlock media={c.media} size="lg" />
+            <Timeline c={c} />
+            <div className="flex items-center justify-between gap-6">
+              <Transport c={c} size="md" className="!justify-start !gap-3" />
+              <VolumeRow c={c} className="w-[min(280px,36%)]" />
+            </div>
+          </div>
+        </>
+      )}
     </motion.section>
   );
 }
@@ -531,7 +586,7 @@ function RadialStudioView({ c, split, reducedMotion, chrome }: ViewProps) {
       </div>
       <Timeline c={c} className="mt-[2.4vh] w-full" />
       <Transport c={c} className="mt-[2vh]" />
-      <VolumeRow c={c} className="mx-auto mt-[2.2vh] w-full max-w-[320px]" />
+      <VolumeRow c={c} className="mx-auto mt-[2.2vh] w-full max-w-[380px]" />
     </section>
   );
 }
@@ -562,6 +617,9 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion, chrome }: ViewPro
   const cy = Math.round(h / 2);
   const arcR = discR + 34;
   const centreLeft = cx + arcR + 72;
+  // Same inset on both sides: the track info and transport sit on the screen's centre line
+  // (they used to centre between the record and the fader, ~60% across). The fader needs 190px.
+  const centreInset = Math.max(centreLeft, 190);
 
   return (
     <section data-fs-vinyl-deck className="absolute inset-0 text-white">
@@ -617,8 +675,8 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion, chrome }: ViewPro
 
       {/* Centre */}
       <div
-        className={`absolute z-10 flex flex-col ${lyricsOpen ? 'gap-5 pb-24 pt-28' : 'items-center justify-center gap-6'}`}
-        style={{ left: centreLeft, right: 190, top: 0, bottom: 0 }}
+        className={`pointer-events-none absolute z-10 flex flex-col ${lyricsOpen ? 'gap-5 pb-24 pt-28' : 'items-center justify-center gap-6'}`}
+        style={{ left: centreInset, right: centreInset, top: 0, bottom: 0 }}
       >
         <div className={`w-full min-w-0 ${lyricsOpen ? '' : 'text-center'}`}>
           <p className={`truncate font-semibold text-white/65 ${lyricsOpen ? 'text-[14px]' : 'text-[clamp(14px,1.3vw,18px)]'}`}>
@@ -635,12 +693,12 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion, chrome }: ViewPro
         </div>
 
         {lyricsOpen && (
-          <div data-fs-lyrics-panel className="min-h-0 w-full flex-1">
+          <div data-fs-lyrics-panel className="pointer-events-auto min-h-0 w-full flex-1">
             <LyricsColumn lyrics={lyrics} accent={c.accent} reducedMotion={reducedMotion} />
           </div>
         )}
 
-        <div className={`flex items-center gap-4 ${lyricsOpen ? '' : 'flex-col'}`}>
+        <div className={`pointer-events-auto flex items-center justify-center gap-4 ${lyricsOpen ? '' : 'flex-col'}`}>
           <div className="flex items-center rounded-full bg-black/30 px-1.5 py-1 ring-1 ring-white/10">
             <button
               type="button"
@@ -651,6 +709,7 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion, chrome }: ViewPro
             >
               <Heart className={`h-5 w-5 ${liked ? 'fill-rose-400 text-rose-400' : ''}`} />
             </button>
+            <LyricsToggle c={c} className="!h-10 !w-10" />
             <span className="mx-1 h-5 w-px bg-white/20" />
             <span className="flex h-10 items-center gap-2 px-3 text-[13px] text-white/75" title={m.source_app_name}>
               <Headphones className="h-4 w-4" />
@@ -794,7 +853,7 @@ function VolumeFader({ c }: { c: PlayerControls }) {
     return Math.round(Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height)) * 100);
   };
   return (
-    <div data-fs-volume-fader className="absolute inset-y-0 z-10 flex flex-col items-center justify-center gap-3" style={{ right: 44 }}>
+    <div data-fs-volume-fader className="absolute top-1/2 z-10 flex -translate-y-1/2 flex-col items-center justify-center gap-3" style={{ right: 44 }}>
       <button type="button" onClick={() => c.onVolume(Math.min(100, v + 5))} className={`${btn} h-9 w-9`}>
         <Plus className="h-4 w-4" />
       </button>

@@ -4,9 +4,10 @@ import { useMotionEngine } from '../../../animations/motion-provider';
 import { accessibleSpring } from '../../../animations/reduced-motion';
 import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
 import { useI18n } from '../../../localization';
-import type { GlassMaterialVariant, IslandPageDockSettings } from '../../../types/liquidGlass';
+import type { GlassMaterialVariant, IslandPageDockSettings, IslandThemeId } from '../../../types/liquidGlass';
 import { NOTCH_HUB_PAGES, type NotchHubPage } from './NotchChrome';
 import { NAV_ITEMS } from './NotchIconNavBar';
+import { resolveAccessoryThemeOverrides } from '../islandThemes';
 
 export const DEFAULT_PAGE_DOCK: IslandPageDockSettings = {
   enabled: true,
@@ -49,6 +50,7 @@ interface IslandPageDockProps {
   onCollapse?: () => void;
   onActivity?: () => void;
   variant: GlassMaterialVariant;
+  themeId?: IslandThemeId;
   tone: 'dark' | 'light' | 'adaptive';
   accentHex: string;
   isDesktopOverlay?: boolean;
@@ -68,6 +70,7 @@ export function IslandPageDock({
   onCollapse,
   onActivity,
   variant,
+  themeId,
   tone,
   accentHex,
   isDesktopOverlay,
@@ -75,9 +78,10 @@ export function IslandPageDock({
   const { t } = useI18n();
   const { getSpring, reducedMotion } = useMotionEngine();
   const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId);
   const glass = useResolvedGlassMaterial({
     preset: variant,
-    appearance: tone,
+    appearance: themeOverride.toneOverride ?? tone,
     borderRadius: 999,
     tint: accentHex,
     opacity: isDesktopOverlay ? 0.4 : undefined,
@@ -127,10 +131,12 @@ export function IslandPageDock({
         className="pointer-events-auto relative flex items-center justify-center"
       >
         <span
-          style={{ ...glass.containerStyle, width: 38, height: DOCK_CHEVRON_H }}
+          style={{ ...glass.containerStyle, ...themeOverride.style, width: 38, height: DOCK_CHEVRON_H }}
           className="relative flex items-center justify-center overflow-hidden shadow-md"
         >
-          {glass.renderSpecularLayer && <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />}
+          {glass.renderSpecularLayer && !themeOverride.isMatte && (
+            <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+          )}
           <motion.span className="relative z-10 flex" animate={{ rotate: open ? 180 : 0 }} transition={spring}>
             <ChevronDown className="h-3.5 w-3.5 opacity-90" />
           </motion.span>
@@ -146,10 +152,18 @@ export function IslandPageDock({
             animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scaleX: 1, scaleY: 1 }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -10, scaleX: 0.6, scaleY: 0.7 }}
             transition={spring}
-            style={{ ...glass.containerStyle, height: DOCK_ROW_H, color: glass.textColor, transformOrigin: 'top center' }}
+            style={{
+              ...glass.containerStyle,
+              ...themeOverride.style,
+              height: DOCK_ROW_H,
+              color: themeOverride.style?.color ?? glass.textColor,
+              transformOrigin: 'top center',
+            }}
             className="pointer-events-auto relative flex items-center gap-0.5 overflow-hidden px-1.5 shadow-xl"
           >
-            {glass.renderSpecularLayer && <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />}
+            {glass.renderSpecularLayer && !themeOverride.isMatte && (
+              <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+            )}
             {items.map(({ id, icon: Icon, labelKey }, i) => {
               const active = activePage === id;
               return (
