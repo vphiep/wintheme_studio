@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { AudioSpectrumFrame, LightingStudioConfig } from '../../../types/liquidGlass';
 import {
   createAudioReactiveState,
@@ -42,6 +43,11 @@ export class AudioVisualizerEngine {
   private lastRenderTime = 0;
   private elapsedTime = 0;
   private pixelRatio = 1;
+  /** Upper bound on drawn pixels (0 = none): a fullscreen surface stays at native sharpness on
+   *  1080p/1440p and only steps down on very large or HiDPI screens. */
+  private pixelBudget = 0;
+  private cssWidth = 0;
+  private cssHeight = 0;
 
   // Smooth palette interpolation without rebuilding materials or scene
   private paletteSpec: AdaptiveVisualizerPalette;
@@ -65,6 +71,7 @@ export class AudioVisualizerEngine {
   private wireMat?: THREE.MeshBasicMaterial;
   private waveMats: THREE.ShaderMaterial[] = [];
   private spectrumBars: THREE.Mesh[] = [];
+  private spectrumReflections: THREE.Mesh[] = [];
   private spectrumGroup?: THREE.Group;
   private particlePoints?: THREE.Points;
   private particleMat?: THREE.ShaderMaterial;
@@ -117,9 +124,43 @@ export class AudioVisualizerEngine {
     this.rebuildModeGeometry();
   }
 
+  /** Caps the drawing buffer at about this many pixels (0 lifts the cap). */
+  public setPixelBudget(pixels: number) {
+    this.pixelBudget = Math.max(0, pixels);
+    this.applyPixelRatio();
+  }
+
+  private applyPixelRatio() {
+    const profile = QUALITY_PROFILES[this.config.quality];
+    let ratio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
+    const area = this.cssWidth * this.cssHeight;
+    if (this.pixelBudget > 0 && area > 0) {
+      ratio = Math.min(ratio, Math.sqrt(this.pixelBudget / area));
+    }
+    ratio = Math.max(0.5, ratio);
+    if (Math.abs(ratio - this.pixelRatio) < 1e-3 && this.renderer.getPixelRatio() === ratio) return;
+    this.pixelRatio = ratio;
+    this.renderer.setPixelRatio(ratio);
+    if (this.cssWidth > 0 && this.cssHeight > 0) {
+      this.renderer.setSize(this.cssWidth, this.cssHeight, false);
+    }
+    this.syncViewUniforms();
+  }
+
+  private syncViewUniforms() {
+    if (this.particleMat) {
+      this.particleMat.uniforms.uPixelRatio.value = this.pixelRatio;
+      this.particleMat.uniforms.uViewHeight.value = Math.max(1, this.cssHeight * this.pixelRatio);
+    }
+  }
+
   public resize(width: number, height: number) {
     if (width <= 0 || height <= 0) return;
+    this.cssWidth = width;
+    this.cssHeight = height;
+    this.applyPixelRatio();
     this.renderer.setSize(width, height, false);
+    this.syncViewUniforms();
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     if (this.auroraMat) this.auroraMat.uniforms.uAspect.value = width / height;
@@ -170,9 +211,7 @@ export class AudioVisualizerEngine {
       Math.abs(next.particle_density - this.config.particle_density) > 0.05;
 
     this.config = next;
-    const profile = QUALITY_PROFILES[next.quality];
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
-    this.renderer.setPixelRatio(this.pixelRatio);
+    this.applyPixelRatio();
 
     if (needsRebuild) {
       this.rebuildModeGeometry();
@@ -196,6 +235,7 @@ export class AudioVisualizerEngine {
     this.wireMat = undefined;
     this.waveMats = [];
     this.spectrumBars = [];
+    this.spectrumReflections = [];
     this.spectrumGroup = undefined;
     this.particlePoints = undefined;
     this.particleMat = undefined;
@@ -247,19 +287,30 @@ export class AudioVisualizerEngine {
         this.disposables.push(geo, mat);
       }
     } else if (this.config.mode === 'spectrum') {
+      // Lit, rounded glass-like bars with a faded mirror image below: real depth, not flat quads.
       const group = new THREE.Group();
       const count = 24;
-      const barGeo = new THREE.BoxGeometry(0.11, 1.0, 0.11);
+      const barGeo = new RoundedBoxGeometry(0.12, 1.0, 0.12, 3, 0.035);
       this.disposables.push(barGeo);
+
+      const hemi = new THREE.HemisphereLight(0xffffff, 0x2a2a38, 1.6);
+      const key = new THREE.DirectionalLight(0xffffff, 2.8);
+      key.position.set(-2.2, 3.0, 3.2);
+      const rim = new THREE.DirectionalLight(0xffffff, 1.1);
+      rim.position.set(2.5, 0.6, -2.0);
+      group.add(hemi, key, rim);
 
       for (let i = 0; i < count; i++) {
         const t = i / (count - 1);
         const angle = (t - 0.5) * 1.15 * this.config.depth_3d;
         const barCol = this.currentColors.primary.clone().lerp(this.currentColors.secondary, t);
-        const mat = new THREE.MeshBasicMaterial({
+        const mat = new THREE.MeshStandardMaterial({
           color: barCol,
+          emissive: barCol.clone().multiplyScalar(0.35),
+          roughness: 0.3,
+          metalness: 0.15,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.92,
         });
         const bar = new THREE.Mesh(barGeo, mat);
         bar.position.x = (t - 0.5) * 4.2;
@@ -268,7 +319,18 @@ export class AudioVisualizerEngine {
         bar.scale.y = 0.14;
         group.add(bar);
         this.spectrumBars.push(bar);
-        this.disposables.push(mat);
+
+        const reflMat = new THREE.MeshBasicMaterial({
+          color: barCol.clone(),
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+        });
+        const refl = new THREE.Mesh(barGeo, reflMat);
+        refl.position.copy(bar.position);
+        group.add(refl);
+        this.spectrumReflections.push(refl);
+        this.disposables.push(mat, reflMat);
       }
       group.rotation.x = 0.16 * this.config.depth_3d;
       this.modeGroup.add(group);
@@ -334,6 +396,7 @@ export class AudioVisualizerEngine {
     }
 
     this.syncScalarUniforms();
+    this.syncViewUniforms();
     this.pushPaletteUniforms();
   }
 
@@ -465,7 +528,6 @@ export class AudioVisualizerEngine {
         );
         bar.scale.y += (targetHeight - bar.scale.y) * Math.min(1, dt * 18);
         bar.position.y = -0.55 + bar.scale.y * 0.5;
-        const mat = bar.material as THREE.MeshBasicMaterial;
         const t = i / Math.max(1, this.spectrumBars.length - 1);
         if (t < 0.5) {
           this.scratchColor.copy(c.primary).lerp(c.secondary, t * 2);
@@ -475,8 +537,20 @@ export class AudioVisualizerEngine {
         if (energy > 0.65 || a.beat > 0.45) {
           this.scratchColor.lerp(c.highlight, Math.min(0.75, energy * 0.5 + a.beat * 0.4));
         }
-        mat.color.copy(this.scratchColor);
-        mat.opacity = 0.42 + energy * 0.52 * Math.max(0.5, this.config.glow_intensity);
+        const mat3 = bar.material as THREE.MeshStandardMaterial;
+        mat3.color.copy(this.scratchColor);
+        mat3.emissive.copy(this.scratchColor).multiplyScalar(0.55 + energy * 0.5 * this.config.glow_intensity);
+        mat3.opacity = 0.62 + energy * 0.36 * Math.max(0.5, this.config.glow_intensity);
+
+        // Mirror image under the floor line, fading with height.
+        const refl = this.spectrumReflections[i];
+        if (refl) {
+          refl.scale.y = bar.scale.y;
+          refl.position.y = -0.55 - bar.scale.y * 0.5 - 0.02;
+          const rm = refl.material as THREE.MeshBasicMaterial;
+          rm.color.copy(this.scratchColor);
+          rm.opacity = 0.16 + energy * 0.16;
+        }
       }
       this.spectrumGroup.rotation.y =
         Math.sin(this.elapsedTime * (0.25 + a.midrange * 0.5)) * 0.12 * this.config.depth_3d;

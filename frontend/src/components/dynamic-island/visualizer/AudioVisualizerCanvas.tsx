@@ -10,6 +10,8 @@ interface AudioVisualizerCanvasProps {
   frame?: AudioSpectrumFrame;
   isPlaying: boolean;
   paused?: boolean;
+  /** Caps the drawing buffer at about this many pixels; omit to follow the quality profile only. */
+  pixelBudget?: number;
   className?: string;
 }
 
@@ -19,6 +21,7 @@ export function AudioVisualizerCanvas({
   frame,
   isPlaying,
   paused = false,
+  pixelBudget = 0,
   className = '',
 }: AudioVisualizerCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -47,6 +50,7 @@ export function AudioVisualizerCanvas({
         adaptivePalette
       );
       engineRef.current = engine;
+      engine.setPixelBudget(pixelBudget);
     } catch {
       canvas.remove();
       canvasRef.current = null;
@@ -82,6 +86,10 @@ export function AudioVisualizerCanvas({
   useEffect(() => {
     engineRef.current?.updateConfig(config);
   }, [config]);
+
+  useEffect(() => {
+    engineRef.current?.setPixelBudget(pixelBudget);
+  }, [pixelBudget]);
 
   useEffect(() => {
     if (adaptivePalette) {

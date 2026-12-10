@@ -1,4 +1,4 @@
-import { PinMediaButton } from '../activity/PinnedMediaControls';
+import { MusicControlRow } from '../MusicControlRow';
 import type { IslandPinnedMediaSettings } from '../../../types/liquidGlass';
 import {
   ChevronUp,
@@ -6,16 +6,8 @@ import {
   LayoutTemplate,
   MessageSquareText,
   Music2,
-  Pause,
-  Play,
-  SkipBack,
-  SkipForward,
   Volume2,
-  VolumeX,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
-import { useMotionEngine } from '../../../animations/motion-provider';
-import { accessibleSpring } from '../../../animations/reduced-motion';
 import { useAmbientColor } from '../../../design-system/ambient-color';
 import { useI18n } from '../../../localization';
 import { useSyncedLyrics } from '../../../media/lyrics/useSyncedLyrics';
@@ -33,6 +25,8 @@ import { MarqueeText } from '../MarqueeText';
 
 interface NotchMediaViewProps {
   state: DynamicIslandState;
+  liked: boolean;
+  onToggleLike: () => void;
   classification: MediaClassification;
   lighting: LightingStudioConfig;
   spectrum?: AudioSpectrumFrame;
@@ -76,10 +70,10 @@ export function NotchMediaView({
   onActivity,
   pinnedMedia,
   onChangePinnedMedia,
+  liked,
+  onToggleLike,
 }: NotchMediaViewProps) {
   const { t } = useI18n();
-  const { getSpring, reducedMotion } = useMotionEngine();
-  const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
 
   const lyrics = useSyncedLyrics(
@@ -202,6 +196,58 @@ export function NotchMediaView({
     </div>
   );
 
+  // Lyrics · next view · collapse: top-right in both layouts. Playback controls live in the
+  // shared MusicControlRow, never here.
+  const utilityStrip = (
+    <div className="flex shrink-0 items-center gap-1 self-start text-white">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onActivity();
+          onToggleLyrics();
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        title={t('media:lyrics.button')}
+        aria-label={t('media:lyrics.button')}
+        aria-pressed={lyricsOpen}
+      className={`ml-0.5 rounded-full p-1 transition hover:bg-white/12 hover:text-white ${
+        lyricsOpen ? 'bg-white/16 text-white' : 'text-white/65'
+      }`}
+      >
+        <MessageSquareText className="h-3.5 w-3.5" />
+      </button>
+      {onToggleMusicViewMode && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivity();
+            onToggleMusicViewMode();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          title={t('media:views.radial_studio')}
+          aria-label={t('media:views.radial_studio')}
+          className="rounded-full p-1 text-white/60 transition hover:bg-white/12 hover:text-white"
+        >
+          <LayoutTemplate className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onCollapse();
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        title={t('media:controls.collapse')}
+        aria-label={t('media:controls.collapse')}
+        className="rounded-full p-1 text-white/50 opacity-0 transition group-hover:opacity-100 hover:bg-white/12 hover:text-white"
+      >
+        <ChevronUp className="h-3.5 w-3.5" />
+      </button>
+    </div>  );
+
   return (
     <div
       className="group relative flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
@@ -239,99 +285,27 @@ export function NotchMediaView({
               onActivity={onActivity}
             />
 
-            <div className="flex items-center gap-3 pt-0.5">
-              <motion.button
-                type="button"
-                whileHover={reducedMotion ? undefined : { scale: 1.08 }}
-                whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-                transition={spring}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onActivity();
-                  onToggleLyrics();
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-pressed={lyricsOpen}
-                title={t('media:lyrics.button')}
-                aria-label={t('media:lyrics.button')}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-400/30 text-indigo-200 ring-1 ring-indigo-300/35 transition hover:bg-indigo-400/45"
-              >
-                <MessageSquareText className="h-3.5 w-3.5" />
-              </motion.button>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  stepPlayback('toggle');
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={
-                  state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')
-                }
-                className="rounded-full p-1 text-white transition hover:bg-white/12"
-              >
-                {state.media.is_playing ? (
-                  <Pause className="h-4 w-4 fill-current" />
-                ) : (
-                  <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  stepPlayback('next');
-                }}
-                disabled={!canSkipNext}
-                style={canSkipNext ? undefined : { visibility: 'hidden' }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('media:controls.next')}
-                className="rounded-full p-1 text-white/85 transition hover:bg-white/12 hover:text-white"
-              >
-                <SkipForward className="h-4 w-4 fill-current" />
-              </button>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onActivity();
-                  onSetVolume?.(currentVol === 0 ? 50 : 0);
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('dynamic-island:notch.volume')}
-                className="rounded-full p-1 text-white/80 transition hover:bg-white/12 hover:text-white"
-              >
-                {currentVol === 0 ? (
-                  <VolumeX className="h-4 w-4 text-rose-300" />
-                ) : (
-                  <Volume2 className="h-4 w-4" />
-                )}
-              </button>
-
-              {onToggleMusicViewMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onActivity();
-                    onToggleMusicViewMode();
-                  }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  title={t('media:views.radial_studio')}
-                  aria-label={t('media:views.radial_studio')}
-                  className="ml-auto rounded-full bg-white/10 p-1.5 text-white/70 transition hover:bg-white/20 hover:text-white"
-                >
-                  <LayoutTemplate className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+            <MusicControlRow
+              media={state.media}
+              liked={liked}
+              onToggleLike={onToggleLike}
+              onStep={stepPlayback}
+              onActivity={onActivity}
+              canSkipPrev={canSkipPrev}
+              canSkipNext={canSkipNext}
+              pinnedMedia={pinnedMedia}
+              onChangePinnedMedia={onChangePinnedMedia}
+              pinPlacement="down"
+              size="sm"
+              justify="center"
+            />
           </div>
 
-          <div className="h-[136px] min-w-0 pl-2">
-            <LyricsPanel state={lyrics} accentHex="#FFFFFF" align="left" size="lg" />
+          <div className="relative flex h-[164px] min-w-0 flex-col pl-2">
+            <div className="flex justify-end">{utilityStrip}</div>
+            <div className="min-h-0 flex-1">
+              <LyricsPanel state={lyrics} accentHex="#FFFFFF" align="left" size="lg" />
+            </div>
           </div>
         </div>
       ) : (
@@ -350,108 +324,23 @@ export function NotchMediaView({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1 text-white">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  stepPlayback('previous');
-                }}
-                disabled={!canSkipPrev}
-                style={canSkipPrev ? undefined : { visibility: 'hidden' }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('media:controls.previous')}
-                className="rounded-full p-1 text-white/75 transition hover:bg-white/12 hover:text-white"
-              >
-                <SkipBack className="h-4 w-4 fill-current" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  stepPlayback('toggle');
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={
-                  state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')
-                }
-                className="rounded-full p-1 text-white transition hover:bg-white/12"
-              >
-                {state.media.is_playing ? (
-                  <Pause className="h-4.5 w-4.5 fill-current" />
-                ) : (
-                  <Play className="h-4.5 w-4.5 translate-x-[0.5px] fill-current" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  stepPlayback('next');
-                }}
-                disabled={!canSkipNext}
-                style={canSkipNext ? undefined : { visibility: 'hidden' }}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('media:controls.next')}
-                className="rounded-full p-1 text-white/75 transition hover:bg-white/12 hover:text-white"
-              >
-                <SkipForward className="h-4 w-4 fill-current" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onActivity();
-                  onToggleLyrics();
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                title={t('media:lyrics.button')}
-                aria-label={t('media:lyrics.button')}
-                className="ml-0.5 rounded-full p-1 text-white/65 transition hover:bg-white/12 hover:text-white"
-              >
-                <MessageSquareText className="h-3.5 w-3.5" />
-              </button>
-              {onToggleMusicViewMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onActivity();
-                    onToggleMusicViewMode();
-                  }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  title={t('media:views.radial_studio')}
-                  aria-label={t('media:views.radial_studio')}
-                  className="rounded-full p-1 text-white/60 transition hover:bg-white/12 hover:text-white"
-                >
-                  <LayoutTemplate className="h-3.5 w-3.5" />
-                </button>
-              )}
-              {pinnedMedia && onChangePinnedMedia && (
-                <PinMediaButton
-                  media={state.media}
-                  settings={pinnedMedia}
-                  onChange={onChangePinnedMedia}
-                  onActivity={onActivity}
-                  className="[&>button]:p-1 [&>button]:bg-transparent"
-                  placement="down"
-                />
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCollapse();
-                }}
-                onPointerDown={(e) => e.stopPropagation()}
-                title={t('media:controls.collapse')}
-                aria-label={t('media:controls.collapse')}
-                className="rounded-full p-1 text-white/50 opacity-0 transition group-hover:opacity-100 hover:bg-white/12 hover:text-white"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            {utilityStrip}
           </div>
+
+          <MusicControlRow
+            media={state.media}
+            liked={liked}
+            onToggleLike={onToggleLike}
+            onStep={stepPlayback}
+            onActivity={onActivity}
+            canSkipPrev={canSkipPrev}
+            canSkipNext={canSkipNext}
+            pinnedMedia={pinnedMedia}
+            onChangePinnedMedia={onChangePinnedMedia}
+            pinPlacement="down"
+            size="md"
+            justify="center"
+          />
 
           <MediaTimelineBar
             media={state.media}

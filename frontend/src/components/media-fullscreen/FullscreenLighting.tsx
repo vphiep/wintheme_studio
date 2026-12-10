@@ -13,11 +13,15 @@ const AudioVisualizerCanvas = lazy(() =>
 export type LightingLevel = 'off' | 'soft' | 'vivid';
 export const LIGHTING_LEVELS: LightingLevel[] = ['off', 'soft', 'vivid'];
 
-/** Rendered at this fraction of the screen and scaled up: the glow is soft, so it looks the same
- *  at a quarter of the pixels (and GPU fill-rate) of a native fullscreen canvas. */
-const RENDER_SCALE = 0.5;
-const MAX_FPS = 45;
+/** Drawn at native resolution up to about 1440p worth of pixels; larger or HiDPI screens step
+ *  down just enough to stay inside this budget. (Rendering at half size and stretching the
+ *  canvas made every mode look soft and blurry.) */
+const PIXEL_BUDGET = 2560 * 1440;
+const MAX_FPS = 60;
 const QUALITY_ORDER: AnimationQuality[] = ['low', 'balanced', 'high', 'ultra'];
+/** Full screen needs the detailed geometry and MSAA of `high` at least: a coarse orb or wave
+ *  mesh shows its facets at this size. */
+const MIN_QUALITY_INDEX = 2;
 
 /**
  * Where the light may show for each view: only the empty zones around the content, never behind
@@ -31,8 +35,14 @@ function maskFor(view: FullscreenView): string {
       // The card spans the middle band: light above and below it.
       return 'linear-gradient(180deg, #000 0%, rgba(0,0,0,0.7) 20%, transparent 33%, transparent 70%, rgba(0,0,0,0.7) 82%, #000 100%)';
     case 'vinyl_deck':
-      // A halo around the record (the canvas is mirrored so focal modes glow on that side).
-      return 'radial-gradient(ellipse 25% 80% at 6% 50%, #000 0%, rgba(0,0,0,0.75) 60%, transparent 100%)';
+      // A halo around the record reaching past its edge (the record itself covers the middle of
+      // it; the canvas is mirrored so focal modes glow on that side), plus a soft wash along the
+      // top and bottom edges so the light reads on the whole screen.
+      return 'radial-gradient(ellipse 48% 100% at 4% 50%, #000 0%, rgba(0,0,0,0.9) 55%, transparent 100%), linear-gradient(180deg, rgba(0,0,0,0.55) 0%, transparent 22%, transparent 78%, rgba(0,0,0,0.55) 100%)';
+    case 'glass_card':
+      // The card is glass: the light may glow behind it (softened, the glass blurs it) and
+      // runs full strength around it.
+      return 'radial-gradient(ellipse 70% 62% at 50% 50%, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.7) 60%, #000 100%)';
     default:
       // Artwork hero, radial studio and lyrics card keep a centred column: light in the margins.
       return SIDE_MARGINS;
@@ -69,7 +79,7 @@ export function FullscreenLighting({
   }, [isPlaying]);
 
   const config = useMemo<LightingStudioConfig>(() => {
-    const quality = QUALITY_ORDER[Math.min(QUALITY_ORDER.indexOf(lighting.quality), 1)] ?? 'balanced';
+    const quality = QUALITY_ORDER[Math.max(QUALITY_ORDER.indexOf(lighting.quality), MIN_QUALITY_INDEX)] ?? 'high';
     // Follow the artwork like the island does, unless the user pinned custom colours.
     const followArtwork = hasArtwork && lighting.color_mode !== 'custom';
     const lift = (c: Rgb, k: number): Rgb => c.map((v) => Math.round(Math.min(255, v * k))) as Rgb;
@@ -77,7 +87,7 @@ export function FullscreenLighting({
     return {
       ...lighting,
       quality,
-      fps_limit: Math.min(MAX_FPS, lighting.fps_limit || MAX_FPS),
+      fps_limit: Math.min(MAX_FPS, Math.max(lighting.fps_limit || MAX_FPS, 50)),
       ...(followArtwork
         ? {
             primary_color: toHex(accent),
@@ -91,7 +101,9 @@ export function FullscreenLighting({
   if (level === 'off') return null;
   const mask = maskFor(view);
   const mirror = view === 'vinyl_deck';
-  const strength = (level === 'vivid' ? 0.95 : 0.6) * (view === 'lyrics_card' ? 0.7 : 1);
+  // Same strength in every view: lyrics carry no backdrop of their own any more, so the light
+  // no longer needs dimming behind them.
+  const strength = level === 'vivid' ? 0.95 : 0.6;
 
   return (
     <motion.div
@@ -104,20 +116,15 @@ export function FullscreenLighting({
       style={{ WebkitMaskImage: mask, maskImage: mask, mixBlendMode: 'screen' }}
     >
       <div className="absolute inset-0" style={mirror ? { transform: 'scaleX(-1)' } : undefined}>
-        {/* The engine sizes its canvas from this (unscaled) box, so it renders at RENDER_SCALE;
-            only the canvas itself is stretched back to full screen. A transform on the box would
-            be measured too (getBoundingClientRect) and defeat the point. */}
-        <style>{`[data-fs-lighting-surface] > div { overflow: visible !important; }
-[data-fs-lighting-surface] canvas { transform: scale(${1 / RENDER_SCALE}); transform-origin: 0 0; }`}</style>
-        <div
-          data-fs-lighting-surface
-          className="absolute left-0 top-0"
-          style={{ width: `${RENDER_SCALE * 100}%`, height: `${RENDER_SCALE * 100}%` }}
-        >
-          <Suspense fallback={null}>
-            <AudioVisualizerCanvas config={config} frame={undefined} isPlaying={isPlaying} paused={frozen} />
-          </Suspense>
-        </div>
+        <Suspense fallback={null}>
+          <AudioVisualizerCanvas
+            config={config}
+            frame={undefined}
+            isPlaying={isPlaying}
+            paused={frozen}
+            pixelBudget={PIXEL_BUDGET}
+          />
+        </Suspense>
       </div>
     </motion.div>
   );

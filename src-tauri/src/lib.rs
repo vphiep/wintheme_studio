@@ -86,7 +86,7 @@ pub fn run() {
                 &workspace.island.global_hotkey_action,
             );
 
-            // Lightweight GSMTC media & fullscreen suppression watcher
+            // Lightweight GSMTC media watcher.
             let gsmtc_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("gsmtc-watcher".into())
@@ -94,10 +94,22 @@ pub fn run() {
                     std::thread::sleep(Duration::from_millis(750));
                     if let Some(st) = gsmtc_handle.try_state::<AppState>() {
                         let _ = st.island.sync_gsmtc_if_changed(&gsmtc_handle);
+                    }
+                })
+                .ok();
+
+            // Fullscreen show/hide on its own thread: a media-session call that stalls (a
+            // browser changing state) must never freeze the island hidden after a video.
+            let fullscreen_handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("island-fullscreen-watcher".into())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(500));
+                    if let Some(st) = fullscreen_handle.try_state::<AppState>() {
                         // Before the island sync: a player that steps aside for a game must
                         // not count as "in front" in the same tick.
-                        crate::windows::media_fullscreen::yield_to_fullscreen_apps(&gsmtc_handle);
-                        let _ = st.island.sync_fullscreen_suppression(&gsmtc_handle);
+                        crate::windows::media_fullscreen::yield_to_fullscreen_apps(&fullscreen_handle);
+                        let _ = st.island.sync_fullscreen_suppression(&fullscreen_handle);
                     }
                 })
                 .ok();

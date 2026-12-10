@@ -29,6 +29,8 @@ png = "0.18"
 [target.'cfg(windows)'.dependencies]
 # Same version tauri/wry use, so ICoreWebView2* types unify with `PlatformWebview::controller()`.
 webview2-com = "0.39"
+# WinRT async operations (`IAsyncOperation::when`) for timed media-session calls; same version `windows` uses.
+windows-future = "0.3"
 windows = { version = "0.62", features = [
   "Foundation",
   "Media",

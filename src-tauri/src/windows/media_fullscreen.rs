@@ -14,38 +14,196 @@ use crate::windows::island_window::{IslandWindowManager, DYNAMIC_ISLAND_LABEL};
 pub const MEDIA_FULLSCREEN_LABEL: &str = "media-fullscreen";
 pub const MEDIA_FULLSCREEN_CHANGED_EVENT: &str = "media-fullscreen:changed";
 
-/// True while the player is shown and the user is still in our app (the player, or the island
-/// over it). Switching to any other app puts the player behind it, so the island comes back.
+/// True while the player is shown and nothing covers it on the island's monitor.
+///
+/// Decided from the window stack, not from the foreground window: with several monitors the user
+/// can work on another screen while the player still fills its own, and the island must stay out
+/// of it (the foreground rule showed the island over the player there, and every click between
+/// screens toggled it: the flicker). On one monitor, switching to an app that fills the screen
+/// still covers the player, so the island comes back as before.
 pub fn is_in_front(app: &AppHandle) -> bool {
-    let visible = app
-        .get_webview_window(MEDIA_FULLSCREEN_LABEL)
-        .map(|w| w.is_visible().unwrap_or(false))
-        .unwrap_or(false);
-    visible && foreground_is_own_process()
+    let Some(player) = app.get_webview_window(MEDIA_FULLSCREEN_LABEL) else {
+        return false;
+    };
+    if !player.is_visible().unwrap_or(false) {
+        return false;
+    }
+    let Ok(player_hwnd) = player.hwnd() else {
+        return false;
+    };
+    let island_hwnd = app
+        .get_webview_window(DYNAMIC_ISLAND_LABEL)
+        .and_then(|w| w.hwnd().ok())
+        .map(|h| h.0 as isize)
+        .unwrap_or(0);
+    stack::player_in_front(player_hwnd.0 as isize, island_hwnd)
 }
 
-#[cfg(target_os = "windows")]
-fn foreground_is_own_process() -> bool {
-    use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() {
-            return false;
+/// Window-stack queries for the player (Win32).
+mod stack {
+    /// Share of the monitor a window above the player must cover to count as covering it.
+    pub const COVER_SHARE: f64 = 0.5;
+
+    /// Fraction of `mon` covered by `win` (both `(left, top, right, bottom)`).
+    pub fn covered_share(mon: (i32, i32, i32, i32), win: (i32, i32, i32, i32)) -> f64 {
+        let w = (i64::from(win.2.min(mon.2)) - i64::from(win.0.max(mon.0))).max(0);
+        let h = (i64::from(win.3.min(mon.3)) - i64::from(win.1.max(mon.1))).max(0);
+        let area = (i64::from(mon.2) - i64::from(mon.0)).max(0)
+            * (i64::from(mon.3) - i64::from(mon.1)).max(0);
+        if area == 0 {
+            0.0
+        } else {
+            (w * h) as f64 / area as f64
         }
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        pid != 0 && pid == GetCurrentProcessId()
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn player_in_front(player: isize, island: isize) -> bool {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Graphics::Dwm::{
+            DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+        };
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetClassNameW, GetWindow, GetWindowLongW, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+            GW_HWNDPREV, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        };
+
+        unsafe {
+            let player = HWND(player as *mut std::ffi::c_void);
+            if IsIconic(player).as_bool() {
+                return false;
+            }
+            let player_mon = MonitorFromWindow(player, MONITOR_DEFAULTTONEAREST);
+            // The island only needs to step aside when it sits on the player's screen.
+            if island != 0 {
+                let island_mon = MonitorFromWindow(
+                    HWND(island as *mut std::ffi::c_void),
+                    MONITOR_DEFAULTTONEAREST,
+                );
+                if island_mon != player_mon {
+                    return false;
+                }
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(player_mon, &mut info).as_bool() {
+                return false;
+            }
+            let m = info.rcMonitor;
+            let mon = (m.left, m.top, m.right, m.bottom);
+
+            // Walk up the z-order: any real window above the player covering most of its screen
+            // means the user is looking at that app instead.
+            let mut w = GetWindow(player, GW_HWNDPREV).unwrap_or_default();
+            let mut guard = 0;
+            while !w.0.is_null() && guard < 512 {
+                guard += 1;
+                let next = GetWindow(w, GW_HWNDPREV).unwrap_or_default();
+                if w.0 as isize == island || !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool()
+                {
+                    w = next;
+                    continue;
+                }
+                let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
+                // Topmost / click-through / tool windows: overlays, the taskbar, IME and
+                // notification surfaces — never "the app the user switched to".
+                if ex & (WS_EX_TOPMOST.0 | WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0) != 0 {
+                    w = next;
+                    continue;
+                }
+                let mut cloaked: u32 = 0;
+                let _ = DwmGetWindowAttribute(
+                    w,
+                    DWMWA_CLOAKED,
+                    &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                let mut class = [0u16; 64];
+                let len = GetClassNameW(w, &mut class);
+                let shell = matches!(
+                    String::from_utf16_lossy(&class[..len.max(0) as usize]).as_str(),
+                    "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+                );
+                if cloaked == 0 && !shell {
+                    let mut r = RECT::default();
+                    if DwmGetWindowAttribute(
+                        w,
+                        DWMWA_EXTENDED_FRAME_BOUNDS,
+                        &mut r as *mut RECT as *mut std::ffi::c_void,
+                        std::mem::size_of::<RECT>() as u32,
+                    )
+                    .is_ok()
+                        && covered_share(mon, (r.left, r.top, r.right, r.bottom)) >= COVER_SHARE
+                    {
+                        return false;
+                    }
+                }
+                w = next;
+            }
+            true
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn player_in_front(_player: isize, _island: isize) -> bool {
+        true
+    }
+
+    /// Monitor rect `(left, top, right, bottom)` the player window is on.
+    #[cfg(target_os = "windows")]
+    pub fn player_monitor(player: isize) -> Option<(i32, i32, i32, i32)> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        unsafe {
+            let mon = MonitorFromWindow(
+                HWND(player as *mut std::ffi::c_void),
+                MONITOR_DEFAULTTONEAREST,
+            );
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(mon, &mut info).as_bool().then(|| {
+                let m = info.rcMonitor;
+                (m.left, m.top, m.right, m.bottom)
+            })
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn player_monitor(_player: isize) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn cover_share_is_measured_on_the_player_monitor() {
+            let mon = (0, 0, 1920, 1080);
+            assert_eq!(covered_share(mon, (-9, -9, 1929, 1029)), 1029.0 / 1080.0);
+            // A window on the other screen does not cover the player at all.
+            assert_eq!(covered_share(mon, (1920, 0, 3840, 1080)), 0.0);
+            assert_eq!(
+                covered_share((-1920, 0, 0, 1080), (-1920, 0, -960, 1080)),
+                0.5
+            );
+            assert!(covered_share(mon, (100, 100, 700, 500)) < COVER_SHARE);
+        }
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn foreground_is_own_process() -> bool {
-    true
-}
-
-/// Polled by the fullscreen watcher (~750 ms): another app fullscreen in the foreground on any
-/// monitor → the player steps aside (hidden; its page pauses rendering while hidden).
+/// Polled by the fullscreen watcher: another app fullscreen in the foreground ON THE PLAYER'S
+/// MONITOR → the player steps aside (hidden; its page pauses rendering while hidden). A
+/// fullscreen video on another screen leaves it alone.
 pub fn yield_to_fullscreen_apps(app: &AppHandle) {
     let Some(win) = app.get_webview_window(MEDIA_FULLSCREEN_LABEL) else {
         return;
@@ -53,11 +211,15 @@ pub fn yield_to_fullscreen_apps(app: &AppHandle) {
     if !win.is_visible().unwrap_or(false) {
         return;
     }
+    let Some(mon) = win
+        .hwnd()
+        .ok()
+        .and_then(|h| stack::player_monitor(h.0 as isize))
+    else {
+        return;
+    };
     // The foreground check ignores our own process, so the player itself never counts.
-    let other_fullscreen = crate::platform::displays::DisplayPlatform::enumerate_monitor_full_rects()
-        .into_iter()
-        .any(crate::platform::win32::Win32Platform::is_foreground_fullscreen_on_monitor);
-    if other_fullscreen {
+    if crate::platform::win32::Win32Platform::is_foreground_fullscreen_on_monitor(mon) {
         tracing::info!("fullscreen player: another app went fullscreen, stepping aside");
         let _ = win.hide();
         let _ = app.emit(MEDIA_FULLSCREEN_CHANGED_EVENT, false);
@@ -109,7 +271,9 @@ pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
         let scale = monitor.scale_factor();
         let pos = monitor.position().to_logical::<f64>(scale);
         let size = monitor.size().to_logical::<f64>(scale);
-        builder = builder.position(pos.x, pos.y).inner_size(size.width, size.height);
+        builder = builder
+            .position(pos.x, pos.y)
+            .inner_size(size.width, size.height);
     } else {
         builder = builder.maximized(true);
     }

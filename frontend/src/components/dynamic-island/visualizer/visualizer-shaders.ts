@@ -26,6 +26,17 @@ const SAMPLE_GLSL_HELPERS = /* glsl */ `
     float f = fract(x);
     return mix(uSpectrum[i0], uSpectrum[i1], f);
   }
+
+  // Same bins with a smooth (C1) blend between them: for shapes whose lit normals follow the
+  // spectrum, where linear interpolation shows a crease at every bin.
+  float sampleSpectrumSmooth(float t) {
+    float x = clamp(t, 0.0, 1.0) * 23.0;
+    int i0 = int(floor(x));
+    int i1 = int(min(23.0, float(i0 + 1)));
+    float f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(uSpectrum[i0], uSpectrum[i1], f);
+  }
 `;
 
 export const ORB_VERTEX_SHADER = /* glsl */ `
@@ -49,25 +60,43 @@ export const ORB_VERTEX_SHADER = /* glsl */ `
     return dot(sin(p), cos(p.yzx));
   }
 
+  float detailAt(vec3 pos, float flow, float specEnergy) {
+    vec3 p = pos * (1.7 + uDistortion * 1.45) + vec3(flow * 0.55, -flow * 0.38, flow * 0.32);
+    float n1 = gyroid(p);
+    float n2 = gyroid(p * (2.1 + uTreble * 0.9) + vec3(flow * 0.7)) * 0.45;
+    return (n1 + n2) * (0.014 + (specEnergy * 0.15 + uMid * 0.10 + uTransient * 0.08) * uDistortion);
+  }
+
+  vec3 displaced(vec3 pos, float flow, float specEnergy, float kick) {
+    return pos * (1.0 + kick * 0.32) + normalize(pos) * detailAt(pos, flow, specEnergy);
+  }
+
   void main() {
     float latT = clamp(position.y * 0.8 + 0.5, 0.0, 1.0);
     float specEnergy = sampleSpectrum(latT);
     vBandEnergy = specEnergy;
 
     float flow = uTime * (0.28 + uMid * 0.95 + uAmplitude * 0.55);
-    vec3 p = position * (1.7 + uDistortion * 1.45) + vec3(flow * 0.55, -flow * 0.38, flow * 0.32);
-    float n1 = gyroid(p);
-    float n2 = gyroid(p * (2.1 + uTreble * 0.9) + vec3(flow * 0.7)) * 0.45;
-
     float radialKick = (uSubBass * 0.14 + uBass * 0.16 + uBeat * 0.12);
-    float detailDisp = (n1 + n2) * (0.014 + (specEnergy * 0.15 + uMid * 0.10 + uTransient * 0.08) * uDistortion);
-    float disp = detailDisp + radialKick * 0.25;
 
-    vDisplace = disp;
-    vec3 displaced = position * (1.0 + radialKick * 0.32) + normal * detailDisp;
-    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+    // Normal of the displaced surface (not of the sphere): two neighbours along the tangents,
+    // displaced the same way, so the lighting follows every ripple.
+    vec3 n = normalize(position);
+    float r = length(position);
+    vec3 helper = abs(n.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 t1 = normalize(cross(n, helper));
+    vec3 t2 = cross(n, t1);
+    float e = 0.012;
+    vec3 p0 = displaced(position, flow, specEnergy, radialKick);
+    vec3 p1 = displaced(normalize(position + t1 * e) * r, flow, specEnergy, radialKick);
+    vec3 p2 = displaced(normalize(position + t2 * e) * r, flow, specEnergy, radialKick);
+    vec3 dn = normalize(cross(p1 - p0, p2 - p0));
+    if (dot(dn, n) < 0.0) dn = -dn;
+
+    vDisplace = detailAt(position, flow, specEnergy) + radialKick * 0.25;
+    vec4 mvPos = modelViewMatrix * vec4(p0, 1.0);
     vViewPos = -mvPos.xyz;
-    vNormal = normalize(normalMatrix * normal);
+    vNormal = normalize(normalMatrix * dn);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -93,23 +122,33 @@ export const ORB_FRAGMENT_SHADER = /* glsl */ `
   varying float vBandEnergy;
 
   void main() {
-    vec3 viewDir = normalize(vViewPos);
-    float ndv = max(dot(normalize(vNormal), viewDir), 0.0);
-    float fresnel = pow(1.0 - ndv, 2.25);
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(vViewPos);
+    float ndv = max(dot(N, V), 0.0);
+    float fresnel = pow(1.0 - ndv, 2.4);
     float band = clamp(vDisplace * 4.2 + vBandEnergy * 0.55 + 0.3, 0.0, 1.0);
 
-    vec3 col = mix(uPrimary, uSecondary, band);
-    col = mix(col, uAccent, fresnel * 0.65 + uBeat * 0.28);
-    col = mix(col, uHighlight, pow(fresnel, 3.0) * (0.45 + uHighlightIntensity * 0.55 + uTransient * 0.4 + uTreble * 0.3));
-    col += uGlowColor * (uBeat * 0.24 + vBandEnergy * 0.18) * uGlow;
+    // A lit glossy body: warm key light from the upper left, cool fill from the lower right,
+    // a sharp specular hot spot and a fresnel rim (view space).
+    vec3 L1 = normalize(vec3(-0.55, 0.75, 0.62));
+    vec3 L2 = normalize(vec3(0.7, -0.45, 0.35));
+    float wrap1 = clamp(dot(N, L1) * 0.6 + 0.4, 0.0, 1.0);
+    float diff2 = max(dot(N, L2), 0.0);
+    float spec1 = pow(max(dot(N, normalize(L1 + V)), 0.0), 72.0);
+    float spec2 = pow(max(dot(N, normalize(L2 + V)), 0.0), 24.0) * 0.35;
 
-    // Crisp rim outline contrast protection
-    float rimOutline = smoothstep(0.76, 0.96, fresnel) * (0.25 + uContrastStrength * 0.48);
-    col = mix(col, uOutline, rimOutline * 0.45);
+    vec3 base = mix(uPrimary, uSecondary, band);
+    vec3 col = base * (0.3 + 0.85 * wrap1 * wrap1) + uSecondary * diff2 * 0.4;
+    col = mix(col, uAccent, fresnel * 0.7 + uBeat * 0.2);
+    col += uHighlight * (spec1 * (0.7 + uHighlightIntensity * 0.9 + uTransient * 0.5) + spec2);
+    col += uGlowColor * (uBeat * 0.22 + vBandEnergy * 0.16) * uGlow;
 
-    float coreGlow = 0.36 + uAmplitude * 0.52 + uBeat * 0.28;
-    float alpha = clamp((0.24 + fresnel * 0.68) * (0.5 + uGlow * 0.55), 0.14, 0.95);
-    gl_FragColor = vec4(col * coreGlow, alpha);
+    float rimOutline = smoothstep(0.78, 0.97, fresnel) * (0.25 + uContrastStrength * 0.48);
+    col = mix(col, uOutline, rimOutline * 0.4);
+
+    float energy = 0.85 + uAmplitude * 0.4 + uBeat * 0.22;
+    float alpha = clamp(0.8 + fresnel * 0.16 + uGlow * 0.06, 0.5, 0.98);
+    gl_FragColor = vec4(col * energy, alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -129,28 +168,47 @@ export const WAVE_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying float vHeight;
   varying float vEnergy;
+  varying vec3 vNormalV;
+  varying vec3 vViewPos;
+
+  float heightAt(float px, float u) {
+    // Actual audio waveform + layer-specific FFT band
+    float pcm = sampleWaveform(u);
+    float fftVal = sampleSpectrum(clamp(u * 0.72 + uLayerOffset * 0.11, 0.0, 1.0));
+    float bassCarrier = sin(px * 2.1 + uTime * (0.9 + uBass * 1.6) + uLayerOffset) * (0.015 + uSubBass * 0.16 + uBass * 0.22 + uBeat * 0.12);
+    float realWave = pcm * (0.14 + uAmplitude * 0.34 + uMid * 0.22);
+    float fftEnvelope = (fftVal - 0.12) * (0.12 + uMid * 0.24 + uTreble * 0.14);
+    float trebleShimmer = sin(px * 11.0 + uTime * (1.8 + uTreble * 4.5)) * (0.004 + uTreble * 0.07);
+    return (realWave + bassCarrier * 0.6 + fftEnvelope + trebleShimmer) * (0.45 + uDistortion * 0.75);
+  }
+
+  float depthAt(float px) {
+    return cos(px * 1.5 + uTime * 0.8 + uLayerOffset) * (0.06 + uMid * 0.12);
+  }
 
   void main() {
     vUv = uv;
     vec3 pos = position;
-    float normX = uv.x;
+    float h = heightAt(pos.x, uv.x);
 
-    // Sample actual audio waveform + layer-specific FFT band
-    float pcm = sampleWaveform(normX);
-    float bandT = clamp(normX * 0.72 + uLayerOffset * 0.11, 0.0, 1.0);
-    float fftVal = sampleSpectrum(bandT);
+    // Surface normal from the neighbouring point along the ribbon (plane is 5.2 wide).
+    float du = 0.004;
+    float dx = du * 5.2;
+    float h1 = heightAt(pos.x + dx, uv.x + du);
+    vec3 T = normalize(vec3(dx, h1 - h, depthAt(pos.x + dx) - depthAt(pos.x)));
+    vec3 n = normalize(cross(T, vec3(0.0, 1.0, 0.0)));
 
-    float bassCarrier = sin(pos.x * 2.1 + uTime * (0.9 + uBass * 1.6) + uLayerOffset) * (0.015 + uSubBass * 0.16 + uBass * 0.22 + uBeat * 0.12);
-    float realWave = pcm * (0.14 + uAmplitude * 0.34 + uMid * 0.22);
-    float fftEnvelope = (fftVal - 0.12) * (0.12 + uMid * 0.24 + uTreble * 0.14);
-    float trebleShimmer = sin(pos.x * 11.0 + uTime * (1.8 + uTreble * 4.5)) * (0.004 + uTreble * 0.07);
-
-    float h = (realWave + bassCarrier * 0.6 + fftEnvelope + trebleShimmer) * (0.45 + uDistortion * 0.75);
+    pos.z += depthAt(pos.x);
     pos.y += h;
-    pos.z += cos(pos.x * 1.5 + uTime * 0.8 + uLayerOffset) * (0.06 + uMid * 0.12);
     vHeight = h;
+    float pcm = sampleWaveform(uv.x);
+    float fftVal = sampleSpectrum(clamp(uv.x * 0.72 + uLayerOffset * 0.11, 0.0, 1.0));
     vEnergy = clamp(abs(pcm) * 0.55 + fftVal * 0.65, 0.0, 1.0);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+
+    vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+    vViewPos = -mv.xyz;
+    vNormalV = normalize(normalMatrix * n);
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
@@ -170,23 +228,42 @@ export const WAVE_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vUv;
   varying float vHeight;
   varying float vEnergy;
+  varying vec3 vNormalV;
+  varying vec3 vViewPos;
 
   void main() {
     float edgeFade = smoothstep(0.0, 0.16, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
     float distCenter = abs(vUv.y - 0.5);
-    float ribbonMask = exp(-distCenter * 8.0);
-    float crestCore = exp(-distCenter * 22.0);
-    float edgeRim = smoothstep(0.07, 0.13, distCenter) * (1.0 - smoothstep(0.13, 0.20, distCenter));
+    // A solid tube with an anti-aliased edge, plus a soft glow around it.
+    float aa = max(fwidth(distCenter), 1e-4);
+    float tube = 1.0 - smoothstep(0.075 - aa, 0.075 + aa, distCenter);
+    float ribbonMask = tube + exp(-distCenter * 12.0) * 0.3;
+    float crestCore = exp(-distCenter * 30.0);
+    float edgeRim = (1.0 - smoothstep(0.0, aa * 2.0, abs(distCenter - 0.072))) * 0.8;
+
+    // The ribbon's cross-section is rounded like a silk tube: tilt the normal across its width,
+    // so light rolls over the crest and falls off towards both edges.
+    vec3 N = normalize(vNormalV);
+    if (!gl_FrontFacing) N = -N;
+    N = normalize(N + vec3(0.0, clamp((vUv.y - 0.5) / 0.075, -1.0, 1.0) * 1.6, 0.0));
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(vec3(-0.4, 0.8, 0.55));
+    float wrap = clamp(dot(N, L) * 0.55 + 0.45, 0.0, 1.0);
+    float spec = pow(max(dot(N, normalize(L + V)), 0.0), 48.0);
+    float fres = pow(1.0 - max(dot(N, V), 0.0), 2.0);
 
     vec3 col = mix(uPrimary, uSecondary, vUv.x);
     col = mix(col, uAccent, clamp(vEnergy * 0.8 + uBeat * 0.35, 0.0, 1.0));
-    col = mix(col, uHighlight, crestCore * (0.38 + uHighlightIntensity * 0.55));
+    col *= 0.3 + 0.75 * wrap;
+    col = mix(col, uHighlight, crestCore * (0.1 + uHighlightIntensity * 0.15));
+    col += uHighlight * spec * (0.3 + uHighlightIntensity * 0.4) * tube;
+    col += uAccent * fres * 0.2;
     col = mix(col, uOutline, edgeRim * uContrastStrength * 0.36);
-    col += uGlowColor * (0.16 * uGlow * (0.4 + uAmplitude));
+    col += uGlowColor * (0.12 * uGlow * (0.4 + uAmplitude));
 
-    float intensity = (0.34 + uAmplitude * 0.72 + vEnergy * 0.28) * (0.48 + uGlow * 0.65);
-    float alpha = clamp((ribbonMask + crestCore * 0.35) * edgeFade * intensity, 0.0, 0.92);
-    gl_FragColor = vec4(col * (0.88 + uAmplitude * 0.45), alpha);
+    float intensity = (0.4 + uAmplitude * 0.5 + vEnergy * 0.2) * (0.5 + uGlow * 0.5);
+    float alpha = clamp(ribbonMask * edgeFade * intensity, 0.0, 0.9);
+    gl_FragColor = vec4(col * (0.8 + uAmplitude * 0.3), alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -202,10 +279,12 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
   uniform float uTransient;
   uniform float uDepth;
   uniform float uPixelRatio;
+  uniform float uViewHeight;
 
   attribute float aSeed;
   varying float vSeed;
   varying float vEnergy;
+  varying float vNear;
 
   void main() {
     vSeed = aSeed;
@@ -221,9 +300,13 @@ export const PARTICLE_VERTEX_SHADER = /* glsl */ `
     pos.z += sin(t * 0.7 + aSeed * 6.28) * (0.08 + uTreble * 0.24) * uDepth;
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+    vNear = 1.0 - clamp((-mvPos.z - 3.2) / 1.9, 0.0, 1.0);
     vEnergy = clamp(0.28 + bandVal * 0.72 + uTreble * 0.35 + uTransient * 0.3, 0.2, 1.35);
-    gl_PointSize = (8.5 + aSeed * 11.0 + bandVal * 8.0 + uTreble * 8.0 + uTransient * 5.0)
-      * uPixelRatio * (1.0 / max(1.2, -mvPos.z));
+    float grow = 8.5 + aSeed * 11.0 + bandVal * 8.0 + uTreble * 8.0 + uTransient * 5.0;
+    // Perspective size in world units (~0.012..0.05), so a full-screen canvas gets real beads
+    // instead of specks; never smaller than the original pixel size used on the island.
+    float worldPx = (0.018 + grow * 0.0016) * (uViewHeight / 0.728) / max(1.2, -mvPos.z);
+    gl_PointSize = max(grow * uPixelRatio / max(1.2, -mvPos.z), worldPx);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -240,17 +323,33 @@ export const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
 
   varying float vSeed;
   varying float vEnergy;
+  varying float vNear;
 
   void main() {
-    float d = length(gl_PointCoord - vec2(0.5));
-    float alpha = smoothstep(0.5, 0.06, d) * (0.44 + uGlow * 0.52) * clamp(vEnergy, 0.24, 1.0);
-    if (alpha < 0.01) discard;
-    vec3 col = mix(uPrimary, uSecondary, vSeed);
-    col = mix(col, uAccent, smoothstep(0.38, 0.0, d) * 0.45);
-    col = mix(col, uHighlight, smoothstep(0.18, 0.0, d) * (0.4 + uHighlightIntensity * 0.5));
-    float rim = smoothstep(0.32, 0.46, d) * (1.0 - smoothstep(0.46, 0.5, d));
-    col = mix(col, uOutline, rim * uContrastStrength * 0.4);
-    gl_FragColor = vec4(col * vEnergy, alpha);
+    // Each point is drawn as a lit sphere (impostor): a normal from the sprite coordinate,
+    // diffuse + specular from one key light, a crisp anti-aliased silhouette.
+    vec2 c = gl_PointCoord * 2.0 - 1.0;
+    c.y = -c.y;
+    float r = length(c);
+    float aa = max(fwidth(r), 0.02);
+    float edge = 1.0 - smoothstep(1.0 - aa * 1.5, 1.0, r);
+    if (edge <= 0.0) discard;
+    vec3 n = vec3(c, sqrt(max(0.0, 1.0 - r * r)));
+    vec3 L = normalize(vec3(-0.45, 0.6, 0.66));
+    float diff = max(dot(n, L), 0.0);
+    float spec = pow(max(dot(n, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 36.0);
+    float rim = pow(1.0 - n.z, 2.2);
+
+    vec3 base = mix(uPrimary, uSecondary, vSeed);
+    vec3 col = base * (0.45 + 0.9 * diff);
+    col += uAccent * rim * 0.45;
+    col += uHighlight * spec * (0.6 + uHighlightIntensity * 0.8);
+    col = mix(col, uOutline, smoothstep(0.82, 1.0, r) * uContrastStrength * 0.25);
+
+    // Far particles are dimmer: depth reads even on a still frame.
+    float depthFade = mix(0.55, 1.0, vNear);
+    float alpha = edge * (0.7 + uGlow * 0.3) * clamp(vEnergy, 0.5, 1.0) * depthFade;
+    gl_FragColor = vec4(col * clamp(vEnergy, 0.5, 1.25) * depthFade, alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -332,10 +431,20 @@ export const AURORA_FRAGMENT_SHADER = /* glsl */ `
     float puffs = smoothstep(0.32, 0.78, n);
     float density = plume * (0.58 + puffs * 0.72);
 
+    // Relief: the noise field as a height map lit from the upper left, so the plume reads as
+    // billowing volume instead of a flat gradient. Screen derivatives keep it per pixel.
+    vec2 texel = max(abs(vec2(dFdx(uv.x), dFdy(uv.y))), vec2(1e-5));
+    vec2 grad = vec2(dFdx(n), dFdy(n)) / texel;
+    vec3 N = normalize(vec3(-grad * 0.06, 1.0));
+    vec3 Lr = normalize(vec3(-0.5, 0.7, 0.5));
+    float relief = clamp(dot(N, Lr), 0.0, 1.0);
+    float sheen = pow(max(dot(N, normalize(Lr + vec3(0.0, 0.0, 1.0))), 0.0), 28.0);
+
     vec3 col = mix(uPrimary, uSecondary, clamp(q.x * 1.25 - 0.1, 0.0, 1.0));
     col = mix(col, uAccent, puffs * 0.35 + specX * 0.25);
     col = mix(col, uHighlight, smoothstep(0.55, 0.92, n) * (uTreble * 0.55 + uTransient * 0.45) * (0.4 + uHighlightIntensity * 0.6));
     col += uGlowColor * (uBeat * 0.24 + uAmplitude * 0.14);
+    col = col * (0.5 + 0.62 * relief) + uHighlight * sheen * (0.25 + uHighlightIntensity * 0.3);
 
     float alpha = clamp(density * (0.65 + uAmplitude * 0.45 + uGlow * 0.45), 0.0, 0.96);
     gl_FragColor = vec4(min(col * (0.95 + uMid * 0.25 + uBeat * 0.28), vec3(1.0)), alpha);
@@ -381,10 +490,15 @@ export const DUO_FRAGMENT_SHADER = /* glsl */ `
     return -length(p) * sign(p.y);
   }
 
+  // 1 while measuring normals: the spectrum ripple still shapes the outline, but lighting it
+  // drew a radial streak per bin.
+  float gFlatSpec = 0.0;
+
   float sdBlob(vec2 p, float r, float wobble, float phase) {
     float a = atan(p.y, p.x);
-    float angNorm = (a + 3.1415926) / 6.2831853;
-    float specMod = (sampleSpectrum(angNorm) - 0.15) * 0.08 * (1.0 - uPause);
+    // Mirrored around the horizontal axis: atan wraps at ±pi, and a 0..1 sweep left a seam there.
+    float angNorm = abs(a) / 3.1415926;
+    float specMod = (sampleSpectrumSmooth(angNorm) - 0.15) * 0.08 * (1.0 - uPause) * (1.0 - gFlatSpec);
     float rr = r
       + specMod
       + wobble * (0.55 * sin(3.0 * a + uTime * (0.9 + uMid * 1.1) + phase)
@@ -392,45 +506,95 @@ export const DUO_FRAGMENT_SHADER = /* glsl */ `
     return length(p) - rr;
   }
 
+  // Per-frame layout, set once in main() and read by the shape functions.
+  vec2 gCA;
+  vec2 gCB;
+  float gRA;
+  float gRB;
+  float gWob;
+  float gPause;
+
+  float shapeA(vec2 p) {
+    float dBlob = sdBlob(p - gCA, gRA, gWob, 0.0);
+    float dTri = sdTriangleRight(p - gCA - vec2(0.05, 0.0), 0.28);
+    return mix(dBlob, dTri, gPause);
+  }
+
+  float shapeB(vec2 p) {
+    return sdBlob(p - gCB, gRB, gWob, 2.1);
+  }
+
+  vec2 gradOf(float d, float dx, float dy) {
+    vec2 g = vec2(dx - d, dy - d);
+    float l = length(g);
+    return l > 1e-6 ? g / l : vec2(0.0);
+  }
+
+  // A 2D shape lifted into a lit dome: the depth below the rim gives the height (round bevel),
+  // the outward SDF gradient the tilt; key light from the upper left.
+  vec3 shadeDome(float d, vec2 grad, float bevel, vec3 base) {
+    float s = clamp(-d / bevel, 0.0, 1.0);
+    float z = sqrt(max(0.0, 1.0 - (1.0 - s) * (1.0 - s)));
+    vec3 N = normalize(vec3(grad * (1.0 - s), max(z, 0.04)));
+    vec3 L = normalize(vec3(-0.5, 0.65, 0.58));
+    float diff = clamp(dot(N, L), 0.0, 1.0);
+    float spec = pow(max(dot(N, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0), 60.0);
+    float fres = pow(1.0 - N.z, 2.0);
+    vec3 col = base * (0.3 + 0.8 * diff);
+    col += uHighlight * spec * (0.55 + uHighlightIntensity * 0.65);
+    col += uAccent * fres * 0.3;
+    return col;
+  }
+
   void main() {
     vec2 p = vec2((vUv.x - 0.7) * uAspect, vUv.y - 0.5);
-    float pause = clamp(uPause, 0.0, 1.0);
-    float play = 1.0 - pause;
+    gPause = clamp(uPause, 0.0, 1.0);
+    float play = 1.0 - gPause;
     float energy = play * (0.55 * uBass + 0.25 * uSubBass + 0.35 * uAmplitude);
-    float wob = play * (0.012 + uDistortion * 0.032 + uBass * 0.055 + uTransient * 0.025);
+    gWob = play * (0.012 + uDistortion * 0.032 + uBass * 0.055 + uTransient * 0.025);
 
-    vec2 cA = mix(vec2(-0.2 + sin(uTime * (0.6 + uMid * 0.7)) * 0.03, 0.0), vec2(-0.26, 0.0), pause);
-    vec2 cB = mix(vec2(0.18 + cos(uTime * (0.5 + uMid * 0.6)) * 0.03, 0.0), vec2(0.17, 0.0), pause);
+    gCA = mix(vec2(-0.2 + sin(uTime * (0.6 + uMid * 0.7)) * 0.03, 0.0), vec2(-0.26, 0.0), gPause);
+    gCB = mix(vec2(0.18 + cos(uTime * (0.5 + uMid * 0.6)) * 0.03, 0.0), vec2(0.17, 0.0), gPause);
+    gRA = 0.29 + energy * 0.075 + uBeat * play * 0.045;
+    gRB = mix(0.31 + play * (uMid * 0.6 + uTreble * 0.45) * 0.075, 0.36, gPause);
 
-    float rA = 0.29 + energy * 0.075 + uBeat * play * 0.045;
-    float rB = mix(0.31 + play * (uMid * 0.6 + uTreble * 0.45) * 0.075, 0.36, pause);
+    float e = 0.0015;
+    float dA = shapeA(p);
+    float dB = shapeB(p);
+    gFlatSpec = 1.0;
+    float fA = shapeA(p);
+    float fB = shapeB(p);
+    vec2 gA = gradOf(fA, shapeA(p + vec2(e, 0.0)), shapeA(p + vec2(0.0, e)));
+    vec2 gB = gradOf(fB, shapeB(p + vec2(e, 0.0)), shapeB(p + vec2(0.0, e)));
+    gFlatSpec = 0.0;
 
-    float dBlobA = sdBlob(p - cA, rA, wob, 0.0);
-    float dTri = sdTriangleRight(p - cA - vec2(0.05, 0.0), 0.28);
-    float dA = mix(dBlobA, dTri, pause);
-    float dB = sdBlob(p - cB, rB, wob, 2.1);
+    // Pixel-exact edges at any resolution.
+    float aaA = max(fwidth(dA), 1e-4);
+    float aaB = max(fwidth(dB), 1e-4);
+    float inA = 1.0 - smoothstep(-aaA, aaA, dA);
+    float inB = 1.0 - smoothstep(-aaB, aaB, dB);
 
-    float aa = 0.006;
-    float inA = 1.0 - smoothstep(-aa, aa, dA);
-    float inB = 1.0 - smoothstep(-aa, aa, dB);
+    vec3 baseA = mix(uPrimary, uHighlight, 0.14 * uHighlightIntensity + uBeat * 0.2);
+    vec3 baseB = mix(uSecondary, uAccent, 0.2 * uTreble + 0.15);
+    vec3 colA = shadeDome(dA, gA, 0.17, baseA);
+    vec3 colB = shadeDome(dB, gB, 0.17, baseB);
 
-    vec3 colA = mix(uPrimary, uHighlight, 0.14 * uHighlightIntensity + uBeat * 0.2);
-    vec3 colB = mix(uSecondary, uAccent, 0.2 * uTreble + 0.15);
-    vec3 overlapCol = mix(uAccent, uHighlight, 0.35);
+    // B floats in front of A and casts a soft shadow onto it (light from the upper left).
+    float dShadow = shapeB(p - vec2(0.035, -0.04));
+    float shadow = (1.0 - smoothstep(-0.03, 0.06, dShadow)) * 0.5;
+    colA *= 1.0 - shadow;
 
-    vec3 col = colA * inA * (1.0 - inB)
-      + colB * inB * (1.0 - inA)
-      + overlapCol * inA * inB;
+    vec3 col = mix(colA, colB, inB * 0.9);
     float alpha = max(inA, inB);
 
-    // Edge outline separation & beat pulse halo
+    // Thin outline separation (contrast protection) and the beat halo.
     float minD = min(dA, dB);
-    float edgeStroke = (1.0 - smoothstep(0.0, 0.014, abs(minD))) * (0.25 + uContrastStrength * 0.55);
-    col = mix(col, uOutline, edgeStroke * 0.55);
-    alpha = max(alpha, edgeStroke * 0.65);
+    float aaM = max(fwidth(minD), 1e-4);
+    float edgeStroke = (1.0 - smoothstep(0.0, aaM * 1.6, abs(minD))) * (0.2 + uContrastStrength * 0.4);
+    col = mix(col, uOutline, edgeStroke * 0.4);
 
     float halo = exp(-max(minD, 0.0) * 26.0) * (0.1 + uBeat * play * 0.42 + uTransient * play * 0.2);
-    col += mix(uGlowColor, uHighlight, 0.25) * halo;
+    col += mix(uGlowColor, uHighlight, 0.25) * halo * (1.0 - alpha);
     alpha = max(alpha, halo * 0.85);
 
     gl_FragColor = vec4(min(col, vec3(1.0)), clamp(alpha, 0.0, 0.98));
@@ -542,21 +706,36 @@ export const SILK_WAVE_FRAGMENT_SHADER = /* glsl */ `
     float coverage = 0.0;
     vec3 haloSum = vec3(0.0);
 
+    // Dune lighting: key light from the upper left, viewer straight on.
+    vec3 Ls = normalize(vec3(-0.35, 0.85, 0.45));
+    vec3 Hs = normalize(Ls + vec3(0.0, 0.0, 1.0));
+    float aa = max(fwidth(y), 0.0006);
+
     for (int i = 0; i < 5; i++) {
       float k = float(i);
       float h = duneHeight(x, k, drive);
+      float slope = (duneHeight(x + 0.01, k, drive) - h) / 0.01;
       vec3 hue = vividHue(k * 0.2 + uFlow * 0.018 + uv.x * 0.06);
       hue = mix(hue, paletteStop(k), 0.15);
       hs[i] = h;
       hues[i] = hue;
 
-      // Back dunes (higher k) are softer, front dunes crisp — cheap depth cue.
-      float soft = 0.008 + k * 0.004;
+      // Crisp silhouettes at any resolution; back dunes (higher k) a touch softer for depth.
+      float soft = aa * (1.0 + k * 0.6);
       float body = smoothstep(h + soft, h - soft, y);
+
+      // A rounded hill seen from the front: the crest faces the light, the face below turns
+      // to the viewer and the flanks lean with the slope.
+      float dn = clamp((h - y) / 0.14, 0.0, 1.0);
+      vec3 N = normalize(vec3(-slope * 0.45 * (1.0 - dn), (1.0 - dn) * 1.15, 0.35 + dn));
+      float diff = clamp(dot(N, Ls), 0.0, 1.0);
+      float spec = pow(max(dot(N, Hs), 0.0), 34.0);
 
       // Saturated just under the crest, paler toward the floor (volume shading).
       float depth = clamp((h - y) / max(h, 0.05), 0.0, 1.0);
-      light += mix(hue, vec3(0.5), depth * 0.12) * body * (1.0 - k * 0.06);
+      vec3 shaded = mix(hue, vec3(0.5), depth * 0.12) * (0.42 + 0.78 * diff)
+        + vec3(spec) * (0.1 + uHighlightIntensity * 0.14);
+      light += shaded * body * (1.0 - k * 0.06);
       coverage += body;
 
       float above = max(y - h, 0.0);
@@ -570,7 +749,7 @@ export const SILK_WAVE_FRAGMENT_SHADER = /* glsl */ `
     // Pass 2: thin coloured rims, hidden where a dune in front already covers the crest.
     vec3 rimCol = vec3(0.0);
     float rimAmt = 0.0;
-    float rimWidth = 0.004 + uHighlightIntensity * 0.0035;
+    float rimWidth = max(0.0025 + uHighlightIntensity * 0.0025, aa * 1.2);
     for (int i = 0; i < 5; i++) {
       float d = (y - hs[i]) / rimWidth;
       float rim = exp(-d * d);

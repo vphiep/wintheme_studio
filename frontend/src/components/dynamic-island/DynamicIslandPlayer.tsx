@@ -1,10 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ChevronUp,
   Disc3,
   Film,
-  Heart,
   Layers,
   LayoutGrid,
   LayoutTemplate,
@@ -38,7 +37,7 @@ import { MediaTimelineBar } from './MediaTimelineBar';
 import { type NotchHubPage } from './notch/NotchChrome';
 import { NotchMediaView } from './notch/NotchMediaView';
 import { RadialMediaStudioView } from './RadialMediaStudioView';
-import { PinMediaButton } from './activity/PinnedMediaControls';
+import { MusicControlRow } from './MusicControlRow';
 import type { IslandPinnedMediaSettings } from '../../types/liquidGlass';
 import { MarqueeText } from './MarqueeText';
 
@@ -473,6 +472,10 @@ export function DynamicIslandPlayer({
         onSelectNotchPage={onSelectNotchPage}
         onCollapse={onCollapse}
         onActivity={onActivity}
+        liked={liked}
+        onToggleLike={onToggleLike}
+        pinnedMedia={pinnedMedia}
+        onChangePinnedMedia={onChangePinnedMedia}
       />
     );
   }
@@ -499,6 +502,8 @@ export function DynamicIslandPlayer({
         onToggleQuickSettings={onToggleQuickSettings}
         onCollapse={onCollapse}
         onActivity={onActivity}
+        pinnedMedia={pinnedMedia}
+        onChangePinnedMedia={onChangePinnedMedia}
       />
     );
   }
@@ -515,6 +520,8 @@ export function DynamicIslandPlayer({
     return (
       <NotchMediaView
         state={state}
+        liked={liked}
+        onToggleLike={onToggleLike}
         classification={classification}
         lighting={lighting}
         spectrum={spectrum}
@@ -613,107 +620,21 @@ export function DynamicIslandPlayer({
           onActivity={onActivity}
         />
 
-        {/* BOTTOM: Visualizer Indicator + Transport Controls + Favorite */}
-        <div className="relative z-10 flex items-center justify-between gap-3">
-          <div className="flex w-20 items-center gap-1.5">
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{
-                backgroundColor: vizActive ? activeColor : 'rgba(148,163,184,0.55)',
-                boxShadow: vizActive ? `0 0 ${6 + rms * 10}px ${activeColor}` : undefined,
-              }}
-            />
-            <span style={TYPOGRAPHY_TOKENS.caption} className="truncate capitalize opacity-75">
-              {lighting.mode}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.1 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-              transition={controlSpring}
-              onClick={() => handleStepPlayback('previous')}
-                disabled={!canSkipPrev}
-                style={canSkipPrev ? undefined : UNSUPPORTED_CONTROL}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={t('media:controls.previous')}
-              className="rounded-full p-1.5 opacity-85 hover:bg-white/15 hover:opacity-100"
-            >
-              <SkipBack className="h-4 w-4" />
-            </motion.button>
-
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.07 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.92 }}
-              transition={controlSpring}
-              onClick={() => handleStepPlayback('toggle')}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={
-                state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')
-              }
-              style={{
-                background:
-                  'linear-gradient(155deg, rgba(255,255,255,0.94) 0%, rgba(236,242,252,0.86) 100%)',
-                boxShadow:
-                  'inset 0 1px 0 rgba(255,255,255,0.95), 0 4px 12px rgba(15,23,42,0.18)',
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-slate-900 backdrop-blur-md"
-            >
-              {state.media.is_playing ? (
-                <Pause className="h-4 w-4 fill-current" />
-              ) : (
-                <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-              )}
-            </motion.button>
-
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.1 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-              transition={controlSpring}
-              onClick={() => handleStepPlayback('next')}
-                disabled={!canSkipNext}
-                style={canSkipNext ? undefined : UNSUPPORTED_CONTROL}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={t('media:controls.next')}
-              className="rounded-full p-1.5 opacity-85 hover:bg-white/15 hover:opacity-100"
-            >
-              <SkipForward className="h-4 w-4" />
-            </motion.button>
-          </div>
-
-          <div className="flex w-20 items-center justify-end gap-1">
-            {pinnedMedia && onChangePinnedMedia && (
-              <PinMediaButton
-                media={state.media}
-                settings={pinnedMedia}
-                onChange={onChangePinnedMedia}
-                onActivity={onActivity}
-              />
-            )}
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.12 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.85 }}
-              transition={controlSpring}
-              onClick={() => {
-                onActivity();
-                onToggleLike();
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={t('media:controls.favorite')}
-              className={`rounded-full p-2 transition-colors ${
-                liked
-                  ? 'bg-rose-400/20 text-rose-300'
-                  : 'bg-white/10 opacity-80 hover:bg-white/20 hover:opacity-100'
-              }`}
-            >
-              <Heart className={`h-4 w-4 ${liked ? 'fill-rose-400 text-rose-400' : ''}`} />
-            </motion.button>
-          </div>
+        {/* BOTTOM: the shared music control row (same slots in every music view) */}
+        <div className="relative z-10">
+          <MusicControlRow
+            media={state.media}
+            liked={liked}
+            onToggleLike={onToggleLike}
+            onStep={handleStepPlayback}
+            onActivity={onActivity}
+            canSkipPrev={canSkipPrev}
+            canSkipNext={canSkipNext}
+            pinnedMedia={pinnedMedia}
+            onChangePinnedMedia={onChangePinnedMedia}
+            size="md"
+            justify="center"
+          />
         </div>
       </div>
     );
@@ -732,48 +653,6 @@ export function DynamicIslandPlayer({
         <Disc3 className={`${iconClass} opacity-90`} />
       </div>
     );
-
-  const bigTransport = (size: 'md' | 'lg') => {
-    const icon = size === 'lg' ? 'h-7 w-7' : 'h-6 w-6';
-    const btn = (
-      action: 'previous' | 'toggle' | 'next',
-      label: string,
-      node: ReactNode
-    ) => (
-      <motion.button
-        type="button"
-        whileHover={reducedMotion ? undefined : { scale: 1.1 }}
-        whileTap={reducedMotion ? undefined : { scale: 0.88 }}
-        transition={controlSpring}
-        onClick={(e) => {
-          e.stopPropagation();
-          handleStepPlayback(action);
-        }}
-        disabled={!supports(action)}
-        style={supports(action) ? undefined : UNSUPPORTED_CONTROL}
-        onPointerDown={(e) => e.stopPropagation()}
-        aria-label={label}
-        className="rounded-full p-1 text-white opacity-95 hover:opacity-100"
-      >
-        {node}
-      </motion.button>
-    );
-    return (
-      <div className={`flex items-center justify-center ${size === 'lg' ? 'gap-9' : 'gap-7'}`}>
-        {btn('previous', t('media:controls.previous'), <SkipBack className={`${icon} fill-current`} />)}
-        {btn(
-          'toggle',
-          state.media.is_playing ? t('media:controls.pause') : t('media:controls.play'),
-          state.media.is_playing ? (
-            <Pause className={`${icon} fill-current`} />
-          ) : (
-            <Play className={`${icon} translate-x-[1px] fill-current`} />
-          )
-        )}
-        {btn('next', t('media:controls.next'), <SkipForward className={`${icon} fill-current`} />)}
-      </div>
-    );
-  };
 
   // =========================================================================
   // 1C. MUSIC LYRICS CARD — dark glass card, big transport, synced lyrics (LRCLIB)
@@ -821,7 +700,21 @@ export function DynamicIslandPlayer({
             <p className="mt-0.5 truncate text-[12px] font-medium" style={{ color: activeColor }}>
               {displayArtist}
             </p>
-            <div className="mt-2.5">{bigTransport('md')}</div>
+            <div className="mt-2.5">
+              <MusicControlRow
+                media={state.media}
+                liked={liked}
+                onToggleLike={onToggleLike}
+                onStep={handleStepPlayback}
+                onActivity={onActivity}
+                canSkipPrev={canSkipPrev}
+                canSkipNext={canSkipNext}
+                pinnedMedia={pinnedMedia}
+                onChangePinnedMedia={onChangePinnedMedia}
+                size="sm"
+                justify="center"
+              />
+            </div>
           </div>
         </div>
 
@@ -936,87 +829,20 @@ export function DynamicIslandPlayer({
             onActivity={onActivity}
           />
 
-          <div className="flex items-center justify-between pt-0.5">
-            {pinnedMedia && onChangePinnedMedia ? (
-              <PinMediaButton
-                media={state.media}
-                settings={pinnedMedia}
-                onChange={onChangePinnedMedia}
-                onActivity={onActivity}
-                className="flex h-7 w-7 items-center justify-center [&>button]:p-1.5"
-              />
-            ) : (
-              <div className="w-7" />
-            )}
-            <div className="flex items-center justify-center gap-5">
-              <motion.button
-                type="button"
-                whileHover={reducedMotion ? undefined : { scale: 1.12 }}
-                whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-                transition={controlSpring}
-                onClick={() => handleStepPlayback('previous')}
-                disabled={!canSkipPrev}
-                style={canSkipPrev ? undefined : UNSUPPORTED_CONTROL}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('media:controls.previous')}
-                className="rounded-full p-1.5 opacity-90 transition hover:bg-white/15 hover:opacity-100"
-              >
-                <SkipBack className="h-4 w-4 fill-current" />
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileHover={reducedMotion ? undefined : { scale: 1.08 }}
-                whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-                transition={controlSpring}
-                onClick={() => handleStepPlayback('toggle')}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={
-                  state.media.is_playing
-                    ? t('media:controls.pause')
-                    : t('media:controls.play')
-                }
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 backdrop-blur-md transition hover:bg-white/25"
-              >
-                {state.media.is_playing ? (
-                  <Pause className="h-4 w-4 fill-current" />
-                ) : (
-                  <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-                )}
-              </motion.button>
-
-              <motion.button
-                type="button"
-                whileHover={reducedMotion ? undefined : { scale: 1.12 }}
-                whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-                transition={controlSpring}
-                onClick={() => handleStepPlayback('next')}
-                disabled={!canSkipNext}
-                style={canSkipNext ? undefined : UNSUPPORTED_CONTROL}
-                onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('media:controls.next')}
-                className="rounded-full p-1.5 opacity-90 transition hover:bg-white/15 hover:opacity-100"
-              >
-                <SkipForward className="h-4 w-4 fill-current" />
-              </motion.button>
-            </div>
-
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.12 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.85 }}
-              transition={controlSpring}
-              onClick={() => {
-                onActivity();
-                onToggleLike();
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={t('media:controls.favorite')}
-              className="flex h-7 w-7 items-center justify-center rounded-full opacity-80 transition hover:bg-white/15 hover:opacity-100"
-            >
-              <Heart className={`h-3.5 w-3.5 ${liked ? 'fill-rose-400 text-rose-400' : ''}`} />
-            </motion.button>
-          </div>
+          <MusicControlRow
+            media={state.media}
+            liked={liked}
+            onToggleLike={onToggleLike}
+            onStep={handleStepPlayback}
+            onActivity={onActivity}
+            canSkipPrev={canSkipPrev}
+            canSkipNext={canSkipNext}
+            pinnedMedia={pinnedMedia}
+            onChangePinnedMedia={onChangePinnedMedia}
+            size="sm"
+            justify="center"
+            className="pt-0.5"
+          />
         </div>
       </div>
     );

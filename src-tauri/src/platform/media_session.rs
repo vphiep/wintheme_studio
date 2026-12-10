@@ -13,6 +13,36 @@ static PROCESS_EPOCH: OnceLock<Instant> = OnceLock::new();
 
 const BROWSER_CTX_STALE_MS: f64 = 14_000.0;
 
+
+/// Longest a media-session (GSMTC) call may block its caller. WinRT `join()` waits forever, and a
+/// browser's session can stop answering while it changes state (page load, video fullscreen): the
+/// shared watcher thread then froze the island's fullscreen show/hide with it.
+#[cfg(target_os = "windows")]
+const GSMTC_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// `join()` with [`GSMTC_CALL_TIMEOUT`]: on timeout the operation is cancelled and an error
+/// returned, so callers fall back exactly as they do for a failed call.
+#[cfg(target_os = "windows")]
+fn join_timeout<T: windows::core::RuntimeType + 'static>(
+    op: &windows_future::IAsyncOperation<T>,
+) -> windows::core::Result<T> {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+    op.when(move |_| {
+        let _ = tx.try_send(());
+    })?;
+    match rx.recv_timeout(GSMTC_CALL_TIMEOUT) {
+        Ok(()) => op.GetResults(),
+        Err(_) => {
+            let _ = op.Cancel();
+            tracing::warn!(
+                "media session call did not answer within {} ms; skipped",
+                GSMTC_CALL_TIMEOUT.as_millis()
+            );
+            Err(windows::Win32::Foundation::E_ABORT.into())
+        }
+    }
+}
+
 pub fn monotonic_now_ms() -> f64 {
     let origin = PROCESS_EPOCH.get_or_init(Instant::now);
     origin.elapsed().as_secs_f64() * 1000.0
@@ -240,7 +270,7 @@ impl MediaSessionPlatform {
         };
 
         let mgr = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-            .and_then(|op| op.join())
+            .and_then(|op| join_timeout(&op))
             .ok()?;
 
         let selected_pref = get_selected_session_id();
@@ -264,7 +294,7 @@ impl MediaSessionPlatform {
                 let Ok(session) = sessions.GetAt(idx) else {
                     continue;
                 };
-                let Ok(props) = session.TryGetMediaPropertiesAsync().and_then(|op| op.join()) else {
+                let Ok(props) = session.TryGetMediaPropertiesAsync().and_then(|op| join_timeout(&op)) else {
                     continue;
                 };
                 let title = props.Title().map(|h| h.to_string()).unwrap_or_default();
@@ -391,7 +421,7 @@ impl MediaSessionPlatform {
             };
         };
 
-        let props = match session.TryGetMediaPropertiesAsync().and_then(|op| op.join()) {
+        let props = match session.TryGetMediaPropertiesAsync().and_then(|op| join_timeout(&op)) {
             Ok(p) => p,
             Err(_) => {
                 return MediaSessionInfo {
@@ -485,14 +515,14 @@ impl MediaSessionPlatform {
                         .Thumbnail()
                         .ok()
                         .and_then(|thumb_ref: IRandomAccessStreamReference| {
-                            let stream = thumb_ref.OpenReadAsync().ok()?.join().ok()?;
+                            let stream = join_timeout(&thumb_ref.OpenReadAsync().ok()?).ok()?;
                             let size = stream.Size().ok()? as u32;
                             if size == 0 || size > 2_000_000 {
                                 return None;
                             }
                             let input = stream.GetInputStreamAt(0).ok()?;
                             let reader = DataReader::CreateDataReader(&input).ok()?;
-                            reader.LoadAsync(size).ok()?.join().ok()?;
+                            join_timeout(&reader.LoadAsync(size).ok()?).ok()?;
                             let mut bytes = vec![0u8; size as usize];
                             reader.ReadBytes(&mut bytes).ok()?;
                             let b64 = encode_base64(&bytes);
@@ -614,7 +644,7 @@ impl MediaSessionPlatform {
         let requested_ticks = start_ticks + (clamped_s * 10_000_000.0).round() as i64;
         let ok = session
             .TryChangePlaybackPositionAsync(requested_ticks)
-            .and_then(|op| op.join())
+            .and_then(|op| join_timeout(&op))
             .unwrap_or(false);
         if ok {
             Some(clamped_s)
@@ -635,23 +665,23 @@ impl MediaSessionPlatform {
         };
 
         match action {
-            "play" => session.TryPlayAsync().and_then(|op| op.join()).unwrap_or(false),
-            "pause" => session.TryPauseAsync().and_then(|op| op.join()).unwrap_or(false),
+            "play" => session.TryPlayAsync().and_then(|op| join_timeout(&op)).unwrap_or(false),
+            "pause" => session.TryPauseAsync().and_then(|op| join_timeout(&op)).unwrap_or(false),
             "toggle" => session
                 .TryTogglePlayPauseAsync()
-                .and_then(|op| op.join())
+                .and_then(|op| join_timeout(&op))
                 .unwrap_or(false),
             "next" => session
                 .TrySkipNextAsync()
-                .and_then(|op| op.join())
+                .and_then(|op| join_timeout(&op))
                 .unwrap_or(false),
             "previous" => session
                 .TrySkipPreviousAsync()
-                .and_then(|op| op.join())
+                .and_then(|op| join_timeout(&op))
                 .unwrap_or(false),
             "shuffle_on" | "shuffle_off" => session
                 .TryChangeShuffleActiveAsync(action == "shuffle_on")
-                .and_then(|op| op.join())
+                .and_then(|op| join_timeout(&op))
                 .unwrap_or(false),
             "repeat_none" | "repeat_track" | "repeat_list" => {
                 use windows::Media::MediaPlaybackAutoRepeatMode;
@@ -662,7 +692,7 @@ impl MediaSessionPlatform {
                 };
                 session
                     .TryChangeAutoRepeatModeAsync(mode)
-                    .and_then(|op| op.join())
+                    .and_then(|op| join_timeout(&op))
                     .unwrap_or(false)
             }
             _ => false,

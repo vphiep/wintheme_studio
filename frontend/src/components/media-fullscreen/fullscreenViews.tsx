@@ -3,13 +3,12 @@ import { motion } from 'framer-motion';
 import {
   CircleDot,
   Disc3,
-  FastForward,
   Headphones,
   Heart,
   Minus,
   Plus,
-  Rewind,
   Image as ImageIcon,
+  Layers,
   Music2,
   Pause,
   Play,
@@ -31,11 +30,20 @@ import { getLatestSpectrum, subscribeSpectrum } from '../../media/spectrumBus';
 import { I18nEngine, useI18n } from '../../localization';
 import { useLikedTrack } from '../../media/useLikedTrack';
 import { useMediaTimeline } from '../../media/useMediaTimeline';
-import { LyricsPanel } from '../dynamic-island/LyricsPanel';
+import { FullscreenLyrics } from './FullscreenLyrics';
+import { GlassCardView } from './GlassCardView';
+import { useGlassSkin } from './fullscreenTheme';
 import { MediaTimelineBar } from '../dynamic-island/MediaTimelineBar';
 
 /** Same presentations as the island's music views (Behavior → Default Music Presentation). */
-export type FullscreenView = 'compact_bar' | 'lyrics_card' | 'radial_studio' | 'vinyl_deck' | 'artwork_hero';
+export type FullscreenView =
+  | 'compact_bar'
+  | 'lyrics_card'
+  | 'radial_studio'
+  | 'vinyl_deck'
+  | 'artwork_hero'
+  /** Fullscreen only: one wide Liquid Glass card over the artwork. */
+  | 'glass_card';
 
 export const FULLSCREEN_VIEWS: { id: FullscreenView; icon: LucideIcon }[] = [
   { id: 'compact_bar', icon: RectangleHorizontal },
@@ -43,7 +51,11 @@ export const FULLSCREEN_VIEWS: { id: FullscreenView; icon: LucideIcon }[] = [
   { id: 'radial_studio', icon: CircleDot },
   { id: 'vinyl_deck', icon: Disc3 },
   { id: 'artwork_hero', icon: ImageIcon },
+  { id: 'glass_card', icon: Layers },
 ];
+
+/** Views that place the lyrics themselves (no lyrics column opened beside them). */
+export const OWN_LYRICS_VIEWS: FullscreenView[] = ['lyrics_card', 'vinyl_deck', 'glass_card'];
 
 export const isFullscreenView = (v: unknown): v is FullscreenView =>
   FULLSCREEN_VIEWS.some((x) => x.id === v);
@@ -68,8 +80,21 @@ export interface PlayerControls {
   onActivity: () => void;
 }
 
+/** Player-level state and actions some views put on screen themselves. */
+export interface FullscreenChrome {
+  /** Liquid Glass theme: content sits on glass panels. */
+  glass: boolean;
+  sourceName: string;
+  /** Opens the player's settings sheet (theme, background, lighting). */
+  onOpenSettings: () => void;
+  onToggleLyrics: () => void;
+  onNextView: () => void;
+  onClose: () => void;
+}
+
 interface ViewProps {
   view: FullscreenView;
+  chrome: FullscreenChrome;
   c: PlayerControls;
   lyrics: SyncedLyricsState;
   /** Lyrics column open beside the view (not used by the lyrics card, which is all lyrics). */
@@ -258,15 +283,23 @@ export function VolumeRow({ c, className = '' }: { c: PlayerControls; className?
   );
 }
 
-const lyricsMask: CSSProperties = {
-  maskImage: 'linear-gradient(180deg, transparent 0%, #000 14%, #000 86%, transparent 100%)',
-  WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 14%, #000 86%, transparent 100%)',
-};
-
-export function LyricsColumn({ lyrics, accent, align = 'left' }: { lyrics: SyncedLyricsState; accent: Rgb; align?: 'left' | 'center' }) {
+/** Lyrics beside or instead of the player: active line large and centred, no backdrop. */
+export function LyricsColumn({
+  lyrics,
+  accent,
+  align = 'left',
+  scale = 'lg',
+  reducedMotion = false,
+}: {
+  lyrics: SyncedLyricsState;
+  accent: Rgb;
+  align?: 'left' | 'center';
+  scale?: 'lg' | 'xl';
+  reducedMotion?: boolean;
+}) {
   return (
-    <div className="h-full min-h-0" style={lyricsMask}>
-      <LyricsPanel state={lyrics} accentHex={rgba(accent, 1)} align={align} size="lg" />
+    <div className="h-full min-h-0">
+      <FullscreenLyrics state={lyrics} accentHex={toHex(accent)} align={align} scale={scale} reducedMotion={reducedMotion} />
     </div>
   );
 }
@@ -293,20 +326,24 @@ export function FullscreenViewBody(props: ViewProps) {
       return <RadialStudioView {...props} />;
     case 'vinyl_deck':
       return <VinylDeckView {...props} />;
+    case 'glass_card':
+      return <GlassCardView {...props} />;
     default:
       return <ArtworkHeroView {...props} />;
   }
 }
 
 /** Big artwork, title, controls; the classic now-playing screen. */
-function ArtworkHeroView({ c, split, reducedMotion }: ViewProps) {
+function ArtworkHeroView({ c, split, reducedMotion, chrome }: ViewProps) {
+  const panel = useGlassSkin('panel', chrome.glass);
   const art = (
     <motion.div
       initial={reducedMotion ? false : { scale: 0.86, y: 24, opacity: 0 }}
       animate={{ scale: c.media.is_playing ? 1 : 0.95, y: 0, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 240, damping: 28 }}
       className={split ? '' : 'mx-auto'}
-      style={{ width: 'min(42vh, 100%)' }}
+      // The glass panel adds padding: a smaller cover keeps the column clear of the header and dock.
+      style={{ width: panel ? 'min(33vh, 100%)' : 'min(42vh, 100%)' }}
     >
       <Artwork
         media={c.media}
@@ -316,29 +353,38 @@ function ArtworkHeroView({ c, split, reducedMotion }: ViewProps) {
     </motion.div>
   );
   return (
-    <section className={`flex w-full flex-col ${split ? 'max-w-[500px]' : 'max-w-[560px] items-stretch'}`}>
+    <section
+      className={`relative flex w-full flex-col ${split ? 'max-w-[500px]' : 'max-w-[560px] items-stretch'} ${
+        panel ? 'p-[clamp(22px,2.4vw,36px)]' : ''
+      }`}
+      style={panel?.style}
+    >
+      {panel?.layers}
       {art}
-      <div className="mt-[4vh]">
+      <div className={panel ? 'mt-[2.6vh]' : 'mt-[4vh]'}>
         <TitleBlock media={c.media} align={split ? 'left' : 'center'} />
       </div>
-      <Timeline c={c} className="mt-[3vh]" />
-      <Transport c={c} spread={split} className="mt-[2.4vh]" />
-      <VolumeRow c={c} className={`mt-[2.6vh] ${split ? '' : 'mx-auto w-full max-w-[320px]'}`} />
+      <Timeline c={c} className={panel ? 'mt-[2vh]' : 'mt-[3vh]'} />
+      <Transport c={c} spread={split} className={panel ? 'mt-[1.6vh]' : 'mt-[2.4vh]'} />
+      <VolumeRow c={c} className={`${panel ? 'mt-[1.6vh]' : 'mt-[2.6vh]'} ${split ? '' : 'mx-auto w-full max-w-[320px]'}`} />
     </section>
   );
 }
 
 /** The island's compact bar, blown up into one wide glass card. */
-function CompactBarView({ c, split, reducedMotion }: ViewProps) {
+function CompactBarView({ c, split, reducedMotion, chrome }: ViewProps) {
+  const panel = useGlassSkin('panel', chrome.glass);
   return (
     <motion.section
-      initial={reducedMotion ? false : { opacity: 0, y: 30, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
+      initial={reducedMotion ? false : { opacity: 0, y: 30 }}
+      animate={{ opacity: 1, y: 0 }}
       transition={{ type: 'spring', stiffness: 220, damping: 26 }}
-      className={`flex w-full items-center gap-[clamp(20px,2.4vw,40px)] rounded-[36px] border border-white/12 bg-white/[0.07] p-[clamp(20px,2.4vw,36px)] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.7)] backdrop-blur-2xl ${
-        split ? 'max-w-[640px] flex-col items-stretch' : 'max-w-[1040px]'
-      }`}
+      className={`relative flex w-full items-center gap-[clamp(20px,2.4vw,40px)] p-[clamp(20px,2.4vw,36px)] ${
+        panel ? '' : 'rounded-[36px] border border-white/12 bg-white/[0.07] shadow-[0_40px_120px_-30px_rgba(0,0,0,0.7)] backdrop-blur-2xl'
+      } ${split ? 'max-w-[640px] flex-col items-stretch' : 'max-w-[1040px]'}`}
+      style={panel?.style}
     >
+      {panel?.layers}
       <Artwork
         media={c.media}
         rounded="rounded-[22px]"
@@ -358,7 +404,8 @@ function CompactBarView({ c, split, reducedMotion }: ViewProps) {
 }
 
 /** Lyrics first: they own the screen, the track sits small above and the controls below. */
-function LyricsCardView({ c, lyrics, reducedMotion }: ViewProps) {
+function LyricsCardView({ c, lyrics, reducedMotion, chrome }: ViewProps) {
+  const bar = useGlassSkin('dock', chrome.glass);
   return (
     <section className="flex h-full w-full max-w-[1100px] flex-col">
       <motion.div
@@ -376,9 +423,13 @@ function LyricsCardView({ c, lyrics, reducedMotion }: ViewProps) {
         transition={{ duration: 0.6, delay: 0.1 }}
         className="my-[3vh] min-h-0 flex-1"
       >
-        <LyricsColumn lyrics={lyrics} accent={c.accent} align="center" />
+        <LyricsColumn lyrics={lyrics} accent={c.accent} align="center" scale="xl" reducedMotion={reducedMotion} />
       </motion.div>
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-8">
+      <div
+        className={`relative grid grid-cols-[1fr_auto_1fr] items-center gap-8 ${bar ? 'px-7 py-4' : ''}`}
+        style={bar?.style}
+      >
+        {bar?.layers}
         <Timeline c={c} />
         <Transport c={c} size="md" />
         <VolumeRow c={c} />
@@ -388,7 +439,8 @@ function LyricsCardView({ c, lyrics, reducedMotion }: ViewProps) {
 }
 
 /** Circular artwork inside a ring of audio-reactive rays (the island's Radial Studio). */
-function RadialStudioView({ c, split, reducedMotion }: ViewProps) {
+function RadialStudioView({ c, split, reducedMotion, chrome }: ViewProps) {
+  const panel = useGlassSkin('panel', chrome.glass);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playingRef = useRef(c.media.is_playing);
   playingRef.current = c.media.is_playing;
@@ -446,9 +498,16 @@ function RadialStudioView({ c, split, reducedMotion }: ViewProps) {
     };
   }, []);
 
-  const dial = split ? 'min(44vh, 440px)' : 'min(56vh, 600px)';
+  // Sized so dial + title + seek + transport + volume fit between the header and the dock.
+  const dial = split ? 'min(38vh, 400px)' : panel ? 'min(40vh, 460px)' : 'min(46vh, 540px)';
   return (
-    <section className={`flex w-full flex-col items-center ${split ? 'max-w-[520px]' : 'max-w-[640px]'}`}>
+    <section
+      className={`relative flex w-full flex-col items-center ${split ? 'max-w-[520px]' : 'max-w-[640px]'} ${
+        panel ? 'px-[clamp(22px,2.4vw,36px)] pb-[clamp(20px,2.2vw,32px)] pt-2' : ''
+      }`}
+      style={panel?.style}
+    >
+      {panel?.layers}
       <motion.div
         data-fs-radial
         initial={reducedMotion ? false : { scale: 0.8, opacity: 0 }}
@@ -472,6 +531,7 @@ function RadialStudioView({ c, split, reducedMotion }: ViewProps) {
       </div>
       <Timeline c={c} className="mt-[2.4vh] w-full" />
       <Transport c={c} className="mt-[2vh]" />
+      <VolumeRow c={c} className="mx-auto mt-[2.2vh] w-full max-w-[320px]" />
     </section>
   );
 }
@@ -491,18 +551,17 @@ function useViewport() {
  * arc hugging it, centred track info + transport, and a utility column + vertical volume fader
  * on the right. With lyrics on, they take the centre and the track info folds into a header.
  */
-function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion }: ViewProps) {
+function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion, chrome }: ViewProps) {
+  const bar = useGlassSkin('dock', chrome.glass);
   const { t } = useI18n();
   const { w, h } = useViewport();
   const m = c.media;
   const { liked, toggleLiked } = useLikedTrack(m);
-  const accent = rgba(c.accent, 1);
   const discR = Math.round(Math.min(h * 0.44, w * 0.32));
   const cx = Math.round(w * 0.015);
   const cy = Math.round(h / 2);
   const arcR = discR + 34;
   const centreLeft = cx + arcR + 72;
-  const repeatOn = m.repeat_mode === 'list' || m.repeat_mode === 'track';
 
   return (
     <section data-fs-vinyl-deck className="absolute inset-0 text-white">
@@ -510,7 +569,9 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion }: ViewProps) {
         aria-hidden
         className="pointer-events-none absolute inset-0"
         style={{
-          background: `linear-gradient(100deg, rgba(3,6,14,0.82) 0%, ${rgba(c.accent.map((v) => Math.round(v * 0.24)) as Rgb, 0.8)} 48%, rgba(4,8,18,0.82) 100%)`,
+          // Light enough that the lighting around the record (and behind the lyrics) shows
+          // through; the darkest band sits under the text on the right only.
+          background: `linear-gradient(100deg, rgba(3,6,14,0.1) 0%, rgba(3,6,14,0.22) 26%, ${rgba(c.accent.map((v) => Math.round(v * 0.24)) as Rgb, 0.34)} 52%, rgba(4,8,18,0.5) 100%)`,
         }}
       />
 
@@ -575,7 +636,7 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion }: ViewProps) {
 
         {lyricsOpen && (
           <div data-fs-lyrics-panel className="min-h-0 w-full flex-1">
-            <LyricsColumn lyrics={lyrics} accent={c.accent} />
+            <LyricsColumn lyrics={lyrics} accent={c.accent} reducedMotion={reducedMotion} />
           </div>
         )}
 
@@ -596,62 +657,15 @@ function VinylDeckView({ c, lyrics, lyricsOpen, reducedMotion }: ViewProps) {
               {m.source_app_name}
             </span>
           </div>
-          <div className="flex items-center gap-2 rounded-[28px] bg-black/30 p-2 ring-1 ring-white/10">
-            <button
-              type="button"
-              data-fs-prev
-              onClick={() => c.onAction('previous')}
-              title={t('media:controls.previous')}
-              className="flex h-14 w-16 items-center justify-center rounded-[20px] text-white/90 transition hover:bg-white/10 active:scale-90"
-              style={m.can_skip_previous === false ? hidden : undefined}
-            >
-              <Rewind className="h-7 w-7 fill-current" />
-            </button>
-            <button
-              type="button"
-              data-fs-toggle
-              onClick={() => c.onAction('toggle')}
-              className="flex h-16 w-20 items-center justify-center rounded-[22px] text-slate-950 transition hover:brightness-110 active:scale-95"
-              style={{ background: accent, boxShadow: `0 10px 36px ${rgba(c.accent, 0.4)}` }}
-            >
-              {m.is_playing ? <Pause className="h-7 w-7 fill-current" /> : <Play className="ml-0.5 h-7 w-7 fill-current" />}
-            </button>
-            <button
-              type="button"
-              data-fs-next
-              onClick={() => c.onAction('next')}
-              title={t('media:controls.next')}
-              className="flex h-14 w-16 items-center justify-center rounded-[20px] text-white/90 transition hover:bg-white/10 active:scale-90"
-              style={m.can_skip_next === false ? hidden : undefined}
-            >
-              <FastForward className="h-7 w-7 fill-current" />
-            </button>
+          {/* The same transport row as every other view: shuffle · prev · play · next · repeat. */}
+          <div className={`relative ${bar ? 'px-6 py-3' : ''}`} style={bar?.style}>
+            {bar?.layers}
+            <Transport c={c} size={lyricsOpen ? 'md' : 'lg'} />
           </div>
         </div>
       </div>
 
-      {/* Right utility column + vertical fader */}
-      <div className="absolute inset-y-0 z-10 flex flex-col items-center justify-center gap-3" style={{ right: 120 }}>
-        <button
-          type="button"
-          aria-pressed={Boolean(m.shuffle_active)}
-          disabled={!m.can_shuffle}
-          onClick={c.onShuffle}
-          title={t('media:controls.shuffle')}
-          className={`${btn} h-11 w-11 disabled:opacity-30 ${m.shuffle_active ? 'bg-white/18' : 'text-white/60'}`}
-        >
-          <Shuffle className="h-5 w-5" />
-        </button>
-        <button
-          type="button"
-          aria-pressed={repeatOn}
-          disabled={!m.can_repeat}
-          onClick={c.onRepeat}
-          className={`${btn} h-11 w-11 disabled:opacity-30 ${repeatOn ? 'bg-white/18' : 'text-white/60'}`}
-        >
-          {m.repeat_mode === 'track' ? <Repeat1 className="h-5 w-5" /> : <Repeat className="h-5 w-5" />}
-        </button>
-      </div>
+      {/* Vertical volume fader */}
       <VolumeFader c={c} />
     </section>
   );

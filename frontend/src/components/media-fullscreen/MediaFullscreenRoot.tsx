@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, MicVocal, Minimize2, Music2, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MicVocal, Minimize2, Music2, Settings2 } from 'lucide-react';
 import { I18nProvider, useI18n } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import type {
@@ -20,12 +20,31 @@ import {
   FULLSCREEN_VIEWS,
   FullscreenViewBody,
   LyricsColumn,
+  OWN_LYRICS_VIEWS,
   isFullscreenView,
   rgba,
+  type FullscreenChrome,
   type FullscreenView,
   type PlayerControls,
   type Rgb,
 } from './fullscreenViews';
+import {
+  FULLSCREEN_THEMES,
+  FULLSCREEN_THEME_KEY,
+  readFullscreenTheme,
+  useGlassSkin,
+  type FullscreenTheme,
+} from './fullscreenTheme';
+import {
+  FULLSCREEN_BACKDROP_BLUR_KEY,
+  FULLSCREEN_BACKDROP_KEY,
+  backdropLook,
+  clampBackdropBlur,
+  parseBackdrop,
+  parseBackdropBlur,
+  type FullscreenBackdrop,
+} from './fullscreenBackdrop';
+import { FullscreenSettings } from './FullscreenSettings';
 
 /** "Pin full screen": the now-playing track over the whole monitor. Esc returns to the island. */
 export function MediaFullscreenRoot() {
@@ -128,6 +147,25 @@ function MediaFullscreen() {
     () => setLightingLevel((l) => LIGHTING_LEVELS[(LIGHTING_LEVELS.indexOf(l) + 1) % LIGHTING_LEVELS.length]),
     []
   );
+  const [theme, setTheme] = useState<FullscreenTheme>(readFullscreenTheme);
+  useEffect(() => {
+    window.localStorage.setItem(FULLSCREEN_THEME_KEY, theme);
+  }, [theme]);
+  const cycleTheme = useCallback(
+    () => setTheme((v) => FULLSCREEN_THEMES[(FULLSCREEN_THEMES.indexOf(v) + 1) % FULLSCREEN_THEMES.length]),
+    []
+  );
+  const [backdrop, setBackdrop] = useState<FullscreenBackdrop>(() =>
+    parseBackdrop(window.localStorage.getItem(FULLSCREEN_BACKDROP_KEY))
+  );
+  const [backdropBlur, setBackdropBlur] = useState<number>(() =>
+    parseBackdropBlur(window.localStorage.getItem(FULLSCREEN_BACKDROP_BLUR_KEY))
+  );
+  useEffect(() => {
+    window.localStorage.setItem(FULLSCREEN_BACKDROP_KEY, backdrop);
+    window.localStorage.setItem(FULLSCREEN_BACKDROP_BLUR_KEY, String(backdropBlur));
+  }, [backdrop, backdropBlur]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const idleTimer = useRef<number | null>(null);
   const volumeTimer = useRef<number | null>(null);
 
@@ -232,9 +270,15 @@ function MediaFullscreen() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       wake();
-      if (e.key === 'Escape' || e.key === 'F11') {
+      if (settingsOpen && e.key === 'Escape') {
+        // Esc closes the sheet first, the player on the next press.
+        e.preventDefault();
+        setSettingsOpen(false);
+      } else if (e.key === 'Escape' || e.key === 'F11') {
         e.preventDefault();
         close();
+      } else if (e.key === 's' || e.key === 'S' || e.key === ',') {
+        setSettingsOpen((v) => !v);
       } else if (e.key === 'm' || e.key === 'M' || e.key === ']') {
         stepView(1);
       } else if (e.key === '[') {
@@ -243,12 +287,14 @@ function MediaFullscreen() {
         setView(FULLSCREEN_VIEWS[Number(e.key) - 1].id);
       } else if (e.key === 'v' || e.key === 'V') {
         cycleLighting();
+      } else if (e.key === 't' || e.key === 'T') {
+        cycleTheme();
       } else if (!controls) {
         return;
       } else if (e.key === ' ' || e.key === 'k') {
         e.preventDefault();
         controls.onAction('toggle');
-      } else if (e.key === 'l' && activeView !== 'lyrics_card') {
+      } else if ((e.key === 'l' || e.key === 'L') && activeView !== 'lyrics_card') {
         setLyricsOpen((v) => !v);
       } else if (controls.media.can_seek && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         const m = controls.media;
@@ -262,15 +308,33 @@ function MediaFullscreen() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  const pillSkin = useGlassSkin('pill', theme === 'liquid_glass' || view === 'glass_card');
+  const dockSkin = useGlassSkin('dock', theme === 'liquid_glass' || view === 'glass_card');
+  // The sheet is a form: the chrome and cursor stay while it is open.
+  const chromeIdle = idle && !settingsOpen;
   const provider = media ? detectMediaProvider(media) : 'unknown';
   const sourceName =
     provider !== 'unknown' ? MEDIA_PROVIDER_LABEL[provider] : media?.source_app_name || MEDIA_PROVIDER_LABEL.unknown;
   const fullBleed = FULL_BLEED_VIEWS.includes(activeView);
-  const split = lyricsOpen && activeView !== 'lyrics_card' && !fullBleed;
+  const split = lyricsOpen && !OWN_LYRICS_VIEWS.includes(activeView);
+  const look = backdropLook(backdrop, backdropBlur, activeView === 'lyrics_card');
+  const chrome: FullscreenChrome = {
+    glass: theme === 'liquid_glass',
+    sourceName,
+    onOpenSettings: () => setSettingsOpen(true),
+    onToggleLyrics: () => setLyricsOpen((v) => !v),
+    onNextView: () => stepView(1),
+    onClose: close,
+  };
   const spring = reducedMotion ? { duration: 0.01 } : { type: 'spring' as const, stiffness: 240, damping: 30 };
-  const chromeFade = { opacity: idle ? 0 : 1, transition: { duration: idle ? 0.8 : 0.2 } };
+  const chromeFade = { opacity: chromeIdle ? 0 : 1, transition: { duration: chromeIdle ? 0.8 : 0.2 } };
   const pillBtn =
-    'flex h-10 items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium text-white/85 transition hover:bg-white/14 hover:text-white active:scale-95 disabled:opacity-30';
+    'relative flex h-10 items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium text-white/85 transition hover:bg-white/14 hover:text-white active:scale-95 disabled:opacity-30';
+  /** Header pill skin: Liquid Glass, or the classic tint passed in. */
+  const pill = (classicBg: string, active = false) => ({
+    className: `${pillBtn} ${pillSkin ? (active ? 'ring-1 ring-white/35 text-white' : '') : classicBg}`,
+    style: pillSkin?.style,
+  });
 
   return (
     <motion.div
@@ -282,7 +346,7 @@ function MediaFullscreen() {
       animate={{ opacity: closing ? 0 : 1 }}
       transition={{ duration: reducedMotion ? 0.01 : closing ? 0.34 : 0.42, ease: [0.22, 1, 0.36, 1] }}
       className="fixed inset-0 overflow-hidden bg-[#07070a] text-white select-none"
-      style={{ cursor: idle ? 'none' : 'default' }}
+      style={{ cursor: chromeIdle ? 'none' : 'default' }}
     >
       <style>{'@keyframes fs-spin { to { transform: rotate(360deg); } }'}</style>
 
@@ -295,11 +359,14 @@ function MediaFullscreen() {
             alt=""
             aria-hidden
             initial={{ opacity: 0 }}
-            animate={{ opacity: activeView === 'lyrics_card' ? 0.42 : 0.55 }}
+            data-fs-backdrop={backdrop}
+            animate={{ opacity: look.opacity }}
             exit={{ opacity: 0 }}
             transition={{ duration: 1.2 }}
-            className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover"
-            style={{ filter: 'blur(90px) saturate(1.5)' }}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+            // Ambient: the original colour wash. Artwork: the cover itself, blurred as set in the
+            // settings sheet. The scale only hides the soft rim a blur leaves at the edges.
+            style={{ filter: look.filter, transform: `scale(${look.scale})` }}
           />
         )}
       </AnimatePresence>
@@ -307,7 +374,9 @@ function MediaFullscreen() {
         aria-hidden
         className="pointer-events-none absolute inset-0"
         style={{
-          background: `radial-gradient(120% 90% at 30% 40%, transparent 0%, rgba(5,5,8,0.55) 55%, rgba(5,5,8,0.92) 100%), radial-gradient(60% 50% at 75% 70%, ${rgba(accent, 0.14)}, transparent 70%)`,
+          background: backdrop === 'artwork'
+            ? `radial-gradient(130% 100% at 50% 45%, rgba(5,5,10,0.12) 0%, rgba(5,5,10,0.42) 60%, rgba(5,5,10,0.78) 100%), radial-gradient(60% 50% at 75% 70%, ${rgba(accent, 0.12)}, transparent 70%)`
+            : `radial-gradient(120% 90% at 30% 40%, transparent 0%, rgba(5,5,8,0.55) 55%, rgba(5,5,8,0.92) 100%), radial-gradient(60% 50% at 75% 70%, ${rgba(accent, 0.14)}, transparent 70%)`,
         }}
       />
 
@@ -340,14 +409,16 @@ function MediaFullscreen() {
         <span className="flex items-center justify-end gap-2">
           <button
             type="button"
-            data-fs-lighting-toggle={lightingLevel}
-            onClick={cycleLighting}
-            disabled={!lighting}
-            title={t('dynamic-island:fullscreenPlayer.lightingHint')}
-            className={`${pillBtn} ${lightingLevel === 'off' ? 'bg-white/8 text-white/60' : 'bg-white/16 text-white'}`}
+            data-fs-settings-open
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(true)}
+            title={t('dynamic-island:fullscreenPlayer.settingsHint')}
+            {...pill(settingsOpen ? 'bg-white/18 text-white' : 'bg-white/8', settingsOpen)}
           >
-            <Sparkles className="h-4 w-4" style={lightingLevel === 'off' ? undefined : { color: rgba(accent, 1) }} />
-            {t(`dynamic-island:fullscreenPlayer.lighting_${lightingLevel}`)}
+            {pillSkin?.layers}
+            <Settings2 className="h-4 w-4" />
+            {t('dynamic-island:fullscreenPlayer.settings')}
           </button>
           {activeView !== 'lyrics_card' && (
             <button
@@ -356,8 +427,9 @@ function MediaFullscreen() {
               aria-pressed={lyricsOpen}
               onClick={() => setLyricsOpen((v) => !v)}
               disabled={!controls}
-              className={`${pillBtn} ${lyricsOpen ? 'bg-white/18 text-white' : 'bg-white/8'}`}
+              {...pill(lyricsOpen ? 'bg-white/18 text-white' : 'bg-white/8', lyricsOpen)}
             >
+              {pillSkin?.layers}
               <MicVocal className="h-4 w-4" />
               {t('dynamic-island:fullscreenPlayer.lyrics')}
             </button>
@@ -367,8 +439,9 @@ function MediaFullscreen() {
             data-fs-close
             onClick={close}
             title={t('dynamic-island:fullscreenPlayer.escHint')}
-            className={`${pillBtn} bg-white/8`}
+            {...pill('bg-white/8')}
           >
+            {pillSkin?.layers}
             <Minimize2 className="h-4 w-4" />
             {t('dynamic-island:fullscreenPlayer.backToIsland')}
           </button>
@@ -394,9 +467,11 @@ function MediaFullscreen() {
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={`${activeView}-${split ? 'split' : 'solo'}`}
-              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, filter: 'blur(8px)' }}
-              animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 1.02, filter: 'blur(8px)' }}
+              // Opacity + a short slide only: a blur filter or a scale transform resamples the
+              // text and artwork while they come in, which read as a blurry, soft opening.
+              initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -10 }}
               transition={{ duration: reducedMotion ? 0.01 : 0.28, ease: [0.22, 1, 0.36, 1] }}
               className={
                 fullBleed
@@ -407,6 +482,7 @@ function MediaFullscreen() {
               {view && (
                 <FullscreenViewBody
                   view={activeView}
+                  chrome={chrome}
                   c={controls}
                   lyrics={lyrics}
                   split={split}
@@ -428,7 +504,7 @@ function MediaFullscreen() {
                 transition={spring}
                 className="h-[70vh] min-w-0 flex-1"
               >
-                <LyricsColumn lyrics={lyrics} accent={accent} />
+                <LyricsColumn lyrics={lyrics} accent={accent} reducedMotion={reducedMotion} />
               </motion.section>
             )}
           </AnimatePresence>
@@ -440,10 +516,14 @@ function MediaFullscreen() {
         data-fs-views
         aria-label={t('dynamic-island:fullscreenPlayer.view')}
         animate={chromeFade}
-        className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-[22px] border border-white/12 bg-black/35 p-1.5 shadow-[0_20px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-2xl"
+        className={`absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 p-1.5 ${
+          dockSkin ? '' : 'rounded-[22px] border border-white/12 bg-black/35 shadow-[0_20px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-2xl'
+        }`}
+        style={dockSkin?.style}
         onWheel={(e) => stepView(e.deltaY > 0 ? 1 : -1)}
         title={t('dynamic-island:fullscreenPlayer.keysHint')}
       >
+        {dockSkin?.layers}
         <button
           type="button"
           data-fs-view-prev
@@ -474,7 +554,13 @@ function MediaFullscreen() {
                 />
               )}
               <Icon className="relative h-[18px] w-[18px]" style={active ? { color: rgba(accent, 1) } : undefined} />
-              <span className="relative whitespace-nowrap">{t(`dynamic-island:behavior.presentations.${id}`)}</span>
+              <span className="relative whitespace-nowrap">
+                {t(
+                  id === 'glass_card'
+                    ? 'dynamic-island:fullscreenPlayer.view_glass_card'
+                    : `dynamic-island:behavior.presentations.${id}`
+                )}
+              </span>
               <kbd className="relative rounded-md bg-white/10 px-1.5 text-[10px] font-semibold text-white/45">{i + 1}</kbd>
             </button>
           );
@@ -489,6 +575,22 @@ function MediaFullscreen() {
           <ChevronRight className="h-5 w-5" />
         </button>
       </motion.nav>
+
+      <FullscreenSettings
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onTheme={setTheme}
+        backdrop={backdrop}
+        onBackdrop={setBackdrop}
+        blur={backdropBlur}
+        onBlur={(v) => setBackdropBlur(clampBackdropBlur(v))}
+        lightingLevel={lightingLevel}
+        onLightingLevel={setLightingLevel}
+        lightingAvailable={Boolean(lighting)}
+        accent={rgba(accent, 1)}
+        reducedMotion={reducedMotion}
+      />
     </motion.div>
   );
 }

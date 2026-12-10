@@ -6,24 +6,16 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  FastForward,
   Headphones,
-  Heart,
   LayoutTemplate,
   Minus,
-  Pause,
-  Play,
   Plus,
-  Repeat,
-  Repeat1,
-  Rewind,
-  Shuffle,
   Sparkles,
 } from 'lucide-react';
 import { I18nEngine, useI18n } from '../../localization';
 import { useMediaTimeline } from '../../media/useMediaTimeline';
-import { useShuffleRepeat } from '../../media/useShuffleRepeat';
-import type { DynamicIslandState } from '../../types/liquidGlass';
+import { MusicControlRow } from './MusicControlRow';
+import type { DynamicIslandState, IslandPinnedMediaSettings } from '../../types/liquidGlass';
 import { deepTone } from './pillTone';
 import { MarqueeText } from './MarqueeText';
 import { NOTCH_EAR_PX } from './notch/notchGeometry';
@@ -45,6 +37,8 @@ interface VinylDeckViewProps {
   onToggleQuickSettings: () => void;
   onCollapse: () => void;
   onActivity: () => void;
+  pinnedMedia?: IslandPinnedMediaSettings;
+  onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
 }
 
 // Card geometry (must match resolveIslandCardDimensions 'vinyl_deck').
@@ -97,14 +91,14 @@ export function VinylDeckView({
   onToggleQuickSettings,
   onCollapse,
   onActivity,
+  pinnedMedia,
+  onChangePinnedMedia,
 }: VinylDeckViewProps) {
   const { t } = useI18n();
   const media = state.media;
   const accent = activeColor && activeColor.toLowerCase() !== '#ffffff' ? activeColor : '#7FB2E5';
   const sessions = media.sessions ?? [];
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
-  const sr = useShuffleRepeat(media);
-  const repeatLabel = t(`media:controls.repeat_${sr.repeat}`);
 
   const sourceLabel =
     media.source_app_name || media.browser_context?.host || t('media:windowsMediaSession');
@@ -209,7 +203,7 @@ export function VinylDeckView({
         <span className="h-[4px] w-10 rounded-full bg-white/35 transition hover:bg-white/60" />
       </button>
 
-      {/* Centre: track info, like/source pill, transport */}
+      {/* Centre: track info, source pill, the shared music control row */}
       <div className="absolute inset-y-0 z-10 flex flex-col items-center justify-center gap-2.5" style={{ left: 214, right: 104 }}>
         <div className="w-full min-w-0 text-center">
           <p className="truncate text-[12px] font-semibold text-white/65">
@@ -226,30 +220,15 @@ export function VinylDeckView({
             onClick={(e) => {
               stop(e);
               onActivity();
-              onToggleLike();
-            }}
-            onPointerDown={stop}
-            aria-pressed={liked}
-            aria-label={t('media:controls.favorite')}
-            title={t('media:controls.favorite')}
-            className="rounded-full p-1.5 transition hover:bg-white/10"
-          >
-            <Heart className={`h-4 w-4 ${liked ? 'fill-rose-400 text-rose-400' : 'text-white/85'}`} />
-          </button>
-          <span className="mx-1 h-4 w-px bg-white/20" />
-          <button
-            type="button"
-            onClick={(e) => {
-              stop(e);
-              onActivity();
               if (sessions.length > 0 && onSelectSession) setSessionMenuOpen((v) => !v);
             }}
             onPointerDown={stop}
             aria-label={sourceLabel}
             title={sourceLabel}
-            className="rounded-full p-1.5 text-white/85 transition hover:bg-white/10"
+            className="flex max-w-[220px] items-center gap-1.5 rounded-full px-2 py-1 text-[11.5px] font-medium text-white/80 transition hover:bg-white/10"
           >
-            <Headphones className="h-4 w-4" />
+            <Headphones className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{sourceLabel}</span>
           </button>
 
           {sessionMenuOpen && sessions.length > 0 && onSelectSession && (
@@ -278,34 +257,19 @@ export function VinylDeckView({
           )}
         </div>
 
-        <div className="flex items-center gap-2 rounded-[22px] bg-black/30 p-1.5 ring-1 ring-white/10">
-          <TransportButton
-            label={t('media:controls.previous')}
-            onPress={() => onStepPlayback('previous')}
-          >
-            <Rewind className="h-5 w-5 fill-current" />
-          </TransportButton>
-          <button
-            type="button"
-            onClick={(e) => {
-              stop(e);
-              onStepPlayback('toggle');
-            }}
-            onPointerDown={stop}
-            aria-label={media.is_playing ? t('media:controls.pause') : t('media:controls.play')}
-            className="flex h-12 w-14 items-center justify-center rounded-[16px] text-slate-950 shadow-lg transition hover:brightness-110 active:scale-95"
-            style={{ background: accent, boxShadow: `0 6px 22px ${accent}55` }}
-          >
-            {media.is_playing ? (
-              <Pause className="h-5 w-5 fill-current" />
-            ) : (
-              <Play className="h-5 w-5 translate-x-[1px] fill-current" />
-            )}
-          </button>
-          <TransportButton label={t('media:controls.next')} onPress={() => onStepPlayback('next')}>
-            <FastForward className="h-5 w-5 fill-current" />
-          </TransportButton>
-        </div>
+        <MusicControlRow
+          media={media}
+          liked={liked}
+          onToggleLike={onToggleLike}
+          onStep={onStepPlayback}
+          onActivity={onActivity}
+          pinnedMedia={pinnedMedia}
+          onChangePinnedMedia={onChangePinnedMedia}
+          accent={accent}
+          size="md"
+          justify="center"
+          className="rounded-[22px] bg-black/30 px-2 py-1.5 ring-1 ring-white/10"
+        />
       </div>
 
       {/* Right utility column */}
@@ -331,28 +295,6 @@ export function VinylDeckView({
         >
           <Sparkles className="h-4 w-4" style={{ color: accent }} />
         </UtilityButton>
-        <UtilityButton
-          label={sr.canShuffle ? t('media:controls.shuffle') : t('media:controls.notSupported')}
-          active={sr.shuffle}
-          disabled={!sr.canShuffle}
-          onPress={() => {
-            onActivity();
-            sr.toggleShuffle();
-          }}
-        >
-          <Shuffle className="h-4 w-4" />
-        </UtilityButton>
-        <UtilityButton
-          label={sr.canRepeat ? repeatLabel : t('media:controls.notSupported')}
-          active={sr.repeat !== 'none'}
-          disabled={!sr.canRepeat}
-          onPress={() => {
-            onActivity();
-            sr.cycleRepeat();
-          }}
-        >
-          {sr.repeat === 'track' ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
-        </UtilityButton>
       </div>
 
       <VolumeFader
@@ -365,32 +307,6 @@ export function VinylDeckView({
       />
 
     </div>
-  );
-}
-
-function TransportButton({
-  label,
-  onPress,
-  children,
-}: {
-  label: string;
-  onPress: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={(e) => {
-        stop(e);
-        onPress();
-      }}
-      onPointerDown={stop}
-      aria-label={label}
-      title={label}
-      className="flex h-10 w-11 items-center justify-center rounded-[14px] text-white/90 transition hover:bg-white/10 hover:text-white active:scale-90"
-    >
-      {children}
-    </button>
   );
 }
 

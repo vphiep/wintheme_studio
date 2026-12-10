@@ -121,6 +121,7 @@ export function createParticleMaterial(
       ...createSharedAudioColorUniforms(cfg, palette, waveformRef, spectrumRef),
       uDepth: { value: cfg.depth_3d },
       uPixelRatio: { value: pixelRatio },
+      uViewHeight: { value: 300 },
     },
     vertexShader: PARTICLE_VERTEX_SHADER,
     fragmentShader: PARTICLE_FRAGMENT_SHADER,

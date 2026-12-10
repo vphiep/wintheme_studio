@@ -10,24 +10,15 @@ import {
   MessageSquareText,
   MoreVertical,
   Music2,
-  Pause,
-  Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
   Sparkles,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
-import { useMotionEngine } from '../../animations/motion-provider';
-import { accessibleSpring } from '../../animations/reduced-motion';
 import { useI18n } from '../../localization';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
-import { useShuffleRepeat } from '../../media/useShuffleRepeat';
+import { MusicControlRow } from './MusicControlRow';
 import type {
   AudioSpectrumFrame,
   DynamicIslandState,
+  IslandPinnedMediaSettings,
   LightingStudioConfig,
 } from '../../types/liquidGlass';
 import { LyricsPanel } from './LyricsPanel';
@@ -50,6 +41,10 @@ interface RadialMediaStudioViewProps {
   onSelectNotchPage?: (page: NotchHubPage) => void;
   onCollapse: () => void;
   onActivity: () => void;
+  liked: boolean;
+  onToggleLike: () => void;
+  pinnedMedia?: IslandPinnedMediaSettings;
+  onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
 }
 
 const RADIAL_RAY_COUNT = 52;
@@ -76,13 +71,12 @@ export function RadialMediaStudioView({
   onSelectNotchPage,
   onCollapse,
   onActivity,
+  liked,
+  onToggleLike,
+  pinnedMedia,
+  onChangePinnedMedia,
 }: RadialMediaStudioViewProps) {
   const { t } = useI18n();
-  const { getSpring, reducedMotion } = useMotionEngine();
-  const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
-
-  const sr = useShuffleRepeat(state.media);
-  const repeatLabel = t(`media:controls.repeat_${sr.repeat}`);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
 
   const lyrics = useSyncedLyrics(state.media, true);
@@ -323,110 +317,19 @@ export function RadialMediaStudioView({
             onActivity={onActivity}
           />
 
-          <div className="flex items-center justify-between gap-1.5 pt-0.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivity();
-                sr.toggleShuffle();
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              disabled={!sr.canShuffle}
-              aria-pressed={sr.shuffle}
-              aria-label={t('media:controls.shuffle')}
-              title={sr.canShuffle ? t('media:controls.shuffle') : t('media:controls.notSupported')}
-              className={`flex h-8 w-8 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-35 ${
-                sr.shuffle
-                  ? 'bg-white/20 text-white'
-                  : 'bg-white/8 text-white/60 hover:bg-white/15 hover:text-white'
-              }`}
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-            </button>
-
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.07 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.92 }}
-              transition={spring}
-              onClick={(e) => {
-                e.stopPropagation();
-                onStepPlayback('previous');
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={t('media:controls.previous')}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/12 text-white/90 hover:bg-white/20"
-            >
-              <SkipBack className="h-3.5 w-3.5 fill-current" />
-            </motion.button>
-
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.05 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.94 }}
-              transition={spring}
-              onClick={(e) => {
-                e.stopPropagation();
-                onStepPlayback('toggle');
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={
-                state.media.is_playing
-                  ? t('media:controls.pause')
-                  : t('media:controls.play')
-              }
-              style={{ backgroundColor: warmAccent }}
-              className="flex h-9 min-w-[60px] items-center justify-center rounded-2xl px-4 text-slate-950 shadow-md transition hover:brightness-105"
-            >
-              {state.media.is_playing ? (
-                <Pause className="h-4 w-4 fill-current" />
-              ) : (
-                <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
-              )}
-            </motion.button>
-
-            <motion.button
-              type="button"
-              whileHover={reducedMotion ? undefined : { scale: 1.07 }}
-              whileTap={reducedMotion ? undefined : { scale: 0.92 }}
-              transition={spring}
-              onClick={(e) => {
-                e.stopPropagation();
-                onStepPlayback('next');
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={t('media:controls.next')}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/12 text-white/90 hover:bg-white/20"
-            >
-              <SkipForward className="h-3.5 w-3.5 fill-current" />
-            </motion.button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivity();
-                sr.cycleRepeat();
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              disabled={!sr.canRepeat}
-              aria-pressed={sr.repeat !== 'none'}
-              aria-label={repeatLabel}
-              title={sr.canRepeat ? repeatLabel : t('media:controls.notSupported')}
-              className={`flex h-8 w-8 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-35 ${
-                sr.repeat !== 'none'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-white/8 text-white/60 hover:bg-white/15 hover:text-white'
-              }`}
-            >
-              {sr.repeat === 'track' ? (
-                <Repeat1 className="h-3.5 w-3.5" />
-              ) : (
-                <Repeat className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
+          <MusicControlRow
+            media={state.media}
+            liked={liked}
+            onToggleLike={onToggleLike}
+            onStep={onStepPlayback}
+            onActivity={onActivity}
+            pinnedMedia={pinnedMedia}
+            onChangePinnedMedia={onChangePinnedMedia}
+            accent={warmAccent}
+            size="sm"
+            justify="center"
+            className="pt-0.5"
+          />
         </div>
 
         {/* Right (60%): Synced Lyrics + Source App Session Pill */}
