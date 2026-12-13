@@ -4,6 +4,11 @@ import {
   MediaTimelineEngine,
   mediaSessionToPlaybackState,
 } from './MediaTimelineEngine.ts';
+import {
+  acceptNewestIslandState,
+  CentralizedPlaybackTimeline,
+  playbackTimelineStore,
+} from './playbackTimelineStore.ts';
 import type { MediaSessionInfo } from '../types/liquidGlass.ts';
 
 function makeMedia(overrides: Partial<MediaSessionInfo> = {}): MediaSessionInfo {
@@ -102,4 +107,113 @@ test('MediaTimelineEngine resets on track change and detects live streams cleanl
   assert.equal(snap.ratio, 1);
   assert.equal(snap.remainingSeconds, 0);
   assert.ok(Math.abs(snap.positionSeconds - 2.5) < 0.001);
+});
+
+test('MediaTimelineEngine rejects out-of-order snapshot_seq, switches sessions, and respects timeline_available=false', () => {
+  const engine = new MediaTimelineEngine();
+
+  // Newer packet seq=10 arrives first at 49s
+  engine.syncFromNative(
+    mediaSessionToPlaybackState(
+      makeMedia({ active_session_id: 'Brave#0', position_seconds: 49, snapshot_seq: 10 }),
+      5000
+    ),
+    5000
+  );
+  // Stale async response seq=8 with old 16s arrives late -> MUST NOT rewind!
+  const appliedStale = engine.syncFromNative(
+    mediaSessionToPlaybackState(
+      makeMedia({ active_session_id: 'Brave#0', position_seconds: 16, snapshot_seq: 8 }),
+      5100
+    ),
+    5100
+  );
+  assert.equal(appliedStale, false);
+  assert.ok(Math.abs(engine.getEstimatedPosition(5100) - 49.1) < 0.001);
+
+  // Switch active session (same title, different app) -> resets immediately
+  engine.syncFromNative(
+    mediaSessionToPlaybackState(
+      makeMedia({ active_session_id: 'Spotify#1', position_seconds: 5, snapshot_seq: 11 }),
+      6000
+    ),
+    6000
+  );
+  assert.ok(Math.abs(engine.getEstimatedPosition(6000) - 5.0) < 0.001);
+
+  // Unavailable timeline never fabricates elapsed time
+  engine.syncFromNative(
+    mediaSessionToPlaybackState(
+      makeMedia({
+        active_session_id: 'Brave#1',
+        track_id: 'live',
+        timeline_available: false,
+        duration_seconds: 0,
+        duration_precise_seconds: 0,
+        position_seconds: 0,
+        snapshot_seq: 12,
+      }),
+      7000
+    ),
+    7000
+  );
+  const unavailSnap = engine.getSnapshot(25_000);
+  assert.equal(unavailSnap.timelineAvailable, false);
+  assert.equal(unavailSnap.isLiveStream, true);
+  assert.equal(unavailSnap.positionSeconds, 0);
+});
+
+test('CentralizedPlaybackTimeline keeps all UI subscribers synchronized across mounts and ignores stale packets', () => {
+  const central = new CentralizedPlaybackTimeline();
+  central.syncFromBackend(
+    makeMedia({
+      active_session_id: 'Brave#0',
+      track_id: 'AcMongDep',
+      position_seconds: 16,
+      duration_seconds: 301,
+      duration_precise_seconds: 301,
+      snapshot_seq: 4,
+    }),
+    10_000
+  );
+
+  // 33 seconds later (t=43_000ms), another UI consumer mounts (e.g. Dynamic Island Expanded / Media Hub).
+  // Even if stale React props with same snapshot_seq=4 re-trigger syncFromBackend, central clock stays at 49s!
+  central.syncFromBackend(
+    makeMedia({
+      active_session_id: 'Brave#0',
+      track_id: 'AcMongDep',
+      position_seconds: 16,
+      duration_seconds: 301,
+      duration_precise_seconds: 301,
+      snapshot_seq: 4,
+    }),
+    43_000
+  );
+
+  let latestA = 0;
+  let latestB = 0;
+  const unsubA = central.subscribe((snap) => {
+    latestA = snap.positionSeconds;
+  });
+  const unsubB = central.subscribe((snap) => {
+    latestB = snap.positionSeconds;
+  });
+
+  // Both subscribers read exact same continuous clock (16 + 33 = 49s)
+  assert.ok(Math.abs(central.getEstimatedPosition(43_000) - 49.0) < 0.001);
+  assert.ok(latestA >= 0 && latestB >= 0 && Math.abs(latestA - latestB) < 0.05);
+
+  // Confirm seek updates all subscribers simultaneously
+  central.confirmSeek(125, 43_500);
+  assert.ok(Math.abs(latestA - 125.0) < 0.001);
+  assert.ok(Math.abs(latestB - 125.0) < 0.001);
+
+  unsubA();
+  unsubB();
+  playbackTimelineStore.reset();
+  const s1 = { media: makeMedia({ position_seconds: 30, snapshot_seq: 2 }) };
+  const s0 = { media: makeMedia({ position_seconds: 10, snapshot_seq: 1 }) };
+  assert.equal(acceptNewestIslandState(s1, s0), s1);
+  playbackTimelineStore.reset();
 });

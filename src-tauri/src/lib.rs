@@ -16,6 +16,7 @@ use crate::platform::osd_watcher::OsdWatcher;
 use crate::platform::win32::Win32Platform;
 use crate::services::app_state_manager::ApplicationStateManager;
 use crate::services::island_service::IslandService;
+use crate::services::queue_service::QueueService;
 use crate::storage::database::Database;
 use crate::storage::filesystem::AppPaths;
 use crate::windows::island_window::IslandWindowManager;
@@ -26,6 +27,7 @@ pub struct AppState {
     pub db: Database,
     pub paths: AppPaths,
     pub island: IslandService,
+    pub queue: QueueService,
     pub audio_viz: AudioVisualizerService,
     pub osd: OsdWatcher,
 }
@@ -61,6 +63,8 @@ pub fn run() {
             let prefs = db.get_preferences().unwrap_or_default();
             let workspace = db.get_liquid_glass_workspace()?;
             let island = IslandService::new(workspace.island.clone());
+            let queue = QueueService::new(&db);
+            queue.bind_app(app.handle().clone());
             let audio_viz = AudioVisualizerService::start(
                 app.handle().clone(),
                 workspace.island.audio_visualization_enabled,
@@ -86,14 +90,22 @@ pub fn run() {
                 &workspace.island.global_hotkey_action,
             );
 
-            // Lightweight GSMTC media watcher.
+            // Event-driven GSMTC media + Queue watcher with adaptive reconciliation interval.
             let gsmtc_handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("gsmtc-watcher".into())
-                .spawn(move || loop {
-                    std::thread::sleep(Duration::from_millis(750));
-                    if let Some(st) = gsmtc_handle.try_state::<AppState>() {
-                        let _ = st.island.sync_gsmtc_if_changed(&gsmtc_handle);
+                .spawn(move || {
+                    let mut pump = crate::platform::media_session::GsmtcEventPump::new();
+                    loop {
+                        let (active_sid, is_playing) =
+                            if let Some(st) = gsmtc_handle.try_state::<AppState>() {
+                                let _ = st.island.sync_gsmtc_with_queue(&gsmtc_handle, &st.queue);
+                                st.island.active_media_watch_hint()
+                            } else {
+                                (String::new(), false)
+                            };
+                        let wait_ms = if is_playing { 1000 } else { 1500 };
+                        pump.wait_next(&active_sid, Duration::from_millis(wait_ms));
                     }
                 })
                 .ok();
@@ -136,6 +148,7 @@ pub fn run() {
                 db,
                 paths,
                 island,
+                queue,
                 audio_viz,
                 osd,
             });
@@ -167,6 +180,7 @@ pub fn run() {
             commands::island::set_island_layout_bounds,
             commands::island::reveal_island_window,
             commands::island::finish_island_exit,
+            commands::island::finish_fullscreen_hide,
             commands::island::capture_island_backdrop,
             commands::island::release_island_backdrop,
             commands::island::set_island_input_focus,
@@ -182,6 +196,7 @@ pub fn run() {
             commands::island::get_island_cursor_pos,
             commands::island::report_island_footprint,
             commands::island::get_smart_island_status,
+            commands::island::recenter_smart_island,
             commands::desktop::set_system_volume,
             commands::desktop::set_system_mute,
             commands::desktop::set_system_brightness,
@@ -197,6 +212,21 @@ pub fn run() {
             commands::desktop::read_clipboard_entry,
             commands::desktop::set_screen_light,
             commands::desktop::get_audio_devices,
+            commands::queue::get_playback_queue,
+            commands::queue::pick_audio_targets,
+            commands::queue::queue_add_paths,
+            commands::queue::queue_play_now,
+            commands::queue::queue_remove,
+            commands::queue::queue_clear,
+            commands::queue::queue_reorder,
+            commands::queue::queue_transport,
+            commands::queue::queue_refresh_availability,
+            commands::queue::get_queue_track_artwork,
+            commands::queue::get_spotify_auth_status,
+            commands::queue::configure_spotify_client,
+            commands::queue::connect_spotify_oauth,
+            commands::queue::disconnect_spotify_oauth,
+            commands::queue::refresh_external_queue,
         ])
         .on_window_event(|window, event| {
             WindowLifecycleManager::handle_main_window_event(window, event);

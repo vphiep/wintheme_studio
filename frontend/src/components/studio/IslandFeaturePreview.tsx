@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { EntrancePresetId } from '../../animations/entrance/entrance-presets';
 import { useI18n } from '../../localization';
+import { TimelineIsolationContext } from '../../media/playbackTimelineStore';
 import type {
   DynamicIslandConfig,
   DynamicIslandMode,
   DynamicIslandState,
+  IslandPinnedMediaSettings,
   LightingStudioConfig,
   MediaSessionInfo,
+  MediaSessionSummary,
 } from '../../types/liquidGlass';
+import type { TimerSnapshotLike } from '../dynamic-island/activity/islandActivityCoordinator';
+import { TimerSnapshotOverrideContext } from '../dynamic-island/activity/useTimerActivity';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
+import type { ActiveIslandHud } from '../dynamic-island/notch/useIslandHud';
 
 export type PreviewBackdropId = 'purple-glow' | 'sunset' | 'cyan-flow' | 'obsidian' | 'daylight';
 
@@ -56,6 +62,32 @@ export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
     isLightSurface: true,
   },
 ];
+
+/** A second player (browser) for the multi-activity preview: shows as its own capsule. */
+const SAMPLE_SECOND_SESSION: MediaSessionSummary = {
+  session_id: 'preview-youtube',
+  source_app_id: 'MSEdge',
+  source_app_name: 'YouTube',
+  title: 'Lo-fi beats to relax',
+  artist: 'Lofi Girl',
+  album: '',
+  is_playing: false,
+  playback_type_hint: 'video',
+  has_artwork: false,
+};
+
+/** Countdown for the multi-activity preview (preset 5 min, ~4:23 left when it starts). */
+function sampleTimer(now: number): TimerSnapshotLike {
+  return {
+    presetMin: 5,
+    endsAt: now + (4 * 60 + 23) * 1000,
+    pausedRemainingMs: 5 * 60_000,
+    stopwatchStartedAt: null,
+    stopwatchAccumulatedMs: 0,
+    outcome: null,
+    outcomeAt: null,
+  };
+}
 
 const SAMPLE_MEDIA_TRACKS: MediaSessionInfo[] = [
   {
@@ -158,6 +190,9 @@ export interface IslandFeaturePreviewProps {
   };
   openQuickSettingsNonce?: number;
   smartCompact?: boolean;
+  /** Sample timer + a second media player beside the island (the multi-activity capsules). */
+  multiActivity?: boolean;
+  systemHudOverride?: ActiveIslandHud | null;
   backdrop?: PreviewBackdropId;
   onBackdropChange?: (id: PreviewBackdropId) => void;
   showBackdropPicker?: boolean;
@@ -184,6 +219,8 @@ export function IslandFeaturePreview({
   entranceReplay,
   openQuickSettingsNonce,
   smartCompact = false,
+  multiActivity = false,
+  systemHudOverride = null,
   backdrop,
   onBackdropChange,
   showBackdropPicker = true,
@@ -206,6 +243,9 @@ export function IslandFeaturePreview({
   const [localMuted, setLocalMuted] = useState(state.telemetry.muted);
   const [localBrightness, setLocalBrightness] = useState(state.telemetry.brightness_percent);
   const [localLightingPatch, setLocalLightingPatch] = useState<Partial<LightingStudioConfig>>({});
+  // Pinning inside the preview stays local (never written to the real island config).
+  const [localPin, setLocalPin] = useState<IslandPinnedMediaSettings | null>(null);
+  const previewTimer = useMemo(() => (multiActivity ? sampleTimer(Date.now()) : null), [multiActivity]);
 
   useEffect(() => {
     if (mode !== undefined) {
@@ -231,15 +271,17 @@ export function IslandFeaturePreview({
       temporary_dismiss: configPatch?.temporary_dismiss
         ? { ...(state.config.temporary_dismiss ?? {}), ...configPatch.temporary_dismiss }
         : state.config.temporary_dismiss,
-      pinned_media: configPatch?.pinned_media
-        ? { ...(state.config.pinned_media ?? {}), ...configPatch.pinned_media }
-        : state.config.pinned_media,
+      pinned_media:
+        localPin ??
+        (configPatch?.pinned_media
+          ? { ...(state.config.pinned_media ?? {}), ...configPatch.pinned_media }
+          : state.config.pinned_media),
     }),
-    [state.config, configPatch]
+    [state.config, configPatch, localPin]
   );
 
   const shouldUseSampleMedia =
-    forceSampleMedia || (useSampleMedia && !state.media.has_session);
+    forceSampleMedia || multiActivity || (useSampleMedia && !state.media.has_session);
 
   const previewMedia: MediaSessionInfo = useMemo(() => {
     if (!shouldUseSampleMedia) {
@@ -252,8 +294,9 @@ export function IslandFeaturePreview({
       is_paused: !samplePlaying,
       progress_seconds: samplePosition,
       position_seconds: samplePosition,
+      sessions: multiActivity ? [...(base.sessions ?? []), SAMPLE_SECOND_SESSION] : base.sessions,
     };
-  }, [shouldUseSampleMedia, state.media, sampleIndex, samplePlaying, samplePosition]);
+  }, [shouldUseSampleMedia, multiActivity, state.media, sampleIndex, samplePlaying, samplePosition]);
 
   const previewState: DynamicIslandState = useMemo(
     () => ({
@@ -343,6 +386,8 @@ export function IslandFeaturePreview({
         } ${minHeightClassName} ${stageClassName}`}
         style={{ background: activeBackdrop.background }}
       >
+        <TimelineIsolationContext.Provider value={shouldUseSampleMedia}>
+        <TimerSnapshotOverrideContext.Provider value={previewTimer}>
         <DynamicIsland
           state={previewState}
           lighting={mergedLighting}
@@ -362,6 +407,7 @@ export function IslandFeaturePreview({
           smartCompact={smartCompact}
           entranceReplay={entranceReplay}
           openQuickSettingsNonce={openQuickSettingsNonce}
+          systemHudOverride={systemHudOverride}
           onModeChange={(nextMode) => setLocalMode(nextMode)}
           onMediaAction={(action) => {
             if (action === 'play') setSamplePlaying(true);
@@ -389,7 +435,10 @@ export function IslandFeaturePreview({
           onToggleAudioReactivity={(enabled) =>
             setLocalLightingPatch((prev) => ({ ...prev, audio_reactivity_enabled: enabled }))
           }
+          onUpdatePinnedMedia={(next) => setLocalPin(next)}
         />
+        </TimerSnapshotOverrideContext.Provider>
+        </TimelineIsolationContext.Provider>
       </div>
     </div>
   );

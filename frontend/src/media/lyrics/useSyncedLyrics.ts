@@ -54,12 +54,12 @@ export function useSyncedLyrics(media: MediaSessionInfo, enabled: boolean): Sync
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, media.has_session, media.title, media.artist, media.track_id]);
 
-  // Track the active synced line with a light timer (no per-frame React renders).
+  // Follow the centralized playback timeline ticker (no separate per-hook interval).
   useEffect(() => {
     const lines = result?.synced;
     if (!enabled || !lines || lines.length === 0) return;
-    const tick = () => {
-      const pos = engine.getSnapshot(performance.now()).positionSeconds + LEAD_SECONDS;
+    return engine.subscribe((snap) => {
+      const pos = snap.positionSeconds + LEAD_SECONDS;
       let lo = 0;
       let hi = lines.length - 1;
       let idx = -1;
@@ -73,10 +73,7 @@ export function useSyncedLyrics(media: MediaSessionInfo, enabled: boolean): Sync
         }
       }
       setActiveIndex((prev) => (prev === idx ? prev : idx));
-    };
-    tick();
-    const id = window.setInterval(tick, 200);
-    return () => window.clearInterval(id);
+    });
   }, [enabled, result, engine]);
 
   return { status, result, activeIndex };

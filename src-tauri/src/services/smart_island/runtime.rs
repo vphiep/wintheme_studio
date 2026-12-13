@@ -51,10 +51,16 @@ const UIA_TTL: Duration = Duration::from_secs(5);
 const REVEAL_POLL: Duration = Duration::from_millis(100);
 const REVEAL_ARM: Duration = Duration::from_millis(300);
 const REVEAL_LINGER: Duration = Duration::from_millis(1200);
+/// An "interacting" report with the cursor nowhere near the island for this long is stale
+/// (a pointer-leave lost while the window glided away): it must not freeze placement forever.
+const STALE_INTERACTION: Duration = Duration::from_millis(2500);
+/// Cursor margin around the island window that still counts as "on the island" (physical px).
+const INTERACTION_MARGIN: i32 = 48;
 
 enum Msg {
     Trigger { urgent: bool },
     EvaluateNow(SyncSender<()>),
+    Recenter,
     Shutdown,
 }
 
@@ -248,6 +254,13 @@ fn on_main_thread() -> bool {
     MAIN_THREAD.get() == Some(&std::thread::current().id())
 }
 
+/// "Recenter": glides the island back to its default spot now and keeps it there for the app
+/// currently on the island's monitor (Smart positioning resumes when another app comes forward;
+/// fullscreen rules still apply). Returns false when Smart Island is not running.
+pub fn recenter() -> bool {
+    send(Msg::Recenter)
+}
+
 pub fn status() -> Option<SmartIslandStatus> {
     STATUS.lock().ok().and_then(|g| g.clone())
 }
@@ -289,6 +302,12 @@ struct Worker {
     reveal: Reveal,
     /// Smart Island currently owns the island (enabled + overlay open).
     engaged: bool,
+    /// Process kept centred by "Recenter" (until another app comes to the front).
+    center_hold: Option<u32>,
+    /// Latch `center_hold` on the next evaluation (needs the island's monitor).
+    recenter_pending: bool,
+    /// Since when an "interacting" report has had the cursor away from the island.
+    interaction_away_since: Option<Instant>,
 }
 
 struct Context {
@@ -315,6 +334,9 @@ impl Worker {
             last_eval: now,
             reveal: Reveal::default(),
             engaged: false,
+            center_hold: None,
+            recenter_pending: false,
+            interaction_away_since: None,
         }
     }
 
@@ -381,6 +403,10 @@ impl Worker {
                     }
                     continue;
                 }
+                Ok(Msg::Recenter) => {
+                    self.recenter();
+                    continue;
+                }
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -436,6 +462,69 @@ impl Worker {
             }
         }
         was != self.reveal.active
+    }
+
+    fn recenter(&mut self) {
+        INTERACTING.store(false, Ordering::SeqCst);
+        self.interaction_away_since = None;
+        self.uia_cache = None;
+        self.reveal = Reveal::default();
+        self.recenter_pending = true;
+        self.center_hold = None;
+        let Some(ctx) = self.context() else { return };
+        if !is_active(&ctx.config) {
+            return;
+        }
+        let centred = Decision::new(Placement::DEFAULT, DecisionReason::ManualCenter);
+        let was = self.stabilizer.current();
+        self.stabilizer = Stabilizer::default();
+        let _ = self.stabilizer.force(centred, self.now_ms());
+        if IslandWindowManager::is_temporarily_hidden() {
+            let _ = IslandWindowManager::set_smart_center(&self.app, None, false);
+        } else {
+            let animate = was.placement.is_visible();
+            self.apply(&ctx, centred, animate, false);
+        }
+        // Latch the hold on the app in front and publish the new status (a fullscreen app in
+        // front still hides the island again: recentering never uncovers a video or game).
+        self.evaluate_guarded(false);
+    }
+
+    /// True while the overlay reports an interaction that is still real. A report whose cursor
+    /// has been away from the island window for a while is dropped (lost pointer-leave).
+    fn interaction_active(&mut self) -> bool {
+        if !INTERACTING.load(Ordering::SeqCst) {
+            self.interaction_away_since = None;
+            return false;
+        }
+        let near = self
+            .app
+            .get_webview_window(DYNAMIC_ISLAND_LABEL)
+            .and_then(|w| w.hwnd().ok())
+            .and_then(|h| window_observer::window_rect(h.0 as isize))
+            .zip(window_observer::cursor_pos())
+            .map(|(r, (x, y))| {
+                x >= r.left - INTERACTION_MARGIN
+                    && x <= r.right + INTERACTION_MARGIN
+                    && y >= r.top - INTERACTION_MARGIN
+                    && y <= r.bottom + INTERACTION_MARGIN
+            })
+            .unwrap_or(true);
+        if near {
+            self.interaction_away_since = None;
+            return true;
+        }
+        let since = *self.interaction_away_since.get_or_insert_with(Instant::now);
+        if since.elapsed() >= STALE_INTERACTION {
+            tracing::debug!("smart-island: dropping a stale interaction report");
+            INTERACTING.store(false, Ordering::SeqCst);
+            self.interaction_away_since = None;
+            return false;
+        }
+        // Check again once the grace period is over.
+        let retry = since + STALE_INTERACTION + Duration::from_millis(50);
+        self.wait_until = Some(self.wait_until.map_or(retry, |w| w.min(retry)));
+        true
     }
 
     /// A panic must not leave the island stuck hidden with no engine to bring it back: log it,
@@ -515,10 +604,7 @@ impl Worker {
         // Manual hide has priority: no reveal, no reposition until it ends.
         let held = if !forced && IslandWindowManager::is_temporarily_hidden() {
             Some("manual_hide".to_string())
-        } else if !forced
-            && INTERACTING.load(Ordering::SeqCst)
-            && raw.reason != DecisionReason::OwnPlayer
-        {
+        } else if !forced && raw.reason != DecisionReason::OwnPlayer && self.interaction_active() {
             Some("interacting".to_string())
         } else {
             None
@@ -553,6 +639,8 @@ impl Worker {
             return;
         }
         self.engaged = false;
+        self.center_hold = None;
+        self.recenter_pending = false;
         // The overlay may have closed mid-hover: a stale flag would freeze the next session.
         INTERACTING.store(false, Ordering::SeqCst);
         self.stabilizer = Stabilizer::default();
@@ -583,9 +671,10 @@ impl Worker {
     fn reassert(&mut self) {
         let hidden = !self.stabilizer.current().placement.is_visible();
         if hidden != IslandWindowManager::is_fullscreen_suppressed()
+            && !IslandWindowManager::is_fullscreen_hide_pending()
             && !INTERACTING.load(Ordering::SeqCst)
         {
-            let _ = IslandWindowManager::set_fullscreen_suppressed(&self.app, hidden);
+            let _ = IslandWindowManager::set_fullscreen_suppressed_animated(&self.app, hidden);
         }
     }
 
@@ -607,18 +696,20 @@ impl Worker {
         if p.is_visible() {
             // Position first (no glide while hidden), then the event that primes the overlay,
             // then show.
-            let was_hidden = IslandWindowManager::is_fullscreen_suppressed();
+            let was_hidden = IslandWindowManager::is_fullscreen_suppressed()
+                || IslandWindowManager::is_fullscreen_hide_pending();
             let _ = IslandWindowManager::set_smart_center(&self.app, frac, animate && !was_hidden);
             emit(animate && !was_hidden);
             if forced {
                 // `restore_temporary` shows the window after the overlay got its event.
                 IslandWindowManager::mark_fullscreen_suppressed(&self.app, false);
+            } else if was_hidden {
+                let _ = IslandWindowManager::set_fullscreen_suppressed_animated(&self.app, false);
             } else {
-                let _ = IslandWindowManager::set_fullscreen_suppressed(&self.app, false);
                 IslandWindowManager::ensure_visible_topmost(&self.app);
             }
         } else {
-            let _ = IslandWindowManager::set_fullscreen_suppressed(&self.app, true);
+            let _ = IslandWindowManager::set_fullscreen_suppressed_animated(&self.app, true);
             // A hidden window gets no pointer-leave: an interaction reported before the hide
             // (e.g. the click that opened our fullscreen player) is over.
             INTERACTING.store(false, Ordering::SeqCst);
@@ -768,6 +859,12 @@ impl Worker {
             diag.frame = Some(snap.frame);
             diag.foreground_dpi = snap.dpi;
             self.reveal.ctx = None;
+            if std::mem::take(&mut self.recenter_pending) {
+                // Recentered from Studio, the tray or the island: hold for the app behind us.
+                self.center_hold = window_observer::capture_top_on_monitor(monitor)
+                    .map(|s| s.pid)
+                    .filter(|pid| *pid != 0);
+            }
             return decide_own_window(self.stabilizer.current());
         }
         if snap.shell || !snap.visible || snap.cloaked || snap.minimized || snap.monitor != monitor {
@@ -802,6 +899,9 @@ impl Worker {
         diag.window_class_name = snap.class_name.clone();
         diag.frame = Some(snap.frame);
         diag.foreground_dpi = snap.dpi;
+        if std::mem::take(&mut self.recenter_pending) {
+            self.center_hold = Some(snap.pid).filter(|pid| *pid != 0);
+        }
 
         let class = classify(&WindowFacts {
             frame: snap.frame,
@@ -849,9 +949,21 @@ impl Worker {
                 class,
                 behavior,
                 edge_reveal: self.reveal.active,
+                pinned_always_visible: config.pinned_media.pin_activity_enabled
+                    && config.pinned_media.always_visible
+                    && config.pinned_media.pin.is_some(),
             });
         }
         self.reveal = Reveal::default();
+
+        // "Recenter" pins the default spot for the app in front until another app takes over.
+        match self.center_hold {
+            Some(pid) if pid == snap.pid => {
+                return Decision::new(Placement::DEFAULT, DecisionReason::ManualCenter);
+            }
+            Some(_) => self.center_hold = None,
+            None => {}
+        }
 
         if !smart.occlusion_awareness {
             return Decision::new(Placement::DEFAULT, DecisionReason::OcclusionOff);

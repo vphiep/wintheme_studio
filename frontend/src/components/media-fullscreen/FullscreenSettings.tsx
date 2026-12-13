@@ -1,10 +1,14 @@
 import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Droplet, Image as ImageIcon, Palette, Sparkles } from 'lucide-react';
+import { Droplet, Frame, Image as ImageIcon, Palette, Sparkles } from 'lucide-react';
 import { useI18n } from '../../localization';
 import type { LightingLevel } from './FullscreenLighting';
 import { BACKDROP_BLUR_MAX, BACKDROP_BLUR_MIN, type FullscreenBackdrop } from './fullscreenBackdrop';
 import { useGlassSkin, type FullscreenTheme } from './fullscreenTheme';
+import {
+  FULLSCREEN_VISUALIZER_MODES,
+  type FullscreenVisualizerMode,
+} from './fullscreenVisualizerPresets';
 
 interface FullscreenSettingsProps {
   open: boolean;
@@ -17,6 +21,8 @@ interface FullscreenSettingsProps {
   onBlur: (v: number) => void;
   lightingLevel: LightingLevel;
   onLightingLevel: (v: LightingLevel) => void;
+  vizMode: FullscreenVisualizerMode;
+  onVizMode: (v: FullscreenVisualizerMode) => void;
   lightingAvailable: boolean;
   /** Player accent, CSS colour. */
   accent: string;
@@ -63,6 +69,8 @@ function Sheet({
   onBlur,
   lightingLevel,
   onLightingLevel,
+  vizMode,
+  onVizMode,
   lightingAvailable,
   accent,
   reducedMotion,
@@ -180,6 +188,35 @@ function Sheet({
             ]}
           />
         </Row>
+        <Row
+          icon={<Frame className="h-[15px] w-[15px]" />}
+          tile="#AF52DE"
+          label={k('vizModeRow')}
+          disabled={!lightingAvailable || lightingLevel === 'off'}
+          below={
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {FULLSCREEN_VISUALIZER_MODES.map((modeId) => {
+                const active = vizMode === modeId;
+                return (
+                  <button
+                    key={modeId}
+                    type="button"
+                    data-fs-viz-option={modeId}
+                    disabled={!lightingAvailable || lightingLevel === 'off'}
+                    onClick={() => onVizMode(modeId)}
+                    className={`rounded-xl border px-2.5 py-1.5 text-left text-[12px] font-medium transition ${
+                      active
+                        ? 'border-white/50 bg-white/22 text-white shadow'
+                        : 'border-white/10 bg-white/[0.05] text-white/65 hover:bg-white/12 hover:text-white'
+                    }`}
+                  >
+                    {k(`vizModes.${modeId}`)}
+                  </button>
+                );
+              })}
+            </div>
+          }
+        />
       </Group>
     </motion.div>
   );

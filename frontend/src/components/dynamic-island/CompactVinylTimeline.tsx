@@ -64,31 +64,25 @@ export function CompactTimeline({ media, tint }: { media: MediaSessionInfo; tint
   const duration = Math.max(0, media.duration_precise_seconds ?? media.duration_seconds ?? 0);
 
   useEffect(() => {
-    let timer: number | null = null;
     let lastSecond = -1;
-    const tick = () => {
-      timer = null;
-      const snap = engine.getSnapshot(performance.now());
+    if (totalRef.current) {
+      totalRef.current.textContent =
+        duration > 0 && media.timeline_available !== false
+          ? I18nEngine.formatMediaTime(duration)
+          : '--:--';
+    }
+    return engine.subscribe((snap) => {
       const ratio = Math.max(0, Math.min(1, snap.ratio));
       if (fillRef.current) fillRef.current.style.transform = `scaleX(${ratio})`;
       const sec = Math.floor(snap.positionSeconds);
       if (sec !== lastSecond) {
         lastSecond = sec;
-        if (elapsedRef.current) elapsedRef.current.textContent = I18nEngine.formatMediaTime(snap.positionSeconds);
+        if (elapsedRef.current) {
+          elapsedRef.current.textContent = I18nEngine.formatMediaTime(snap.positionSeconds);
+        }
       }
-      if (snap.isPlaying && !document.hidden) timer = window.setTimeout(tick, 500);
-    };
-    const onVisibility = () => {
-      if (!document.hidden && timer === null) tick();
-    };
-    tick();
-    if (totalRef.current) totalRef.current.textContent = duration > 0 ? I18nEngine.formatMediaTime(duration) : '--:--';
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [engine, duration, media.is_playing, media.position_seconds, media.progress_seconds, media.track_id]);
+    });
+  }, [engine, duration, media.timeline_available]);
 
   return (
     <div className="flex items-center gap-1.5 font-tabular text-[9.5px] leading-none text-white/60">

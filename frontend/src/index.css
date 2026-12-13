@@ -123,3 +123,22 @@
     animation: none;
   }
 }
+
+/* Unobtrusive translucent Liquid Glass horizontal scrollbar (Clipboard / strips). */
+.liquid-glass-scroll-x {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+.liquid-glass-scroll-x::-webkit-scrollbar {
+  height: 5px;
+}
+.liquid-glass-scroll-x::-webkit-scrollbar-track {
+  background: transparent;
+}
+.liquid-glass-scroll-x::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+}
+.liquid-glass-scroll-x:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.38);
+}

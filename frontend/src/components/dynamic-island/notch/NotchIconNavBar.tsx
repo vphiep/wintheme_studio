@@ -8,6 +8,7 @@ import {
   Headphones,
   Inbox,
   LayoutGrid,
+  ListMusic,
   Music2,
   Sliders,
   Sparkles,
@@ -23,6 +24,7 @@ export const NAV_ITEMS: Array<{
   labelKey: string;
 }> = [
   { id: 'media', icon: Music2, labelKey: 'dynamic-island:expanded.hubTabs.media' },
+  { id: 'queue', icon: ListMusic, labelKey: 'dynamic-island:expanded.hubTabs.queue' },
   { id: 'apps', icon: AppWindow, labelKey: 'dynamic-island:expanded.hubTabs.apps' },
   { id: 'widgets', icon: LayoutGrid, labelKey: 'dynamic-island:notchHub.widgetsTitle' },
   { id: 'utilities', icon: Clock, labelKey: 'dynamic-island:utilities.title' },

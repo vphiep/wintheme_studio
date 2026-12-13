@@ -1,0 +1,1664 @@
+import {
+  ACTIVITY_PRIORITY,
+  expireActivities,
+  isActivityProtectedPanel,
+  isUserInteracting,
+  registerOrUpdateActivity,
+  removeActivity,
+  resolvePriority,
+  transitionActivityStatus,
+  type ActivityRegistryState,
+} from './ActivityManager.ts';
+import {
+  isTerminalActivityStatus,
+  type ActivityRegistrationInput,
+  type IslandActivity,
+  type IslandControllerEvent,
+  type IslandControllerSnapshot,
+  type IslandPolicyConfig,
+  type MediaActivityPayload,
+  type NotificationActivityPayload,
+  type PresentationState,
+} from './islandTypes.ts';
+import type {
+  DynamicIslandConfig,
+  DynamicIslandMode,
+  IslandNotification,
+  MediaSessionInfo,
+} from '../../../types/liquidGlass.ts';
+import type { MediaContentType } from '../../../media/MediaTypeClassifier.ts';
+
+export const DEFAULT_HOVER_ACTIVATION_DELAY_MS = 120;
+export const MOUSE_LEAVE_COLLAPSE_DELAY_MS = 400;
+export const DEFAULT_AUTO_COLLAPSE_MS = 3500;
+export const DEFAULT_NOTIFICATION_DURATION_MS = 4500;
+export const POST_COLLAPSE_HOVER_SUPPRESS_MS = 800;
+
+export const DEFAULT_ISLAND_POLICY: IslandPolicyConfig = {
+  hoverActivationDelayMs: DEFAULT_HOVER_ACTIVATION_DELAY_MS,
+  mouseLeaveCollapseDelayMs: MOUSE_LEAVE_COLLAPSE_DELAY_MS,
+  autoCollapseMs: DEFAULT_AUTO_COLLAPSE_MS,
+  notificationDurationMs: DEFAULT_NOTIFICATION_DURATION_MS,
+  enableHoverExpansion: true,
+  autoActivitySwitching: true,
+  criticalOverridesInteraction: true,
+  defaultExpandedView: 'widgets',
+};
+
+export function policyFromConfig(
+  config?: Partial<DynamicIslandConfig> | null
+): IslandPolicyConfig {
+  const hoverMs =
+    typeof config?.hover_delay_ms === 'number' && Number.isFinite(config.hover_delay_ms)
+      ? Math.max(40, Math.min(2000, config.hover_delay_ms))
+      : DEFAULT_HOVER_ACTIVATION_DELAY_MS;
+  const autoCollapseMs =
+    typeof config?.auto_collapse_seconds === 'number' &&
+    Number.isFinite(config.auto_collapse_seconds) &&
+    config.auto_collapse_seconds > 0
+      ? Math.max(1500, config.auto_collapse_seconds * 1000)
+      : DEFAULT_AUTO_COLLAPSE_MS;
+  const notifMs =
+    typeof config?.notification_duration_ms === 'number' &&
+    Number.isFinite(config.notification_duration_ms)
+      ? Math.max(1200, config.notification_duration_ms)
+      : DEFAULT_NOTIFICATION_DURATION_MS;
+
+  return {
+    hoverActivationDelayMs: hoverMs,
+    mouseLeaveCollapseDelayMs: MOUSE_LEAVE_COLLAPSE_DELAY_MS,
+    autoCollapseMs,
+    notificationDurationMs: notifMs,
+    enableHoverExpansion: config?.enable_hover_expansion !== false,
+    autoActivitySwitching: config?.auto_activity_switching !== false,
+    criticalOverridesInteraction: true,
+    defaultExpandedView: 'widgets',
+  };
+}
+
+export function createInitialIslandControllerState(
+  config?: Partial<DynamicIslandConfig> | null,
+  _now = Date.now()
+): IslandControllerSnapshot {
+  return {
+    appearanceMode: config?.appearance_mode ?? 'adaptive',
+    presentation: 'MINIMAL',
+    restingPresentation: 'MINIMAL',
+    interaction: {
+      hovered: false,
+      pressed: false,
+      focusWithin: false,
+      dragging: false,
+      activeControl: false,
+      pinned: false,
+      expansionReason: 'none',
+      hoverPending: false,
+      collapsePending: false,
+      suppressHoverUntilMs: 0,
+    },
+    policy: policyFromConfig(config),
+    activities: {},
+    activityOrder: [],
+    overlayStack: [],
+    primaryActivityId: null,
+    secondaryActivityIds: [],
+    deferredNotificationIds: [],
+    activeExpandedView: 'widgets',
+    backendMode: 'compact',
+    lastTransitionReason: 'Initialized',
+    epoch: 0,
+  };
+}
+
+function getRegistry(s: IslandControllerSnapshot): ActivityRegistryState {
+  return { activities: s.activities, order: s.activityOrder };
+}
+
+/** Determines the natural resting presentation (MINIMAL vs COMPACT) for a resolved primary activity. */
+function resolveRestingPresentation(
+  primary: IslandActivity | null,
+  autoActivitySwitching: boolean
+): PresentationState {
+  if (!primary || isTerminalActivityStatus(primary.status)) return 'MINIMAL';
+  if (primary.type === 'MEDIA') {
+    const p = primary.payload as MediaActivityPayload;
+    if (!p.media.has_session) return 'MINIMAL';
+    if (!autoActivitySwitching && !p.pinnedSession) return 'MINIMAL';
+    return 'COMPACT';
+  }
+  if (primary.type === 'SYSTEM_TASK' || primary.type === 'DOWNLOAD' || primary.type === 'CLIPBOARD') {
+    return 'COMPACT';
+  }
+  if (primary.type === 'NOTIFICATION') {
+    return 'EXPANDED';
+  }
+  if (primary.type === 'QUICK_CONTROLS' || primary.type === 'LIGHTING') {
+    return 'EXPANDED';
+  }
+  return primary.preferredPresentation ?? 'COMPACT';
+}
+
+function defaultExpandedViewForActivity(
+  primary: IslandActivity | null,
+  defaultView: string
+): string {
+  if (!primary) return defaultView === 'quick' ? 'widgets' : defaultView;
+  switch (primary.type) {
+    case 'MEDIA':
+      return 'media';
+    case 'SYSTEM_TASK':
+      return 'utilities';
+    case 'CLIPBOARD':
+      return 'clipboard';
+    case 'LIGHTING':
+      return 'lighting';
+    case 'QUICK_CONTROLS':
+      return 'quick';
+    case 'DOWNLOAD': {
+      const customView = (primary.payload as { view?: string }).view;
+      return customView || 'queue';
+    }
+    case 'CUSTOM': {
+      const view = (primary.payload as { view?: string }).view;
+      if (view && view !== 'quick') return view;
+      return view || defaultView;
+    }
+    default:
+      return defaultView === 'quick' ? 'widgets' : defaultView;
+  }
+}
+
+function isMediaCompactMusicPill(activity: IslandActivity | null): boolean {
+  if (!activity || activity.type !== 'MEDIA') return false;
+  const payload = activity.payload as MediaActivityPayload;
+  return Boolean(payload.media.has_session && payload.contentType === 'music');
+}
+
+function shouldHoverExpandToExpanded(activity: IslandActivity | null): boolean {
+  if (!activity) return false;
+  if (activity.type === 'MEDIA') {
+    const payload = activity.payload as MediaActivityPayload;
+    return (
+      Boolean(payload.media.has_session && payload.media.is_playing) &&
+      !payload.pinnedUnavailable &&
+      !isMediaCompactMusicPill(activity)
+    );
+  }
+  return false;
+}
+
+/**
+ * Applies Priority Resolution, Overlay Suspension, and Non-destructive Restoration cleanly.
+ */
+function reconcileActivities(
+  state: IslandControllerSnapshot,
+  now: number,
+  reasonPrefix?: string
+): IslandControllerSnapshot {
+  const expired = expireActivities(getRegistry(state), now);
+  let registry = expired.registry;
+  const expiredSet = new Set(expired.expiredIds);
+
+  // Purge terminal IDs from overlay stack so completed/expired/dismissed activities are NEVER restored.
+  let overlayStack = state.overlayStack.filter((id) => {
+    const act = registry.activities[id];
+    return Boolean(act && !isTerminalActivityStatus(act.status) && !expiredSet.has(id));
+  });
+
+  const prevPrimaryId =
+    state.primaryActivityId &&
+    registry.activities[state.primaryActivityId] &&
+    !isTerminalActivityStatus(registry.activities[state.primaryActivityId].status)
+      ? state.primaryActivityId
+      : null;
+
+  const resolution = resolvePriority(
+    registry,
+    state.interaction,
+    state.presentation,
+    state.policy,
+    prevPrimaryId,
+    overlayStack,
+    now
+  );
+
+  const nextPrimary = resolution.primary;
+  const nextPrimaryId = nextPrimary?.id ?? null;
+
+  // Handle overlay suspension when a higher-priority activity temporarily replaces an active one.
+  if (prevPrimaryId && nextPrimaryId && prevPrimaryId !== nextPrimaryId) {
+    const prevAct = registry.activities[prevPrimaryId];
+    if (prevAct && !isTerminalActivityStatus(prevAct.status)) {
+      registry = transitionActivityStatus(registry, prevPrimaryId, 'SUSPENDED', now);
+      if (!overlayStack.includes(prevPrimaryId)) {
+        overlayStack = [...overlayStack, prevPrimaryId];
+      }
+    }
+  }
+
+  // Promote the chosen primary to ACTIVE and remove it from overlayStack.
+  if (nextPrimaryId) {
+    registry = transitionActivityStatus(registry, nextPrimaryId, 'ACTIVE', now);
+    overlayStack = overlayStack.filter((id) => id !== nextPrimaryId);
+  }
+
+  const restingPresentation = resolveRestingPresentation(
+    nextPrimary,
+    state.policy.autoActivitySwitching
+  );
+
+  let nextPresentation = state.presentation;
+  let nextReason = state.interaction.expansionReason;
+  let nextExpandedView = state.activeExpandedView;
+
+  // Determine presentation updates deterministically without destroying user interaction locks:
+  if (nextPrimary?.type === 'NOTIFICATION' && nextPrimary.id !== prevPrimaryId) {
+    // Notification overlay arrived and won priority -> show expanded notification card,
+    // remembering if the user had clicked something open underneath via suspended activity.
+    nextPresentation = 'EXPANDED';
+  } else if (nextPrimary?.type === 'QUICK_CONTROLS') {
+    nextPresentation = 'EXPANDED';
+    nextExpandedView = 'quick';
+  } else if (nextPrimary?.type === 'LIGHTING') {
+    nextPresentation = 'EXPANDED';
+    nextExpandedView = 'lighting';
+  } else if (nextPrimary?.type === 'CUSTOM' && nextPrimary.userInitiated) {
+    nextPresentation = 'EXPANDED';
+    nextExpandedView = defaultExpandedViewForActivity(nextPrimary, state.policy.defaultExpandedView);
+  } else if (state.primaryActivityId !== nextPrimaryId) {
+    // Primary changed (e.g., an overlay was dismissed/expired and we restored a previous activity).
+    const prevWasOverlay =
+      state.primaryActivityId !== null &&
+      (!registry.activities[state.primaryActivityId] ||
+        isTerminalActivityStatus(registry.activities[state.primaryActivityId].status) ||
+        registry.activities[state.primaryActivityId].type === 'NOTIFICATION');
+
+    if (prevWasOverlay) {
+      if (nextPrimary && nextPrimary.preferredPresentation === 'EXPANDED') {
+        nextPresentation = 'EXPANDED';
+        nextExpandedView = defaultExpandedViewForActivity(
+          nextPrimary,
+          state.policy.defaultExpandedView
+        );
+        nextReason = 'click';
+      } else {
+        nextPresentation = restingPresentation;
+        nextReason = 'none';
+        if (nextPresentation === 'MINIMAL' && state.interaction.hovered && state.policy.enableHoverExpansion) {
+          nextPresentation = 'COMPACT';
+          nextReason = 'hover';
+        }
+      }
+    } else if (state.presentation !== 'EXPANDED') {
+      if (nextPrimary?.type === 'MEDIA' && state.policy.autoActivitySwitching) {
+        const p = nextPrimary.payload as MediaActivityPayload;
+        if (p.media.is_playing && (p.contentType === 'video' || p.contentType === 'livestream')) {
+          nextPresentation = 'EXPANDED';
+          nextReason = 'activity';
+        } else {
+          nextPresentation = restingPresentation;
+        }
+      } else {
+        nextPresentation =
+          state.interaction.hovered && state.policy.enableHoverExpansion && restingPresentation === 'MINIMAL'
+            ? 'COMPACT'
+            : restingPresentation;
+      }
+    }
+  } else if (state.presentation !== 'EXPANDED') {
+    // Same primary, non-expanded: keep hover-peek COMPACT if hovered on MINIMAL, else match resting.
+    if (
+      state.interaction.hovered &&
+      state.policy.enableHoverExpansion &&
+      restingPresentation === 'MINIMAL'
+    ) {
+      nextPresentation = 'COMPACT';
+    } else if (state.interaction.expansionReason !== 'hover') {
+      nextPresentation = restingPresentation;
+    }
+  }
+
+  return {
+    ...state,
+    activities: registry.activities,
+    activityOrder: registry.order,
+    overlayStack,
+    primaryActivityId: nextPrimaryId,
+    secondaryActivityIds: resolution.secondary.map((a) => a.id),
+    deferredNotificationIds: resolution.deferredNotificationIds,
+    restingPresentation,
+    presentation: nextPresentation,
+    activeExpandedView: nextExpandedView,
+    interaction: {
+      ...state.interaction,
+      expansionReason: nextReason,
+    },
+    lastTransitionReason: reasonPrefix ? `${reasonPrefix}: ${resolution.reason}` : resolution.reason,
+  };
+}
+
+function mapMediaSessionToActivity(
+  media: MediaSessionInfo,
+  contentType: MediaContentType,
+  pinnedSession: boolean,
+  pinnedUnavailable: boolean,
+  hasUpcomingQueue: boolean
+): ActivityRegistrationInput<MediaActivityPayload> {
+  const priority = pinnedSession
+    ? ACTIVITY_PRIORITY.MEDIA_PINNED
+    : media.is_playing
+    ? ACTIVITY_PRIORITY.MEDIA_PLAYING
+    : ACTIVITY_PRIORITY.MEDIA_PAUSED;
+
+  return {
+    id: 'media:active',
+    type: 'MEDIA',
+    priority,
+    payload: {
+      media,
+      contentType,
+      pinnedSession,
+      pinnedUnavailable,
+      hasUpcomingQueue,
+    },
+    urgency: media.is_playing ? 'normal' : 'passive',
+    preferCompactIndicator: false,
+    userInitiated: false,
+    preferredPresentation:
+      contentType === 'video' || contentType === 'livestream' ? 'EXPANDED' : 'COMPACT',
+  };
+}
+
+function urgencyFromSeverity(severity?: string): 'passive' | 'normal' | 'high' | 'critical' {
+  const s = (severity ?? 'info').toLowerCase();
+  if (s === 'critical' || s === 'urgent') return 'critical';
+  if (s === 'error' || s === 'warning') return 'high';
+  return 'normal';
+}
+
+function deriveBackendMode(s: IslandControllerSnapshot): DynamicIslandMode {
+  const primary = s.primaryActivityId ? s.activities[s.primaryActivityId] : null;
+  if (primary?.type === 'NOTIFICATION' && s.presentation === 'EXPANDED') {
+    return 'notification';
+  }
+  if (s.presentation === 'EXPANDED') {
+    if (primary?.type === 'MEDIA') return 'media';
+    return 'expanded';
+  }
+  return 'compact';
+}
+
+/**
+ * Pure deterministic reducer for the Dynamic Island Controller.
+ * All presentation, interaction, activity lifecycle, priority, and overlay transitions
+ * flow through this single reducer.
+ */
+export function reduceIslandController(
+  state: IslandControllerSnapshot,
+  event: IslandControllerEvent,
+  now = Date.now()
+): IslandControllerSnapshot {
+  const bumpEpoch = (next: IslandControllerSnapshot): IslandControllerSnapshot => ({
+    ...next,
+    epoch: state.epoch + 1,
+  });
+
+  switch (event.type) {
+    case 'SET_APPEARANCE_MODE': {
+      return bumpEpoch({
+        ...state,
+        appearanceMode: event.mode,
+        lastTransitionReason: `Appearance switched to ${event.mode}`,
+      });
+    }
+
+    case 'UPDATE_POLICY': {
+      return bumpEpoch({
+        ...state,
+        policy: { ...state.policy, ...event.patch },
+        lastTransitionReason: 'Updated island policy',
+      });
+    }
+
+    case 'POINTER_ENTER': {
+      const hoverEnabled = event.enableHoverExpansion ?? state.policy.enableHoverExpansion;
+      // Cancel any pending collapse immediately when pointer enters Island or expanded content.
+      const baseInteraction = {
+        ...state.interaction,
+        collapsePending: false,
+      };
+
+      // If already expanded or already hovered, keep hovered immediately and prevent collapse.
+      if (state.presentation === 'EXPANDED' || state.interaction.hovered) {
+        return bumpEpoch({
+          ...state,
+          interaction: {
+            ...baseInteraction,
+            hovered: true,
+            hoverPending: false,
+          },
+          lastTransitionReason: 'Pointer entered active/expanded island (collapse cancelled)',
+        });
+      }
+
+      if (!hoverEnabled || now < state.interaction.suppressHoverUntilMs) {
+        return bumpEpoch({
+          ...state,
+          interaction: {
+            ...baseInteraction,
+            hoverPending: false,
+          },
+          lastTransitionReason: 'Pointer enter (hover expansion suppressed/disabled)',
+        });
+      }
+
+      // Schedule the ~120ms hover activation delay rather than jumping immediately.
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...baseInteraction,
+          hoverPending: true,
+        },
+        lastTransitionReason: 'Pointer enter (armed hover activation delay)',
+      });
+    }
+
+    case 'HOVER_ACTIVATE_TIMER_FIRED': {
+      if (!state.interaction.hoverPending) return state;
+      if (!state.policy.enableHoverExpansion || now < state.interaction.suppressHoverUntilMs) {
+        return bumpEpoch({
+          ...state,
+          interaction: { ...state.interaction, hoverPending: false },
+          lastTransitionReason: 'Hover activation aborted (disabled/suppressed)',
+        });
+      }
+
+      const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
+      let nextPresentation = state.presentation;
+      let nextReason = state.interaction.expansionReason;
+
+      if (state.presentation === 'MINIMAL') {
+        nextPresentation = 'COMPACT';
+        nextReason = 'hover';
+      } else if (state.presentation === 'COMPACT' && shouldHoverExpandToExpanded(primary)) {
+        nextPresentation = 'EXPANDED';
+        nextReason = 'hover';
+      }
+
+      return bumpEpoch({
+        ...state,
+        presentation: nextPresentation,
+        interaction: {
+          ...state.interaction,
+          hovered: true,
+          hoverPending: false,
+          collapsePending: false,
+          expansionReason: nextReason,
+        },
+        lastTransitionReason: `Hover activated (${state.presentation} -> ${nextPresentation})`,
+      });
+    }
+
+    case 'POINTER_LEAVE': {
+      // Rapid pointer movement: cancel any pending 120ms hover activation immediately.
+      const cancelHover = {
+        ...state.interaction,
+        hoverPending: false,
+      };
+
+      const canScheduleCollapse =
+        state.interaction.hovered ||
+        state.interaction.hoverPending ||
+        state.presentation !== state.restingPresentation;
+
+      if (!canScheduleCollapse) {
+        return bumpEpoch({
+          ...state,
+          interaction: cancelHover,
+          lastTransitionReason: 'Pointer left resting island',
+        });
+      }
+
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...cancelHover,
+          collapsePending: true,
+        },
+        lastTransitionReason: 'Pointer leave (armed 400ms collapse delay)',
+      });
+    }
+
+    case 'COLLAPSE_TIMER_FIRED': {
+      if (!state.interaction.collapsePending) return state;
+
+      // Never collapse while pinned or actively interacting.
+      const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
+      const busy =
+        state.interaction.pinned ||
+        state.interaction.pressed ||
+        state.interaction.focusWithin ||
+        state.interaction.dragging ||
+        state.interaction.activeControl;
+
+      if (busy) {
+        return bumpEpoch({
+          ...state,
+          interaction: {
+            ...state.interaction,
+            hovered: false,
+            collapsePending: false,
+          },
+          lastTransitionReason: 'Collapse timer deferred (pinned or interacting)',
+        });
+      }
+
+      // Mouse-leave collapse (400ms) collapses hover-activated states cleanly.
+      // Click-expanded content stays open while interacting and uses idle collapse policy unless hovered-only.
+      if (state.interaction.expansionReason === 'hover') {
+        const nextSnapshot = reconcileActivities(
+          {
+            ...state,
+            presentation: state.restingPresentation,
+            interaction: {
+              ...state.interaction,
+              hovered: false,
+              collapsePending: false,
+              expansionReason: 'none',
+            },
+          },
+          now,
+          'Mouse-leave collapsed hover state'
+        );
+        return bumpEpoch(nextSnapshot);
+      }
+
+      // For click/activity expanded, clear hovered flag; if it's a non-pinned non-protected idle view
+      // that has no active focus, keep open until idle auto-collapse or explicit collapse.
+      void primary;
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          hovered: false,
+          collapsePending: false,
+        },
+        lastTransitionReason: 'Pointer left click-expanded island (hover cleared)',
+      });
+    }
+
+    case 'IDLE_COLLAPSE_TIMER_FIRED': {
+      const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
+      if (
+        state.presentation !== 'EXPANDED' ||
+        state.interaction.pinned ||
+        state.interaction.hovered ||
+        state.interaction.pressed ||
+        state.interaction.focusWithin ||
+        state.interaction.dragging ||
+        state.interaction.activeControl ||
+        isActivityProtectedPanel(primary)
+      ) {
+        return state;
+      }
+      if (primary?.type === 'MEDIA' && (primary.payload as MediaActivityPayload).media.is_playing) {
+        return state;
+      }
+      return reduceIslandController(state, { type: 'COLLAPSE', suppressHoverMs: 0 }, now);
+    }
+
+    case 'POINTER_DOWN': {
+      // Pressing cancels any pending collapse immediately.
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          pressed: true,
+          collapsePending: false,
+        },
+        lastTransitionReason: 'Pointer down (cancelled pending collapse)',
+      });
+    }
+
+    case 'POINTER_UP': {
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          pressed: false,
+        },
+        lastTransitionReason: 'Pointer up',
+      });
+    }
+
+    case 'CLICK': {
+      // Clicking during a pending collapse MUST cancel that collapse!
+      // Clicking MINIMAL or COMPACT opens EXPANDED representing the active/highest-priority Activity.
+      // Clicking an already EXPANDED Island MUST NOT unexpectedly close it.
+      const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
+      const requestedView = event.targetView;
+      const resolvedView =
+        requestedView && requestedView !== 'quick'
+          ? requestedView
+          : state.presentation === 'EXPANDED'
+          ? state.activeExpandedView
+          : defaultExpandedViewForActivity(primary, state.policy.defaultExpandedView);
+
+      let nextState: IslandControllerSnapshot = {
+        ...state,
+        presentation: 'EXPANDED',
+        activeExpandedView: resolvedView,
+        interaction: {
+          ...state.interaction,
+          hoverPending: false,
+          collapsePending: false,
+          expansionReason: 'click',
+        },
+      };
+
+      // If primary exists, mark its preferredPresentation as EXPANDED when user explicitly clicked to open it
+      if (primary && !isTerminalActivityStatus(primary.status)) {
+        nextState = {
+          ...nextState,
+          activities: {
+            ...nextState.activities,
+            [primary.id]: {
+              ...primary,
+              preferredPresentation: 'EXPANDED',
+              updatedAtMs: now,
+            },
+          },
+        };
+      }
+
+      return bumpEpoch({
+        ...nextState,
+        backendMode: deriveBackendMode(nextState),
+        lastTransitionReason:
+          state.presentation === 'EXPANDED'
+            ? 'Click on already expanded island kept open'
+            : `Click expanded island (${resolvedView})`,
+      });
+    }
+
+    case 'FOCUS_WITHIN_CHANGE': {
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          focusWithin: event.active,
+          collapsePending: event.active ? false : state.interaction.collapsePending,
+        },
+        lastTransitionReason: `Focus within: ${event.active}`,
+      });
+    }
+
+    case 'DRAGGING_CHANGE': {
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          dragging: event.active,
+          collapsePending: event.active ? false : state.interaction.collapsePending,
+        },
+        lastTransitionReason: `Dragging: ${event.active}`,
+      });
+    }
+
+    case 'ACTIVE_CONTROL_CHANGE': {
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          activeControl: event.active,
+          collapsePending: event.active ? false : state.interaction.collapsePending,
+        },
+        lastTransitionReason: `Active control: ${event.active}`,
+      });
+    }
+
+    case 'SET_PINNED': {
+      return bumpEpoch({
+        ...state,
+        interaction: {
+          ...state.interaction,
+          pinned: event.pinned,
+          collapsePending: event.pinned ? false : state.interaction.collapsePending,
+        },
+        lastTransitionReason: event.pinned ? 'Island pinned' : 'Island unpinned',
+      });
+    }
+
+    case 'TOGGLE_PINNED': {
+      const nextPinned = !state.interaction.pinned;
+      return reduceIslandController(state, { type: 'SET_PINNED', pinned: nextPinned }, now);
+    }
+
+    case 'SELECT_EXPANDED_VIEW': {
+      const isQuick = event.view === 'quick';
+      if (isQuick) {
+        return reduceIslandController(
+          state,
+          { type: 'OPEN_QUICK_CONTROLS', section: 'quick' },
+          now
+        );
+      }
+      if (event.view === 'lighting') {
+        return reduceIslandController(state, { type: 'OPEN_LIGHTING_STUDIO' }, now);
+      }
+
+      // Close temporary Quick Controls / Lighting user panels when switching to another Expanded view
+      let reg = getRegistry(state);
+      if (reg.activities['quick-controls:active'] && !isTerminalActivityStatus(reg.activities['quick-controls:active'].status)) {
+        reg = transitionActivityStatus(reg, 'quick-controls:active', 'DISMISSED', now);
+      }
+      if (reg.activities['lighting:active'] && !isTerminalActivityStatus(reg.activities['lighting:active'].status)) {
+        reg = transitionActivityStatus(reg, 'lighting:active', 'DISMISSED', now);
+      }
+
+      if (event.view === 'media' && reg.activities['media:active'] && !isTerminalActivityStatus(reg.activities['media:active'].status)) {
+        const mediaAct = reg.activities['media:active'];
+        reg = {
+          ...reg,
+          activities: {
+            ...reg.activities,
+            'media:active': {
+              ...mediaAct,
+              preferredPresentation: 'EXPANDED',
+              updatedAtMs: now,
+            },
+          },
+        };
+      } else {
+        const registered = registerOrUpdateActivity(
+          reg,
+          {
+            id: 'custom:hub',
+            type: 'CUSTOM',
+            priority: ACTIVITY_PRIORITY.USER_PANEL,
+            payload: { view: event.view },
+            userInitiated: true,
+            preferredPresentation: 'EXPANDED',
+          },
+          now
+        );
+        reg = registered.registry;
+      }
+
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: reg.activities,
+          activityOrder: reg.order,
+          presentation: 'EXPANDED',
+          activeExpandedView: event.view,
+          interaction: {
+            ...state.interaction,
+            collapsePending: false,
+            expansionReason: 'click',
+          },
+        },
+        now,
+        `Selected expanded view (${event.view})`
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'OPEN_QUICK_CONTROLS': {
+      const registered = registerOrUpdateActivity(
+        getRegistry(state),
+        {
+          id: 'quick-controls:active',
+          type: 'QUICK_CONTROLS',
+          priority: ACTIVITY_PRIORITY.USER_PANEL,
+          payload: { section: event.section ?? 'quick' },
+          userInitiated: true,
+          preferredPresentation: 'EXPANDED',
+        },
+        now
+      );
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: registered.registry.activities,
+          activityOrder: registered.registry.order,
+          presentation: 'EXPANDED',
+          activeExpandedView: 'quick',
+          interaction: {
+            ...state.interaction,
+            collapsePending: false,
+            expansionReason: 'click',
+          },
+        },
+        now,
+        'Opened Quick Controls view'
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'CLOSE_QUICK_CONTROLS': {
+      const existing = state.activities['quick-controls:active'];
+      if (!existing || isTerminalActivityStatus(existing.status)) {
+        return state;
+      }
+      const nextReg = transitionActivityStatus(
+        getRegistry(state),
+        'quick-controls:active',
+        'DISMISSED',
+        now
+      );
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: nextReg.activities,
+          activityOrder: nextReg.order,
+          interaction: {
+            ...state.interaction,
+            expansionReason: 'none',
+          },
+        },
+        now,
+        'Closed Quick Controls'
+      );
+      // Force restore to resting or restored activity's preferredPresentation
+      const restoredPrimary = reconciled.primaryActivityId
+        ? reconciled.activities[reconciled.primaryActivityId]
+        : null;
+      const finalPresentation =
+        restoredPrimary?.preferredPresentation === 'EXPANDED'
+          ? 'EXPANDED'
+          : reconciled.restingPresentation;
+      const finalState: IslandControllerSnapshot = {
+        ...reconciled,
+        presentation: finalPresentation,
+        interaction: {
+          ...reconciled.interaction,
+          expansionReason: finalPresentation === 'EXPANDED' ? 'click' : 'none',
+        },
+      };
+      return bumpEpoch({ ...finalState, backendMode: deriveBackendMode(finalState) });
+    }
+
+    case 'OPEN_LIGHTING_STUDIO': {
+      const registered = registerOrUpdateActivity(
+        getRegistry(state),
+        {
+          id: 'lighting:active',
+          type: 'LIGHTING',
+          priority: ACTIVITY_PRIORITY.USER_PANEL,
+          payload: {},
+          userInitiated: true,
+          preferredPresentation: 'EXPANDED',
+        },
+        now
+      );
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: registered.registry.activities,
+          activityOrder: registered.registry.order,
+          presentation: 'EXPANDED',
+          activeExpandedView: 'lighting',
+          interaction: {
+            ...state.interaction,
+            collapsePending: false,
+            expansionReason: 'click',
+          },
+        },
+        now,
+        'Opened Lighting Studio'
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'CLOSE_LIGHTING_STUDIO': {
+      const existing = state.activities['lighting:active'];
+      if (!existing || isTerminalActivityStatus(existing.status)) return state;
+      const nextReg = transitionActivityStatus(
+        getRegistry(state),
+        'lighting:active',
+        'DISMISSED',
+        now
+      );
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: nextReg.activities,
+          activityOrder: nextReg.order,
+          interaction: {
+            ...state.interaction,
+            expansionReason: 'none',
+          },
+        },
+        now,
+        'Closed Lighting Studio'
+      );
+      const restoredPrimary = reconciled.primaryActivityId
+        ? reconciled.activities[reconciled.primaryActivityId]
+        : null;
+      const finalPresentation =
+        restoredPrimary?.preferredPresentation === 'EXPANDED'
+          ? 'EXPANDED'
+          : reconciled.restingPresentation;
+      const finalState: IslandControllerSnapshot = {
+        ...reconciled,
+        presentation: finalPresentation,
+        interaction: {
+          ...reconciled.interaction,
+          expansionReason: finalPresentation === 'EXPANDED' ? 'click' : 'none',
+        },
+      };
+      return bumpEpoch({ ...finalState, backendMode: deriveBackendMode(finalState) });
+    }
+
+    case 'COLLAPSE': {
+      let reg = getRegistry(state);
+      // Dismiss transient user-initiated panels on explicit collapse so resting state returns cleanly
+      for (const transientId of ['quick-controls:active', 'lighting:active', 'custom:hub']) {
+        const act = reg.activities[transientId];
+        if (act && !isTerminalActivityStatus(act.status)) {
+          reg = transitionActivityStatus(reg, transientId, 'DISMISSED', now);
+        }
+      }
+      // Reset media preferredPresentation back to COMPACT when collapsed
+      const mediaAct = reg.activities['media:active'];
+      if (mediaAct && !isTerminalActivityStatus(mediaAct.status)) {
+        reg = {
+          ...reg,
+          activities: {
+            ...reg.activities,
+            'media:active': {
+              ...mediaAct,
+              preferredPresentation: 'COMPACT',
+            },
+          },
+        };
+      }
+
+      const suppressMs = event.suppressHoverMs ?? POST_COLLAPSE_HOVER_SUPPRESS_MS;
+      const base = reconcileActivities(
+        {
+          ...state,
+          activities: reg.activities,
+          activityOrder: reg.order,
+          overlayStack: [],
+          interaction: {
+            ...state.interaction,
+            hovered: false,
+            pressed: false,
+            focusWithin: false,
+            activeControl: false,
+            hoverPending: false,
+            collapsePending: false,
+            pinned: false,
+            expansionReason: 'none',
+            suppressHoverUntilMs: suppressMs > 0 ? now + suppressMs : state.interaction.suppressHoverUntilMs,
+          },
+        },
+        now,
+        'Collapsed island'
+      );
+      const finalState: IslandControllerSnapshot = {
+        ...base,
+        presentation: base.restingPresentation,
+      };
+      return bumpEpoch({ ...finalState, backendMode: deriveBackendMode(finalState) });
+    }
+
+    case 'ESCAPE': {
+      const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
+      if (primary?.type === 'QUICK_CONTROLS') {
+        return reduceIslandController(state, { type: 'CLOSE_QUICK_CONTROLS' }, now);
+      }
+      if (primary?.type === 'LIGHTING') {
+        return reduceIslandController(state, { type: 'CLOSE_LIGHTING_STUDIO' }, now);
+      }
+      if (primary?.type === 'NOTIFICATION') {
+        return reduceIslandController(state, { type: 'DISMISS_NOTIFICATION', id: null }, now);
+      }
+      if (state.presentation !== state.restingPresentation || state.interaction.pinned) {
+        return reduceIslandController(state, { type: 'COLLAPSE' }, now);
+      }
+      return state;
+    }
+
+    case 'OUTSIDE_CLICK': {
+      // Pinned island must remain open on passive outside clicks.
+      if (state.interaction.pinned) {
+        return state;
+      }
+      if (state.presentation === state.restingPresentation) {
+        return state;
+      }
+      return reduceIslandController(state, { type: 'COLLAPSE' }, now);
+    }
+
+    case 'WINDOW_BLUR': {
+      if (event.pointerStillInside) {
+        return bumpEpoch({
+          ...state,
+          interaction: {
+            ...state.interaction,
+            pressed: false,
+            focusWithin: false,
+            activeControl: false,
+          },
+          lastTransitionReason: 'Window blur (pointer still inside)',
+        });
+      }
+      const next: IslandControllerSnapshot = {
+        ...state,
+        interaction: {
+          ...state.interaction,
+          hovered: false,
+          pressed: false,
+          focusWithin: false,
+          activeControl: false,
+          hoverPending: false,
+          collapsePending: false,
+        },
+      };
+      if (!next.interaction.pinned && next.interaction.expansionReason === 'hover') {
+        const collapsed = reconcileActivities(
+          {
+            ...next,
+            presentation: next.restingPresentation,
+            interaction: { ...next.interaction, expansionReason: 'none' },
+          },
+          now,
+          'Window blur collapsed hover state'
+        );
+        return bumpEpoch({ ...collapsed, backendMode: deriveBackendMode(collapsed) });
+      }
+      return bumpEpoch({ ...next, lastTransitionReason: 'Window blur cleared transient interaction' });
+    }
+
+    case 'DOCUMENT_HIDDEN': {
+      const next: IslandControllerSnapshot = {
+        ...state,
+        interaction: {
+          ...state.interaction,
+          hovered: false,
+          pressed: false,
+          focusWithin: false,
+          activeControl: false,
+          hoverPending: false,
+          collapsePending: false,
+        },
+      };
+      if (!next.interaction.pinned && next.interaction.expansionReason === 'hover') {
+        const collapsed = reconcileActivities(
+          {
+            ...next,
+            presentation: next.restingPresentation,
+            interaction: { ...next.interaction, expansionReason: 'none' },
+          },
+          now,
+          'Document hidden collapsed hover state'
+        );
+        return bumpEpoch({ ...collapsed, backendMode: deriveBackendMode(collapsed) });
+      }
+      return bumpEpoch({ ...next, lastTransitionReason: 'Document hidden' });
+    }
+
+    case 'REGISTER_ACTIVITY': {
+      const registered = registerOrUpdateActivity(getRegistry(state), event.activity, now);
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: registered.registry.activities,
+          activityOrder: registered.registry.order,
+        },
+        now,
+        `Registered ${event.activity.type}`
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'COMPLETE_ACTIVITY': {
+      const existing = state.activities[event.id];
+      if (!existing || isTerminalActivityStatus(existing.status)) return state;
+      const nextReg = transitionActivityStatus(getRegistry(state), event.id, 'COMPLETED', now);
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: nextReg.activities,
+          activityOrder: nextReg.order,
+        },
+        now,
+        `Completed ${event.id}`
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'DISMISS_ACTIVITY': {
+      const existing = state.activities[event.id];
+      if (!existing || isTerminalActivityStatus(existing.status)) return state;
+      const nextReg = transitionActivityStatus(getRegistry(state), event.id, 'DISMISSED', now);
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: nextReg.activities,
+          activityOrder: nextReg.order,
+        },
+        now,
+        `Dismissed ${event.id}`
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'PUSH_NOTIFICATION': {
+      const urgency = event.urgency ?? urgencyFromSeverity(event.notification.severity);
+      const groupKey =
+        event.groupKey ??
+        `${(event.notification.app_name || 'system').trim().toLowerCase()}:${urgency}`;
+      const ttlMs = event.ttlMs ?? state.policy.notificationDurationMs;
+      const item = {
+        id: event.notification.id,
+        title: event.notification.title,
+        body: event.notification.body,
+        appName: event.notification.app_name,
+        severity: event.notification.severity,
+        timestamp: event.notification.timestamp,
+      };
+      const payload: NotificationActivityPayload = {
+        latest: item,
+        items: [item],
+        count: 1,
+        groupKey,
+      };
+      const registered = registerOrUpdateActivity(
+        getRegistry(state),
+        {
+          id: `notif:${groupKey}`,
+          type: 'NOTIFICATION',
+          payload,
+          urgency,
+          groupKey,
+          ttlMs,
+          preferredPresentation: 'EXPANDED',
+        },
+        now
+      );
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: registered.registry.activities,
+          activityOrder: registered.registry.order,
+        },
+        now,
+        `Notification pushed (${urgency})`
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'DISMISS_NOTIFICATION': {
+      let reg = getRegistry(state);
+      if (event.id) {
+        // Match either exact activity ID, groupKey ID, or item inside a grouped notification.
+        const direct = reg.activities[event.id];
+        if (direct && direct.type === 'NOTIFICATION') {
+          reg = transitionActivityStatus(reg, event.id, 'DISMISSED', now);
+        } else {
+          for (const act of Object.values(reg.activities)) {
+            if (act.type !== 'NOTIFICATION' || isTerminalActivityStatus(act.status)) continue;
+            const p = act.payload as NotificationActivityPayload;
+            if (p.latest.id === event.id || p.items.some((i) => i.id === event.id)) {
+              reg = transitionActivityStatus(reg, act.id, 'DISMISSED', now);
+            }
+          }
+        }
+      } else {
+        // Dismiss primary notification (or highest-priority active/pending notification).
+        const primary = state.primaryActivityId ? reg.activities[state.primaryActivityId] : null;
+        if (primary && primary.type === 'NOTIFICATION') {
+          reg = transitionActivityStatus(reg, primary.id, 'DISMISSED', now);
+        } else {
+          const anyNotif = Object.values(reg.activities)
+            .filter((a) => a.type === 'NOTIFICATION' && !isTerminalActivityStatus(a.status))
+            .sort((a, b) => b.priority - a.priority || b.updatedAtMs - a.updatedAtMs)[0];
+          if (anyNotif) {
+            reg = transitionActivityStatus(reg, anyNotif.id, 'DISMISSED', now);
+          }
+        }
+      }
+
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: reg.activities,
+          activityOrder: reg.order,
+        },
+        now,
+        'Notification dismissed'
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'EXPIRATION_TICK': {
+      const reconciled = reconcileActivities(state, now, 'Expiration tick');
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'ACTIVATE_SECONDARY': {
+      const act = state.activities[event.id];
+      if (!act || isTerminalActivityStatus(act.status)) return state;
+      const view = defaultExpandedViewForActivity(act, state.policy.defaultExpandedView);
+      const nextReg: ActivityRegistryState = {
+        ...getRegistry(state),
+        activities: {
+          ...state.activities,
+          [act.id]: {
+            ...act,
+            priority: Math.max(act.priority, ACTIVITY_PRIORITY.USER_PANEL),
+            userInitiated: act.type === 'CUSTOM' || act.type === 'LIGHTING' || act.type === 'QUICK_CONTROLS',
+            preferredPresentation: 'EXPANDED',
+            updatedAtMs: now,
+          },
+        },
+      };
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          activities: nextReg.activities,
+          activityOrder: nextReg.order,
+          presentation: 'EXPANDED',
+          activeExpandedView: view,
+          interaction: {
+            ...state.interaction,
+            collapsePending: false,
+            expansionReason: 'click',
+          },
+        },
+        now,
+        `Activated secondary (${act.id})`
+      );
+      return bumpEpoch({ ...reconciled, backendMode: deriveBackendMode(reconciled) });
+    }
+
+    case 'SYNC_BACKEND_STATE': {
+      const nextPolicy = event.config ? policyFromConfig(event.config) : state.policy;
+      const nextAppearance = event.config?.appearance_mode ?? state.appearanceMode;
+      let reg = getRegistry(state);
+
+      // 1) Media activity sync (preserve active media even when suspended by an overlay)
+      if (event.media.has_session) {
+        const prevMedia = reg.activities['media:active'];
+        const prevPreferred =
+          prevMedia && !isTerminalActivityStatus(prevMedia.status)
+            ? prevMedia.preferredPresentation
+            : undefined;
+        const input = mapMediaSessionToActivity(
+          event.media,
+          event.contentType,
+          Boolean(event.pinnedSession),
+          Boolean(event.pinnedUnavailable),
+          Boolean(event.hasUpcomingQueue)
+        );
+        if (prevPreferred === 'EXPANDED') {
+          input.preferredPresentation = 'EXPANDED';
+        }
+        reg = registerOrUpdateActivity(reg, input, now).registry;
+      } else if (reg.activities['media:active'] && !isTerminalActivityStatus(reg.activities['media:active'].status)) {
+        reg = removeActivity(reg, 'media:active');
+      }
+
+      // 2) Timer activity sync -> SYSTEM_TASK
+      if (event.timerOnIsland !== false && event.timer) {
+        const isAlert = event.timer.status === 'COMPLETED';
+        reg = registerOrUpdateActivity(
+          reg,
+          {
+            id: 'system-task:timer',
+            type: 'SYSTEM_TASK',
+            priority: isAlert ? ACTIVITY_PRIORITY.TIMER_ALERT : ACTIVITY_PRIORITY.SYSTEM_TASK,
+            urgency: isAlert ? 'high' : 'normal',
+            payload: {
+              taskKind: event.timer.kind,
+              label: event.timer.kind === 'countdown' ? 'Timer' : 'Stopwatch',
+              timer: event.timer,
+            },
+            preferredPresentation: 'COMPACT',
+          },
+          now
+        ).registry;
+      } else if (reg.activities['system-task:timer']) {
+        reg = removeActivity(reg, 'system-task:timer');
+      }
+
+      // 3) Notification sync from backend (without overwriting dismissed/expired or grouping)
+      const incomingNotifs: IslandNotification[] = [];
+      if (event.activeNotification) incomingNotifs.push(event.activeNotification);
+      if (event.notificationQueue) {
+        for (const qn of event.notificationQueue) {
+          if (!incomingNotifs.some((x) => x.id === qn.id)) incomingNotifs.push(qn);
+        }
+      }
+
+      // Remove backend notification activities whose backend notification is no longer present
+      const incomingNotifIds = new Set(incomingNotifs.map((n) => n.id));
+      for (const act of Object.values(reg.activities)) {
+        if (act.type === 'NOTIFICATION' && act.id.startsWith('notif-backend:')) {
+          const p = act.payload as NotificationActivityPayload;
+          if (!incomingNotifIds.has(p.latest.id) && !isTerminalActivityStatus(act.status)) {
+            reg = transitionActivityStatus(reg, act.id, 'DISMISSED', now);
+          }
+        }
+      }
+
+      for (const n of incomingNotifs) {
+        const urgency = urgencyFromSeverity(n.severity);
+        const groupKey = `${(n.app_name || 'system').trim().toLowerCase()}:${urgency}`;
+        const actId = `notif-backend:${groupKey}`;
+        const existing = reg.activities[actId];
+        const existingItemIncluded =
+          existing &&
+          (existing.payload as NotificationActivityPayload).items.some((i) => i.id === n.id);
+        if (existingItemIncluded) continue;
+
+        const item = {
+          id: n.id,
+          title: n.title,
+          body: n.body,
+          appName: n.app_name,
+          severity: n.severity,
+          timestamp: n.timestamp,
+        };
+        reg = registerOrUpdateActivity(
+          reg,
+          {
+            id: actId,
+            type: 'NOTIFICATION',
+            urgency,
+            groupKey,
+            ttlMs: nextPolicy.notificationDurationMs,
+            preferredPresentation: 'EXPANDED',
+            payload: {
+              latest: item,
+              items: [item],
+              count: 1,
+              groupKey,
+            },
+          },
+          now
+        ).registry;
+      }
+
+      // 4) Explicit backend mode synchronization when backend explicitly changed mode (e.g. tray/hotkey/preview)
+      let nextPresentation = state.presentation;
+      let nextExpandedView = state.activeExpandedView;
+      let nextReason = state.interaction.expansionReason;
+
+      const backendModeChanged = event.backendMode !== state.backendMode;
+      if (backendModeChanged) {
+        if (event.backendMode === 'expanded' || event.backendMode === 'interactive') {
+          nextPresentation = 'EXPANDED';
+          nextReason = 'click';
+          if (nextExpandedView === 'quick') nextExpandedView = nextPolicy.defaultExpandedView;
+        } else if (event.backendMode === 'media') {
+          nextPresentation = 'EXPANDED';
+          nextExpandedView = 'media';
+          nextReason = 'activity';
+          if (reg.activities['media:active'] && !isTerminalActivityStatus(reg.activities['media:active'].status)) {
+            reg = {
+              ...reg,
+              activities: {
+                ...reg.activities,
+                'media:active': {
+                  ...reg.activities['media:active'],
+                  preferredPresentation: 'EXPANDED',
+                },
+              },
+            };
+          }
+        } else if (event.backendMode === 'system_status') {
+          nextPresentation = 'COMPACT';
+        } else if (event.backendMode === 'compact') {
+          // Only collapse frontend EXPANDED if not pinned and not actively interacting
+          const primary = state.primaryActivityId ? reg.activities[state.primaryActivityId] : null;
+          if (!state.interaction.pinned && !isUserInteracting(state.interaction, primary, state.presentation)) {
+            nextPresentation = 'MINIMAL';
+            nextReason = 'none';
+          }
+        }
+      }
+
+      const reconciled = reconcileActivities(
+        {
+          ...state,
+          appearanceMode: nextAppearance,
+          policy: nextPolicy,
+          activities: reg.activities,
+          activityOrder: reg.order,
+          presentation: nextPresentation,
+          activeExpandedView: nextExpandedView,
+          backendMode: event.backendMode,
+          interaction: {
+            ...state.interaction,
+            expansionReason: nextReason,
+          },
+        },
+        now,
+        'Synced backend state'
+      );
+      return bumpEpoch(reconciled);
+    }
+  }
+}
+
+export interface IslandTimerScheduler {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const defaultScheduler: IslandTimerScheduler = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/**
+ * Central Island Controller coordinating Presentation, Activity Lifecycle, Interaction State,
+ * Priority Resolution, and all hover/collapse/expiration timers in a single deterministic owner.
+ */
+export class IslandController {
+  private snapshot: IslandControllerSnapshot;
+  private readonly scheduler: IslandTimerScheduler;
+  private readonly listeners = new Set<(snap: IslandControllerSnapshot) => void>();
+
+  private hoverActivateHandle: unknown = null;
+  private collapseHandle: unknown = null;
+  private idleCollapseHandle: unknown = null;
+  private expirationHandle: unknown = null;
+
+  constructor(
+    config?: Partial<DynamicIslandConfig> | null,
+    scheduler: IslandTimerScheduler = defaultScheduler
+  ) {
+    this.scheduler = scheduler;
+    this.snapshot = createInitialIslandControllerState(config, scheduler.now());
+  }
+
+  get state(): IslandControllerSnapshot {
+    return this.snapshot;
+  }
+
+  get epoch(): number {
+    return this.snapshot.epoch;
+  }
+
+  subscribe(listener: (snap: IslandControllerSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  dispatch(event: IslandControllerEvent): IslandControllerSnapshot {
+    const now = this.scheduler.now();
+    const prev = this.snapshot;
+    const next = reduceIslandController(prev, event, now);
+    if (next !== prev) {
+      this.snapshot = next;
+      this.reconcileTimers(now);
+      for (const fn of [...this.listeners]) {
+        fn(next);
+      }
+    } else {
+      this.reconcileTimers(now);
+    }
+    return this.snapshot;
+  }
+
+  /**
+   * Returns true if an async callback started at `capturedEpoch` is still valid.
+   * Obsolete async cursor/IPC checks MUST call this before dispatching any side-effect.
+   */
+  isEpochCurrent(capturedEpoch: number): boolean {
+    return this.snapshot.epoch === capturedEpoch;
+  }
+
+  getPrimaryActivity(): IslandActivity | null {
+    const id = this.snapshot.primaryActivityId;
+    return id ? this.snapshot.activities[id] ?? null : null;
+  }
+
+  getSecondaryActivities(): IslandActivity[] {
+    return this.snapshot.secondaryActivityIds
+      .map((id) => this.snapshot.activities[id])
+      .filter((a): a is IslandActivity => Boolean(a && !isTerminalActivityStatus(a.status)));
+  }
+
+  dispose(): void {
+    this.clearHoverActivateTimer();
+    this.clearCollapseTimer();
+    this.clearIdleCollapseTimer();
+    this.clearExpirationTimer();
+    this.listeners.clear();
+  }
+
+  private clearHoverActivateTimer() {
+    if (this.hoverActivateHandle !== null) {
+      this.scheduler.clearTimeout(this.hoverActivateHandle);
+      this.hoverActivateHandle = null;
+    }
+  }
+
+  private clearCollapseTimer() {
+    if (this.collapseHandle !== null) {
+      this.scheduler.clearTimeout(this.collapseHandle);
+      this.collapseHandle = null;
+    }
+  }
+
+  private clearIdleCollapseTimer() {
+    if (this.idleCollapseHandle !== null) {
+      this.scheduler.clearTimeout(this.idleCollapseHandle);
+      this.idleCollapseHandle = null;
+    }
+  }
+
+  private clearExpirationTimer() {
+    if (this.expirationHandle !== null) {
+      this.scheduler.clearTimeout(this.expirationHandle);
+      this.expirationHandle = null;
+    }
+  }
+
+  private reconcileTimers(now: number) {
+    const s = this.snapshot;
+    const expectedEpoch = s.epoch;
+
+    // 1) Hover activation timer (~120 ms)
+    this.clearHoverActivateTimer();
+    if (s.interaction.hoverPending) {
+      this.hoverActivateHandle = this.scheduler.setTimeout(() => {
+        this.hoverActivateHandle = null;
+        if (this.snapshot.epoch === expectedEpoch && this.snapshot.interaction.hoverPending) {
+          this.dispatch({ type: 'HOVER_ACTIVATE_TIMER_FIRED' });
+        }
+      }, s.policy.hoverActivationDelayMs);
+    }
+
+    // 2) Mouse-leave collapse timer (400 ms)
+    this.clearCollapseTimer();
+    if (s.interaction.collapsePending) {
+      this.collapseHandle = this.scheduler.setTimeout(() => {
+        this.collapseHandle = null;
+        if (this.snapshot.epoch === expectedEpoch && this.snapshot.interaction.collapsePending) {
+          this.dispatch({ type: 'COLLAPSE_TIMER_FIRED' });
+        }
+      }, s.policy.mouseLeaveCollapseDelayMs);
+    }
+
+    // 3) Idle auto-collapse timer for click-expanded non-pinned, non-interacting states
+    this.clearIdleCollapseTimer();
+    const primary = this.getPrimaryActivity();
+    const playingMedia =
+      primary?.type === 'MEDIA' && (primary.payload as MediaActivityPayload).media.is_playing;
+    const shouldArmIdleCollapse =
+      s.presentation === 'EXPANDED' &&
+      !s.interaction.pinned &&
+      !s.interaction.hovered &&
+      !s.interaction.pressed &&
+      !s.interaction.focusWithin &&
+      !s.interaction.dragging &&
+      !s.interaction.activeControl &&
+      !s.interaction.collapsePending &&
+      !isActivityProtectedPanel(primary) &&
+      primary?.type !== 'NOTIFICATION' &&
+      !playingMedia &&
+      s.policy.autoCollapseMs > 0;
+
+    if (shouldArmIdleCollapse) {
+      this.idleCollapseHandle = this.scheduler.setTimeout(() => {
+        this.idleCollapseHandle = null;
+        if (this.snapshot.epoch === expectedEpoch) {
+          this.dispatch({ type: 'IDLE_COLLAPSE_TIMER_FIRED' });
+        }
+      }, s.policy.autoCollapseMs);
+    }
+
+    // 4) Single earliest activity expiration timer (no polling!)
+    this.clearExpirationTimer();
+    let earliestDeadline: number | null = null;
+    for (const id of s.activityOrder) {
+      const act = s.activities[id];
+      if (!act || isTerminalActivityStatus(act.status) || act.expiresAtMs === null) continue;
+      if (earliestDeadline === null || act.expiresAtMs < earliestDeadline) {
+        earliestDeadline = act.expiresAtMs;
+      }
+    }
+    if (earliestDeadline !== null) {
+      const delay = Math.max(0, earliestDeadline - now);
+      this.expirationHandle = this.scheduler.setTimeout(() => {
+        this.expirationHandle = null;
+        this.dispatch({ type: 'EXPIRATION_TICK' });
+      }, delay);
+    }
+  }
+}
+
+export function resolveVisualSilhouetteForController(
+  snapshot: Pick<
+    IslandControllerSnapshot,
+    'appearanceMode' | 'presentation' | 'primaryActivityId' | 'activities' | 'activeExpandedView'
+  >
+): 'notch' | 'dynamic_island' {
+  if (snapshot.appearanceMode === 'notch') return 'notch';
+  if (snapshot.appearanceMode === 'dynamic_island') return 'dynamic_island';
+
+  const primary = snapshot.primaryActivityId
+    ? snapshot.activities[snapshot.primaryActivityId]
+    : null;
+  if (!primary || isTerminalActivityStatus(primary.status)) {
+    return 'notch';
+  }
+  if (primary.type === 'QUICK_CONTROLS') {
+    return 'notch';
+  }
+  if (primary.type === 'CUSTOM' && snapshot.activeExpandedView === 'widgets') {
+    return 'notch';
+  }
+  return 'dynamic_island';
+}
+

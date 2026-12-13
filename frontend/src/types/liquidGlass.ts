@@ -143,6 +143,7 @@ export interface MediaSessionInfo {
   repeat_mode?: 'none' | 'track' | 'list';
   min_seek_seconds?: number;
   max_seek_seconds?: number;
+  timeline_available?: boolean;
   title: string;
   artist: string;
   album: string;
@@ -152,12 +153,101 @@ export interface MediaSessionInfo {
   position_seconds?: number;
   duration_precise_seconds?: number;
   playback_rate?: number;
+  position_updated_ms?: number;
   timestamp_ms?: number;
+  snapshot_seq?: number;
   sessions?: MediaSessionSummary[];
   selected_session_id?: string | null;
   browser_context?: BrowserMediaContext | null;
   /** undefined/null = nothing pinned; false = the pinned session disappeared. */
   pinned_session_available?: boolean | null;
+}
+
+export type QueueSourceKind =
+  | 'local_file'
+  | 'playlist'
+  | 'album'
+  | 'external_app'
+  | 'streaming';
+
+export type QueueRepeatMode = 'none' | 'list' | 'track';
+export type QueuePlaybackMode = 'idle' | 'internal' | 'external';
+export type QueueSection = 'queue' | 'context';
+export type QueueInsertTarget = 'queue' | 'next' | 'context' | 'play_now';
+export type ExternalQueueOrigin =
+  | 'internal_queue'
+  | 'external_queue'
+  | 'external_queue_unavailable';
+export type ExternalQueueAvailability =
+  | 'not_applicable'
+  | 'disconnected'
+  | 'authenticating'
+  | 'loading'
+  | 'available'
+  | 'premium_required'
+  | 'no_active_device'
+  | 'rate_limited'
+  | 'error';
+
+export interface SpotifyAuthStatus {
+  configured_client_id: boolean;
+  client_id_preview?: string | null;
+  connected: boolean;
+  account_name?: string | null;
+  has_playback_scope: boolean;
+  availability: ExternalQueueAvailability;
+  status_message?: string | null;
+  redirect_uri: string;
+}
+
+export interface QueueTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration_seconds: number;
+  source_kind: QueueSourceKind;
+  source_label: string;
+  file_path?: string | null;
+  artwork_key?: string | null;
+  available: boolean;
+  added_at_ms: number;
+  played_at_ms?: number | null;
+}
+
+export interface QueueCapabilities {
+  mode: QueuePlaybackMode;
+  queue_source_kind?: ExternalQueueOrigin;
+  provider_id?: string | null;
+  provider_status?: ExternalQueueAvailability;
+  can_control_queue: boolean;
+  can_play_pause: boolean;
+  can_skip_previous: boolean;
+  can_skip_next: boolean;
+  can_shuffle: boolean;
+  can_repeat: boolean;
+  can_seek: boolean;
+  external_app_name?: string | null;
+  external_limitation_note?: string | null;
+}
+
+export interface PlaybackQueueSnapshot {
+  active_source: QueuePlaybackMode;
+  current: QueueTrack | null;
+  is_playing: boolean;
+  position_seconds: number;
+  duration_seconds: number;
+  next_in_queue: QueueTrack[];
+  next_from_context: QueueTrack[];
+  context_label?: string | null;
+  recently_played: QueueTrack[];
+  shuffle: boolean;
+  repeat: QueueRepeatMode;
+  capabilities: QueueCapabilities;
+  last_error?: string | null;
+  total_upcoming: number;
+  external_queue_synced_at_ms?: number | null;
+  spotify_status?: SpotifyAuthStatus | null;
 }
 
 export interface AudioSpectrumFrame {

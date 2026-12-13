@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sun, Trash2, Volume2 } from 'lucide-react';
 import { useI18n } from '../localization';
 import { useMediaOverrideStore } from '../media/MediaOverrideStore';
@@ -7,6 +7,8 @@ import { useMediaClassification } from '../media/useMediaClassification';
 import { useAppStore } from '../stores/useAppStore';
 import type { DefaultMediaPresentation } from '../types/liquidGlass';
 import { SideHudPill } from '../components/dynamic-island/SideHudPill';
+import type { ActiveIslandHud } from '../components/dynamic-island/notch/useIslandHud';
+import { PlaybackQueuePanel } from '../components/queue/PlaybackQueuePanel';
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import {
   StudioBadge,
@@ -47,6 +49,24 @@ export function MediaPage() {
   );
   const [hudVolume, setHudVolume] = useState(64);
   const [hudBrightness, setHudBrightness] = useState(80);
+  const [previewHud, setPreviewHud] = useState<ActiveIslandHud | null>(null);
+  const previewHudSeqRef = useRef(0);
+  const previewHudTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (previewHudTimerRef.current !== null) window.clearTimeout(previewHudTimerRef.current);
+    },
+    []
+  );
+  const triggerPreviewHud = (next: Omit<ActiveIslandHud, 'seq'>) => {
+    previewHudSeqRef.current += 1;
+    setPreviewHud({ ...next, seq: previewHudSeqRef.current });
+    if (previewHudTimerRef.current !== null) window.clearTimeout(previewHudTimerRef.current);
+    previewHudTimerRef.current = window.setTimeout(() => {
+      previewHudTimerRef.current = null;
+      setPreviewHud(null);
+    }, 1800);
+  };
   const overrides = useMediaOverrideStore((s) => s.overrides);
   const setOverride = useMediaOverrideStore((s) => s.setOverride);
   const clearOverrides = useMediaOverrideStore((s) => s.clearOverrides);
@@ -118,6 +138,8 @@ export function MediaPage() {
             accentHex={appearance?.accent_color ?? '#38BDF8'}
             darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
             mode="media"
+            forceSampleMedia={classification.type !== 'music'}
+            systemHudOverride={previewHud}
             configPatch={{
               default_media_presentation:
                 hoveredPresentation ?? cfg.default_media_presentation ?? 'compact_pill',
@@ -141,7 +163,11 @@ export function MediaPage() {
                 label={t('dynamic-island:systemStatus.volume')}
                 tintHex={appearance?.accent_color ?? '#38BDF8'}
                 themeId={cfg.theme_id}
-                onChange={setHudVolume}
+                onIconClick={() => triggerPreviewHud({ kind: 'volume', value: hudVolume, muted: hudVolume === 0 })}
+                onChange={(v) => {
+                  setHudVolume(v);
+                  triggerPreviewHud({ kind: 'volume', value: v, muted: v === 0 });
+                }}
               />
               <SideHudPill
                 icon={<Sun className="h-3.5 w-3.5" />}
@@ -149,12 +175,28 @@ export function MediaPage() {
                 label={t('dynamic-island:systemStatus.brightness')}
                 tintHex={appearance?.accent_color ?? '#38BDF8'}
                 themeId={cfg.theme_id}
-                onChange={setHudBrightness}
+                onIconClick={() => triggerPreviewHud({ kind: 'brightness', value: hudBrightness, muted: false })}
+                onChange={(v) => {
+                  setHudBrightness(v);
+                  triggerPreviewHud({ kind: 'brightness', value: v, muted: false });
+                }}
               />
             </div>
           </div>
         </div>
       </StudioSection>
+
+      <div id="queue">
+        <StudioSection
+          title={t('media:queue.title')}
+          description={t('media:queue.subtitle')}
+        >
+          <PlaybackQueuePanel
+            density="studio"
+            accentHex={appearance?.accent_color ?? '#38BDF8'}
+          />
+        </StudioSection>
+      </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Live Source Detection & Classification */}

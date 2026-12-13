@@ -12,6 +12,8 @@ import {
   MicOff,
   Moon,
   Music2,
+  Pin,
+  PinOff,
   Sliders,
   Sparkles,
   Sun,
@@ -40,10 +42,12 @@ import { NotchTodoView } from './notch/NotchTodoView';
 import { NotchUtilitiesView } from './notch/NotchUtilitiesView';
 import { NotchWidgetsView } from './notch/NotchWidgetsView';
 import { ShelfPanel } from './notch/ShelfPanel';
+import { PlaybackQueuePanel } from '../queue/PlaybackQueuePanel';
 import { MarqueeText } from './MarqueeText';
 
 export type HubTab =
   | 'media'
+  | 'queue'
   | 'apps'
   | 'utilities'
   | 'widgets'
@@ -82,6 +86,11 @@ interface DynamicIslandExpandedProps {
   onActivity: () => void;
   /** Ask the hub to jump to a tab (e.g. Shelf after a file drop). `nonce` re-triggers. */
   requestedTab?: { tab: HubTab; nonce: number } | null;
+  /** Persistence flag for keeping Expanded open across pointer-leave / auto-collapse. */
+  pinned?: boolean;
+  onTogglePinned?: () => void;
+  /** Grouped notification count from ActivityManager when multiple notifications share a group. */
+  notificationGroupCount?: number;
 }
 
 const PRESETS: AmbientModePreset[] = [
@@ -93,7 +102,7 @@ const PRESETS: AmbientModePreset[] = [
 
 export function DynamicIslandExpanded({
   state,
-  silhouette = 'dynamic_island',
+  silhouette: _silhouette = 'dynamic_island',
   spectrum,
   accentHex,
   darkMode,
@@ -116,11 +125,13 @@ export function DynamicIslandExpanded({
   onActiveTabChange,
   onActivity,
   requestedTab,
+  pinned = false,
+  onTogglePinned,
+  notificationGroupCount = 0,
 }: DynamicIslandExpandedProps) {
   const { t, formatTime } = useI18n();
   const [hubTab, setHubTab] = useState<HubTab>(
-    requestedTab?.tab ??
-      (silhouette === 'notch' ? 'widgets' : state.media.has_session ? 'media' : 'quick')
+    requestedTab?.tab ?? (state.media.has_session ? 'media' : 'widgets')
   );
   useEffect(() => {
     if (requestedTab) setHubTab(requestedTab.tab);
@@ -195,7 +206,10 @@ export function DynamicIslandExpanded({
 
   if (state.mode === 'notification') {
     const notif = state.active_notification;
-    const queueCount = state.notification_queue?.length ?? 0;
+    const queueCount = Math.max(
+      state.notification_queue?.length ?? 0,
+      notificationGroupCount > 1 ? notificationGroupCount - 1 : 0
+    );
     const timeLabel = notif?.timestamp ? formatTime(notif.timestamp) : '';
     const severityTone =
       notif?.severity === 'warning' || notif?.severity === 'error' ? '#F59E0B' : '#A78BFA';
@@ -312,6 +326,16 @@ export function DynamicIslandExpanded({
     );
   }
 
+  if (hubTab === 'queue') {
+    return (
+      <PlaybackQueuePanel
+        density="island"
+        accentHex={accentHex}
+        onActivity={onActivity}
+      />
+    );
+  }
+
   if (hubTab === 'clipboard') {
     return (
       <NotchClipboardView
@@ -398,6 +422,28 @@ export function DynamicIslandExpanded({
           </span>
           <span>·</span>
           <span>{clockText}</span>
+          {onTogglePinned && (
+            <button
+              type="button"
+              data-island-pin-toggle
+              aria-pressed={pinned}
+              onClick={(e) => {
+                e.stopPropagation();
+                onActivity();
+                onTogglePinned();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              title={pinned ? t('dynamic-island:interaction.unpin') : t('dynamic-island:interaction.pin')}
+              aria-label={pinned ? t('dynamic-island:interaction.unpin') : t('dynamic-island:interaction.pin')}
+              className={`ml-0.5 rounded-full p-1 transition ${
+                pinned
+                  ? 'bg-white/25 text-white opacity-100 ring-1 ring-white/30'
+                  : 'opacity-70 hover:bg-white/15 hover:opacity-100'
+              }`}
+            >
+              {pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
+            </button>
+          )}
         </div>
       </div>
 

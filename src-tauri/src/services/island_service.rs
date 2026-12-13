@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use chrono::Utc;
@@ -11,19 +12,115 @@ use crate::models::liquid_glass::{
     MediaSessionInfo,
 };
 use crate::platform::media_session::{
-    get_pinned_target, set_browser_media_context, set_pinned_target, set_selected_session_id,
-    MediaSessionPlatform,
+    get_pinned_target, monotonic_now_ms, set_browser_media_context, set_pinned_target,
+    set_selected_session_id, MediaSessionPlatform,
 };
 use crate::models::liquid_glass::BrowserMediaContext;
 use crate::platform::telemetry::TelemetryPlatform;
 use crate::storage::database::Database;
 use crate::windows::island_window::IslandWindowManager;
 
-pub struct IslandService {
-    state: Mutex<DynamicIslandState>,
+const SEEK_GRACE_WINDOW_MS: f64 = 1500.0;
+
+#[derive(Debug, Clone)]
+struct PendingSeekGuard {
+    session_id: String,
+    track_id: String,
+    target_pos_s: f64,
+    confirmed_at_ms: f64,
 }
 
-fn apply_push_notification(guard: &mut DynamicIslandState, notification: IslandNotification) {
+pub struct IslandService {
+    state: Mutex<DynamicIslandState>,
+    last_seek: Mutex<Option<PendingSeekGuard>>,
+    suspended_mode: Mutex<Option<DynamicIslandMode>>,
+    collapsed_media_track: Mutex<Option<(String, String)>>,
+    snapshot_seq: AtomicU64,
+}
+
+/// Projects an authoritative media anchor forward to `now_ms` using its playback rate
+/// when playing and its timeline is available. Prevents frozen timestamps (e.g. cached
+/// `position_seconds` from 33s ago) from ever leaking across mode switches or remounts.
+pub fn project_media_to_now(media: &MediaSessionInfo, now_ms: f64) -> MediaSessionInfo {
+    let mut out = media.clone();
+    if !out.has_session {
+        return out;
+    }
+    let has_tl = out.timeline_available
+        || out.duration_precise_seconds > 0.0
+        || out.duration_seconds > 0
+        || out.can_seek
+        || out.position_seconds > 0.0;
+    if !has_tl {
+        out.timeline_available = false;
+        out.position_seconds = 0.0;
+        out.progress_seconds = 0;
+        out.timestamp_ms = now_ms;
+        return out;
+    }
+    out.timeline_available = true;
+    if out.is_playing && out.timestamp_ms > 0.0 {
+        let rate = if out.playback_rate.is_finite()
+            && out.playback_rate > 0.05
+            && out.playback_rate <= 4.0
+        {
+            out.playback_rate
+        } else {
+            1.0
+        };
+        let elapsed_s = ((now_ms - out.timestamp_ms).max(0.0)) / 1000.0;
+        let mut pos = out.position_seconds + elapsed_s * rate;
+        let dur = if out.duration_precise_seconds > 0.0 {
+            out.duration_precise_seconds
+        } else {
+            out.duration_seconds as f64
+        };
+        if dur > 0.0 {
+            pos = pos.clamp(0.0, dur);
+        }
+        out.position_seconds = pos;
+        out.progress_seconds = pos.round().max(0.0) as u32;
+    }
+    out.timestamp_ms = now_ms;
+    out
+}
+
+fn is_critical_severity(severity: &str) -> bool {
+    matches!(
+        severity.trim().to_ascii_lowercase().as_str(),
+        "critical" | "urgent"
+    )
+}
+
+fn apply_push_notification(
+    guard: &mut DynamicIslandState,
+    suspended_mode: &mut Option<DynamicIslandMode>,
+    notification: IslandNotification,
+) {
+    let critical = is_critical_severity(&notification.severity);
+    let user_interacting_panel = matches!(
+        guard.mode,
+        DynamicIslandMode::Expanded | DynamicIslandMode::Interactive
+    );
+
+    if user_interacting_panel && !critical {
+        // Non-critical notifications must not interrupt active user-expanded panels;
+        // queue them cleanly so the user can see/handle them once finished.
+        if guard.active_notification.is_none() {
+            guard.active_notification = Some(notification);
+        } else {
+            if guard.notification_queue.len() >= 4 {
+                guard.notification_queue.remove(0);
+            }
+            guard.notification_queue.push(notification);
+        }
+        return;
+    }
+
+    if guard.mode != DynamicIslandMode::Notification && suspended_mode.is_none() {
+        *suspended_mode = Some(guard.mode);
+    }
+
     if let Some(prev) = guard.active_notification.take() {
         if guard.notification_queue.len() >= 4 {
             guard.notification_queue.remove(0);
@@ -34,7 +131,11 @@ fn apply_push_notification(guard: &mut DynamicIslandState, notification: IslandN
     guard.mode = DynamicIslandMode::Notification;
 }
 
-fn apply_dismiss_notification(guard: &mut DynamicIslandState, notification_id: Option<String>) {
+fn apply_dismiss_notification(
+    guard: &mut DynamicIslandState,
+    suspended_mode: &mut Option<DynamicIslandMode>,
+    notification_id: Option<String>,
+) {
     match notification_id {
         Some(id) => {
             if guard
@@ -53,14 +154,21 @@ fn apply_dismiss_notification(guard: &mut DynamicIslandState, notification_id: O
         }
     }
     if guard.active_notification.is_none() && guard.mode == DynamicIslandMode::Notification {
-        guard.mode = if guard.media.has_session
-            && guard.media.is_playing
-            && guard.config.auto_activity_switching
-            && guard.media.pinned_session_available != Some(false)
-        {
-            DynamicIslandMode::Media
-        } else {
-            DynamicIslandMode::Compact
+        let restored = suspended_mode.take();
+        guard.mode = match restored {
+            Some(DynamicIslandMode::Expanded) => DynamicIslandMode::Expanded,
+            Some(DynamicIslandMode::Interactive) => DynamicIslandMode::Interactive,
+            _ => {
+                if guard.media.has_session
+                    && guard.media.is_playing
+                    && guard.config.auto_activity_switching
+                    && guard.media.pinned_session_available != Some(false)
+                {
+                    DynamicIslandMode::Media
+                } else {
+                    DynamicIslandMode::Compact
+                }
+            }
         };
     }
 }
@@ -94,6 +202,10 @@ impl IslandService {
         initial.telemetry = TelemetryPlatform::sample_telemetry();
         Self {
             state: Mutex::new(initial),
+            last_seek: Mutex::new(None),
+            suspended_mode: Mutex::new(None),
+            collapsed_media_track: Mutex::new(None),
+            snapshot_seq: AtomicU64::new(0),
         }
     }
 
@@ -103,31 +215,120 @@ impl IslandService {
             .map_err(|e| AppError::Internal(format!("Island state mutex poisoned: {e}")))
     }
 
+    fn project_state(&self, state: &DynamicIslandState) -> DynamicIslandState {
+        let mut next = state.clone();
+        next.media = project_media_to_now(&state.media, monotonic_now_ms());
+        next.media.snapshot_seq = self.snapshot_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        next
+    }
+
     /// Fast in-memory snapshot of `(config, mode)` without polling WinRT media or telemetry.
     pub fn cached_config_and_mode(&self) -> AppResult<(DynamicIslandConfig, DynamicIslandMode)> {
         let guard = self.lock_state()?;
         Ok((guard.config.clone(), guard.mode))
     }
 
+    /// Active `(active_session_id, is_playing)` hint for adaptive GSMTC watcher waits.
+    pub fn active_media_watch_hint(&self) -> (String, bool) {
+        self.lock_state()
+            .map(|g| (g.media.active_session_id.clone(), g.media.is_playing))
+            .unwrap_or_default()
+    }
+
     pub fn snapshot(&self) -> AppResult<DynamicIslandState> {
         let mut guard = self.lock_state()?;
         guard.telemetry = TelemetryPlatform::sample_telemetry();
-        let gsmtc = MediaSessionPlatform::read_active_session();
-        if gsmtc.has_session {
-            guard.media = gsmtc;
+        if !guard.media.has_session {
+            let gsmtc = MediaSessionPlatform::read_active_session();
+            if gsmtc.has_session {
+                guard.media = gsmtc;
+            }
         }
-        Ok(guard.clone())
+        Ok(self.project_state(&guard))
     }
 
     pub fn sync_gsmtc_if_changed(&self, app: &AppHandle) -> AppResult<()> {
         let gsmtc = MediaSessionPlatform::read_active_session();
+        self.sync_effective_media(app, gsmtc)
+    }
+
+    /// Combines external Windows GSMTC observation with WinTheme's internal Queue Player so
+    /// switching between local playback and external apps (Spotify, browsers, etc.) stays unified.
+    pub fn sync_gsmtc_with_queue(
+        &self,
+        app: &AppHandle,
+        queue: &crate::services::queue_service::QueueService,
+    ) -> AppResult<()> {
+        let mut gsmtc = MediaSessionPlatform::read_active_session();
+        let selected = crate::platform::media_session::get_selected_session_id();
+        let effective = if let Some(mut internal) = queue.as_island_media_overlay(selected.as_deref()) {
+            let mut sessions = gsmtc.sessions;
+            if let Some(summary) = queue.session_summary() {
+                if !sessions.iter().any(|s| s.session_id == summary.session_id) {
+                    sessions.insert(0, summary);
+                }
+            }
+            internal.sessions = sessions;
+            if !internal.is_playing {
+                queue.observe_gsmtc(app, &MediaSessionInfo::default());
+            }
+            internal
+        } else {
+            queue.observe_gsmtc(app, &gsmtc);
+            if let Some(summary) = queue.session_summary() {
+                if !gsmtc.sessions.iter().any(|s| s.session_id == summary.session_id) {
+                    gsmtc.sessions.push(summary);
+                }
+            }
+            gsmtc
+        };
+        self.sync_effective_media(app, effective)
+    }
+
+    fn sync_effective_media(&self, app: &AppHandle, mut gsmtc: MediaSessionInfo) -> AppResult<()> {
+        // Respect recently confirmed seek targets briefly so slow Chromium GSMTC flushes do not
+        // snap the timeline backward before the player updates LastUpdatedTime/Position.
+        if gsmtc.has_session {
+            if let Ok(mut seek_guard) = self.last_seek.lock() {
+                if let Some(pending) = seek_guard.as_ref() {
+                    let same_track = pending.session_id == gsmtc.active_session_id
+                        && pending.track_id == gsmtc.track_id;
+                    let age_ms = (gsmtc.timestamp_ms - pending.confirmed_at_ms).max(0.0);
+                    if !same_track || age_ms > SEEK_GRACE_WINDOW_MS {
+                        *seek_guard = None;
+                    } else {
+                        let expected = if gsmtc.is_playing {
+                            pending.target_pos_s + (age_ms / 1000.0) * gsmtc.playback_rate
+                        } else {
+                            pending.target_pos_s
+                        };
+                        if (gsmtc.position_seconds - expected).abs() <= 1.5 {
+                            *seek_guard = None;
+                        } else {
+                            let dur = gsmtc.duration_precise_seconds;
+                            let clamped = if dur > 0.0 {
+                                expected.clamp(0.0, dur)
+                            } else {
+                                expected.max(0.0)
+                            };
+                            gsmtc.position_seconds = clamped;
+                            gsmtc.progress_seconds = clamped.round().max(0.0) as u32;
+                            gsmtc.position_updated_ms = gsmtc.timestamp_ms;
+                        }
+                    }
+                }
+            }
+        }
+
         let changed = {
             let mut guard = self.lock_state()?;
             if gsmtc.has_session {
                 let metadata_changed = !guard.media.has_session
+                    || guard.media.active_session_id != gsmtc.active_session_id
                     || guard.media.track_id != gsmtc.track_id
                     || guard.media.is_playing != gsmtc.is_playing
                     || guard.media.playback_type_hint != gsmtc.playback_type_hint
+                    || guard.media.timeline_available != gsmtc.timeline_available
                     || guard.media.shuffle_active != gsmtc.shuffle_active
                     || guard.media.repeat_mode != gsmtc.repeat_mode
                     || guard.media.can_shuffle != gsmtc.can_shuffle
@@ -139,35 +340,54 @@ impl IslandService {
                     || (guard.media.duration_precise_seconds - gsmtc.duration_precise_seconds).abs() > 0.5;
 
                 // Estimate where the frontend timeline expects playback to be right now.
-                let elapsed_s = ((gsmtc.timestamp_ms - guard.media.timestamp_ms).max(0.0)) / 1000.0;
-                let predicted_pos = if guard.media.is_playing {
-                    guard.media.position_seconds + elapsed_s * guard.media.playback_rate
-                } else {
-                    guard.media.position_seconds
-                };
-                let timeline_drifted = (predicted_pos - gsmtc.position_seconds).abs() >= 0.45;
+                let predicted = project_media_to_now(&guard.media, gsmtc.timestamp_ms);
+                let timeline_drifted =
+                    (predicted.position_seconds - gsmtc.position_seconds).abs() >= 0.35;
 
                 if metadata_changed || timeline_drifted {
+                    let next_key = (
+                        gsmtc.active_session_id.clone(),
+                        gsmtc.track_id.clone(),
+                    );
+                    let suppressed_by_collapse = self
+                        .collapsed_media_track
+                        .lock()
+                        .ok()
+                        .and_then(|mut c| {
+                            if let Some(prev_key) = c.as_ref() {
+                                if *prev_key == next_key {
+                                    return Some(true);
+                                }
+                                *c = None;
+                            }
+                            None
+                        })
+                        .unwrap_or(false);
+
                     guard.media = gsmtc;
                     // A pinned session that disappeared is never replaced by auto-expanding another
                     // app's player; the island shows the pinned-unavailable state instead.
-                    if guard.media.is_playing
+                    if !suppressed_by_collapse
+                        && guard.media.is_playing
                         && guard.config.auto_activity_switching
                         && guard.mode == DynamicIslandMode::Compact
                         && guard.media.pinned_session_available != Some(false)
                     {
                         guard.mode = DynamicIslandMode::Media;
                     }
-                    Some(guard.clone())
+                    Some(self.project_state(&guard))
                 } else {
                     None
                 }
             } else if guard.media.has_session {
+                if let Ok(mut c) = self.collapsed_media_track.lock() {
+                    *c = None;
+                }
                 guard.media = MediaSessionInfo::default();
                 if guard.mode == DynamicIslandMode::Media {
                     guard.mode = DynamicIslandMode::Compact;
                 }
-                Some(guard.clone())
+                Some(self.project_state(&guard))
             } else {
                 None
             }
@@ -182,12 +402,28 @@ impl IslandService {
     }
 
     pub fn confirm_seek(&self, app: &AppHandle, confirmed_pos_s: f64) -> AppResult<DynamicIslandState> {
+        let now_ms = monotonic_now_ms();
         let next = {
             let mut guard = self.lock_state()?;
-            guard.media.position_seconds = confirmed_pos_s;
-            guard.media.progress_seconds = confirmed_pos_s.round().max(0.0) as u32;
-            guard.media.timestamp_ms = crate::platform::media_session::monotonic_now_ms();
-            guard.clone()
+            let dur = guard.media.duration_precise_seconds;
+            let clamped = if dur > 0.0 {
+                confirmed_pos_s.clamp(0.0, dur)
+            } else {
+                confirmed_pos_s.max(0.0)
+            };
+            guard.media.position_seconds = clamped;
+            guard.media.progress_seconds = clamped.round().max(0.0) as u32;
+            guard.media.position_updated_ms = now_ms;
+            guard.media.timestamp_ms = now_ms;
+            if let Ok(mut seek_guard) = self.last_seek.lock() {
+                *seek_guard = Some(PendingSeekGuard {
+                    session_id: guard.media.active_session_id.clone(),
+                    track_id: guard.media.track_id.clone(),
+                    target_pos_s: clamped,
+                    confirmed_at_ms: now_ms,
+                });
+            }
+            self.project_state(&guard)
         };
         emit_island_state(app, &next);
         Ok(next)
@@ -196,9 +432,24 @@ impl IslandService {
     pub fn set_mode(&self, app: &AppHandle, mode: DynamicIslandMode) -> AppResult<DynamicIslandState> {
         let next = {
             let mut guard = self.lock_state()?;
+            if let Ok(mut sup) = self.suspended_mode.lock() {
+                if mode != DynamicIslandMode::Notification {
+                    *sup = None;
+                }
+            }
+            if let Ok(mut col) = self.collapsed_media_track.lock() {
+                if mode == DynamicIslandMode::Compact && guard.media.has_session {
+                    *col = Some((
+                        guard.media.active_session_id.clone(),
+                        guard.media.track_id.clone(),
+                    ));
+                } else if mode == DynamicIslandMode::Media || mode == DynamicIslandMode::Expanded {
+                    *col = None;
+                }
+            }
             guard.mode = mode;
             guard.telemetry = TelemetryPlatform::sample_telemetry();
-            guard.clone()
+            self.project_state(&guard)
         };
         if next.config.enabled && next.config.overlay_window_open {
             IslandWindowManager::open_or_update(app, &next.config, next.mode)?;
@@ -229,7 +480,7 @@ impl IslandService {
                     guard.media.pinned_session_available = None;
                 }
             }
-            (guard.clone(), prev_active)
+            (self.project_state(&guard), prev_active)
         };
 
         // Drive the overlay window immediately so tray/button toggles have zero SQLite latency.
@@ -326,7 +577,7 @@ impl IslandService {
         };
         let fullscreen =
             crate::platform::win32::Win32Platform::is_foreground_fullscreen_on_monitor(mon_rect);
-        IslandWindowManager::set_fullscreen_suppressed(app, fullscreen)?;
+        IslandWindowManager::set_fullscreen_suppressed_animated(app, fullscreen)?;
         if !fullscreen {
             IslandWindowManager::ensure_visible_topmost(app);
         }
@@ -351,8 +602,12 @@ impl IslandService {
         };
         let next = {
             let mut guard = self.lock_state()?;
-            apply_push_notification(&mut guard, notification);
-            guard.clone()
+            let mut sup = self
+                .suspended_mode
+                .lock()
+                .map_err(|e| AppError::Internal(format!("Suspended mode mutex poisoned: {e}")))?;
+            apply_push_notification(&mut guard, &mut sup, notification);
+            self.project_state(&guard)
         };
         if next.config.enabled && next.config.overlay_window_open {
             IslandWindowManager::open_or_update(app, &next.config, next.mode)?;
@@ -368,8 +623,12 @@ impl IslandService {
     ) -> AppResult<DynamicIslandState> {
         let next = {
             let mut guard = self.lock_state()?;
-            apply_dismiss_notification(&mut guard, notification_id);
-            guard.clone()
+            let mut sup = self
+                .suspended_mode
+                .lock()
+                .map_err(|e| AppError::Internal(format!("Suspended mode mutex poisoned: {e}")))?;
+            apply_dismiss_notification(&mut guard, &mut sup, notification_id);
+            self.project_state(&guard)
         };
         if next.config.enabled && next.config.overlay_window_open {
             let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
@@ -381,15 +640,22 @@ impl IslandService {
     pub fn update_media(
         &self,
         app: &AppHandle,
-        media: MediaSessionInfo,
+        mut media: MediaSessionInfo,
     ) -> AppResult<DynamicIslandState> {
+        let now_ms = monotonic_now_ms();
+        if media.timestamp_ms <= 0.0 {
+            media.timestamp_ms = now_ms;
+        }
+        if media.position_updated_ms <= 0.0 {
+            media.position_updated_ms = now_ms;
+        }
         let next = {
             let mut guard = self.lock_state()?;
             guard.media = media;
             if guard.media.is_playing && guard.mode == DynamicIslandMode::Compact {
                 guard.mode = DynamicIslandMode::Media;
             }
-            guard.clone()
+            self.project_state(&guard)
         };
         if next.config.enabled && next.config.overlay_window_open {
             let _ = IslandWindowManager::open_or_update(app, &next.config, next.mode);
@@ -411,7 +677,7 @@ impl IslandService {
             if gsmtc.has_session {
                 guard.media = gsmtc;
             }
-            guard.clone()
+            self.project_state(&guard)
         };
         emit_island_state(app, &next);
         Ok(next)
@@ -431,7 +697,7 @@ impl IslandService {
             } else {
                 guard.media.browser_context = None;
             }
-            guard.clone()
+            self.project_state(&guard)
         };
         emit_island_state(app, &next);
         Ok(next)
@@ -456,23 +722,85 @@ mod tests {
     #[test]
     fn notification_queue_pushes_promotes_and_restores_mode() {
         let mut state = DynamicIslandState::default();
+        let mut suspended = None;
         state.media.has_session = true;
         state.media.is_playing = true;
         state.config.auto_activity_switching = true;
 
-        apply_push_notification(&mut state, sample_notif("n1"));
-        apply_push_notification(&mut state, sample_notif("n2"));
+        apply_push_notification(&mut state, &mut suspended, sample_notif("n1"));
+        apply_push_notification(&mut state, &mut suspended, sample_notif("n2"));
         assert_eq!(state.mode, DynamicIslandMode::Notification);
         assert_eq!(state.active_notification.as_ref().unwrap().id, "n2");
         assert_eq!(state.notification_queue.len(), 1);
         assert_eq!(state.notification_queue[0].id, "n1");
 
-        apply_dismiss_notification(&mut state, Some("n2".to_string()));
+        apply_dismiss_notification(&mut state, &mut suspended, Some("n2".to_string()));
         assert_eq!(state.active_notification.as_ref().unwrap().id, "n1");
         assert!(state.notification_queue.is_empty());
 
-        apply_dismiss_notification(&mut state, Some("n1".to_string()));
+        apply_dismiss_notification(&mut state, &mut suspended, Some("n1".to_string()));
         assert!(state.active_notification.is_none());
         assert_eq!(state.mode, DynamicIslandMode::Media);
+    }
+
+    #[test]
+    fn non_critical_notification_does_not_interrupt_expanded_while_critical_restores_it() {
+        let mut state = DynamicIslandState::default();
+        let mut suspended = None;
+        state.mode = DynamicIslandMode::Expanded;
+
+        apply_push_notification(&mut state, &mut suspended, sample_notif("info-1"));
+        assert_eq!(state.mode, DynamicIslandMode::Expanded);
+        assert_eq!(state.active_notification.as_ref().unwrap().id, "info-1");
+        assert_eq!(suspended, None);
+
+        let mut crit = sample_notif("crit-1");
+        crit.severity = "critical".to_string();
+        apply_push_notification(&mut state, &mut suspended, crit);
+        assert_eq!(state.mode, DynamicIslandMode::Notification);
+        assert_eq!(state.active_notification.as_ref().unwrap().id, "crit-1");
+        assert_eq!(suspended, Some(DynamicIslandMode::Expanded));
+
+        apply_dismiss_notification(&mut state, &mut suspended, Some("crit-1".to_string()));
+        // info-1 was queued under active_notification before crit-1 pushed it to queue
+        assert_eq!(state.active_notification.as_ref().unwrap().id, "info-1");
+        apply_dismiss_notification(&mut state, &mut suspended, Some("info-1".to_string()));
+        assert!(state.active_notification.is_none());
+        assert_eq!(state.mode, DynamicIslandMode::Expanded);
+    }
+
+    #[test]
+    fn project_media_to_now_advances_stale_anchor_and_respects_pause_and_bounds() {
+        let media = MediaSessionInfo {
+            has_session: true,
+            is_playing: true,
+            timeline_available: true,
+            position_seconds: 16.0,
+            progress_seconds: 16,
+            duration_precise_seconds: 301.0,
+            duration_seconds: 301,
+            playback_rate: 1.0,
+            timestamp_ms: 10_000.0,
+            ..MediaSessionInfo::default()
+        };
+
+        // Reproduces 33s gap cleanly: 16s at t=10s -> 49s at t=43s
+        let projected = project_media_to_now(&media, 43_000.0);
+        assert!((projected.position_seconds - 49.0).abs() < 1e-6);
+        assert_eq!(projected.progress_seconds, 49);
+        assert!((projected.timestamp_ms - 43_000.0).abs() < 1e-6);
+
+        // Paused track stays frozen even if 33s passed
+        let paused_media = MediaSessionInfo {
+            is_playing: false,
+            is_paused: true,
+            ..media.clone()
+        };
+        let paused_proj = project_media_to_now(&paused_media, 43_000.0);
+        assert!((paused_proj.position_seconds - 16.0).abs() < 1e-6);
+
+        // Exceeding duration clamps at track end
+        let clamped = project_media_to_now(&media, 999_000.0);
+        assert!((clamped.position_seconds - 301.0).abs() < 1e-6);
     }
 }

@@ -1,6 +1,6 @@
 import { EyeOff } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { accessibleSpring } from '../../../animations/reduced-motion';
 import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
@@ -28,6 +28,12 @@ interface IslandDismissButtonProps {
   centerY?: number;
   label: string;
   onDismiss: () => void;
+  /** Glyph inside the button (default: the "hide" eye). */
+  icon?: ReactNode;
+  /** Position counted outwards from the island (0 = next to it, 1 = one button further). */
+  slot?: number;
+  /** Marker attribute for tests / hit testing (default `data-island-dismiss`). */
+  marker?: string;
 }
 
 /**
@@ -47,6 +53,9 @@ export function IslandDismissButton({
   centerY,
   label,
   onDismiss,
+  icon,
+  slot = 0,
+  marker = 'data-island-dismiss',
 }: IslandDismissButtonProps) {
   const { getSpring, reducedMotion } = useMotionEngine();
   const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
@@ -83,9 +92,9 @@ export function IslandDismissButton({
     <AnimatePresence>
       {shown && (
         <motion.button
-          key="island-dismiss"
+          key={marker}
           type="button"
-          data-island-dismiss
+          {...{ [marker]: true }}
           aria-label={label}
           title={label}
           data-island-hit
@@ -115,7 +124,7 @@ export function IslandDismissButton({
             ...themeOverride.style,
             position: 'absolute',
             top: centerY ?? '50%',
-            right: `calc(100% + ${gapPx}px)`,
+            right: `calc(100% + ${gapPx + slot * (size + 8)}px)`,
             marginTop: -size / 2,
             width: size,
             height: size,
@@ -126,7 +135,7 @@ export function IslandDismissButton({
           {glass.renderSpecularLayer && !themeOverride.isMatte && (
             <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
           )}
-          <EyeOff className="relative z-10 h-3.5 w-3.5 opacity-90" />
+          {icon ?? <EyeOff className="relative z-10 h-3.5 w-3.5 opacity-90" />}
         </motion.button>
       )}
     </AnimatePresence>

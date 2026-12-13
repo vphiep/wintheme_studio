@@ -33,6 +33,8 @@
     "hidePreview": "Ẩn Sân khấu",
     "previewCollapsedNote": "Đang thu gọn. Nhấn \"Mở Sân khấu\" ở trên khi cần thử nghiệm tương tác trực tiếp trong cửa sổ Studio.",
     "triggerNotif": "Thử Thông báo",
+    "multiActivity": "Nhiều hoạt động",
+    "multiActivityHint": "Nhạc + hẹn giờ + trình phát thứ hai như trên desktop",
     "triggerQuickSettings": "Cài đặt Nhanh",
     "triggerSmartCompact": "Smart Thu gọn",
     "sampleNotifTitle": "Thông báo Thử nghiệm",

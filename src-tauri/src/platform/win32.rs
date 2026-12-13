@@ -511,7 +511,7 @@ impl Win32Platform {
             "explorer.exe" | "wt.exe" | "cmd.exe" | "notepad.exe" | "calc.exe" | "taskmgr.exe"
         );
         let lower = target.to_ascii_lowercase();
-        let is_settings_uri = target.starts_with("ms-settings:");
+        let is_settings_uri = lower.starts_with("ms-settings:") || lower == "ms-screenclip:";
         let is_start_lnk = lower.ends_with(".lnk") && Path::new(target).is_file();
         let is_local_exe =
             lower.ends_with(".exe") && Path::new(target).is_absolute() && Path::new(target).is_file();

@@ -3,11 +3,17 @@ import { motion } from 'framer-motion';
 import type { AnimationQuality, LightingStudioConfig } from '../../types/liquidGlass';
 import { toHex, type FullscreenView, type Rgb } from './fullscreenViews';
 import type { LightingStage } from './fullscreenLayout';
+import type { FullscreenVisualizerMode } from './fullscreenVisualizerPresets';
 
 // three.js only loads once the lighting layer is actually shown.
 const AudioVisualizerCanvas = lazy(() =>
   import('../dynamic-island/visualizer/AudioVisualizerCanvas').then((m) => ({
     default: m.AudioVisualizerCanvas,
+  }))
+);
+const FullscreenVisualizerCanvas = lazy(() =>
+  import('./FullscreenVisualizerCanvas').then((m) => ({
+    default: m.FullscreenVisualizerCanvas,
   }))
 );
 
@@ -30,6 +36,7 @@ interface FullscreenLightingProps {
   /** Where the canvas goes and how it is masked (`lightingStage` in fullscreenLayout.ts). */
   stage: LightingStage;
   level: LightingLevel;
+  vizMode: FullscreenVisualizerMode;
   isPlaying: boolean;
 }
 
@@ -40,18 +47,17 @@ export function FullscreenLighting({
   view,
   stage,
   level,
+  vizMode,
   isPlaying,
 }: FullscreenLightingProps) {
   // Paused music: fade down, then stop rendering entirely (no GPU work for a still screen).
   const [frozen, setFrozen] = useState(false);
   useEffect(() => {
-    if (isPlaying) {
-      setFrozen(false);
-      return;
-    }
+    setFrozen(false);
+    if (isPlaying) return;
     const id = window.setTimeout(() => setFrozen(true), 1400);
     return () => window.clearTimeout(id);
-  }, [isPlaying]);
+  }, [isPlaying, vizMode]);
 
   const config = useMemo<LightingStudioConfig>(() => {
     const quality = QUALITY_ORDER[Math.max(QUALITY_ORDER.indexOf(lighting.quality), MIN_QUALITY_INDEX)] ?? 'high';
@@ -74,38 +80,48 @@ export function FullscreenLighting({
 
   if (level === 'off') return null;
 
+  const isStudioSync = vizMode === 'studio_sync';
   const baseStrength = level === 'vivid' ? 0.96 : 0.64;
-  const targetOpacity = (isPlaying ? baseStrength : baseStrength * 0.38) * stage.opacityScale;
+  const targetOpacity = (isPlaying ? baseStrength : baseStrength * 0.38) * (isStudioSync ? stage.opacityScale : 1);
 
   return (
     <motion.div
       aria-hidden
       data-fs-lighting={level}
+      data-fs-lighting-viz={vizMode}
       data-fs-lighting-view={view}
       initial={false}
       animate={{ opacity: targetOpacity }}
       transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
       className="pointer-events-none absolute overflow-hidden"
       style={{
-        // Position via CSS: the showcase boxes are calc() expressions, which a CSS transition
-        // interpolates smoothly between layouts (framer cannot).
-        ...stage.box,
+        ...(isStudioSync ? stage.box : { left: '0%', top: '0%', width: '100%', height: '100%' }),
         transition: 'left 650ms cubic-bezier(0.22,1,0.36,1), top 650ms cubic-bezier(0.22,1,0.36,1), width 650ms cubic-bezier(0.22,1,0.36,1), height 650ms cubic-bezier(0.22,1,0.36,1)',
-        WebkitMaskImage: stage.maskImage,
-        maskImage: stage.maskImage,
+        WebkitMaskImage: isStudioSync ? stage.maskImage : undefined,
+        maskImage: isStudioSync ? stage.maskImage : undefined,
         mixBlendMode: 'screen',
       }}
     >
-      <div className="absolute inset-0" style={stage.mirror ? { transform: 'scaleX(-1)' } : undefined}>
+      <div className="absolute inset-0" style={isStudioSync && stage.mirror ? { transform: 'scaleX(-1)' } : undefined}>
         <Suspense fallback={null}>
-          <AudioVisualizerCanvas
-            config={config}
-            frame={undefined}
-            isPlaying={isPlaying}
-            paused={frozen}
-            pixelBudget={PIXEL_BUDGET}
-            centred={stage.centredOrb}
-          />
+          {isStudioSync ? (
+            <AudioVisualizerCanvas
+              config={config}
+              frame={undefined}
+              isPlaying={isPlaying}
+              paused={frozen}
+              pixelBudget={PIXEL_BUDGET}
+              centred={stage.centredOrb}
+            />
+          ) : (
+            <FullscreenVisualizerCanvas
+              mode={vizMode}
+              config={config}
+              isPlaying={isPlaying}
+              paused={frozen}
+              pixelBudget={PIXEL_BUDGET}
+            />
+          )}
         </Suspense>
       </div>
     </motion.div>

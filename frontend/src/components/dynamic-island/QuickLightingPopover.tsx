@@ -8,6 +8,7 @@ import {
   Crop,
   ExternalLink,
   Flashlight,
+  LocateFixed,
   Mic,
   MicOff,
   Moon,
@@ -33,7 +34,7 @@ import {
 } from '../../design-system/ambient-color';
 import { useLiquidGlass, useResolvedGlassMaterial } from '../../design-system/liquid-glass';
 import { useI18n } from '../../localization';
-import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
+import { formatIpcError, isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import type {
   IslandThemeId,
   LightingStudioConfig,
@@ -88,6 +89,7 @@ interface QuickLightingPopoverProps {
   onToggleAudioReactivity?: (enabled: boolean) => void;
   onClose: () => void;
   onOpenFullStudio?: () => void;
+  onSmartRecenter?: () => void;
   onActivity?: () => void;
 }
 
@@ -136,6 +138,7 @@ export function QuickLightingPopover({
   onToggleAudioReactivity,
   onClose,
   onOpenFullStudio,
+  onSmartRecenter,
   onActivity,
 }: QuickLightingPopoverProps) {
   const { t } = useI18n();
@@ -254,6 +257,10 @@ export function QuickLightingPopover({
   const activeVisualizerMode = optimisticMode ?? visualizerMode;
 
   const [flashlightOn, setFlashlightOn] = useState(false);
+  const [screenshotNote, setScreenshotNote] = useState<{
+    tone: 'ok' | 'error';
+    text: string;
+  } | null>(null);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const pending = listen<boolean>('screen-light:changed', (ev) => {
@@ -323,6 +330,7 @@ export function QuickLightingPopover({
       {open && (
         <motion.div
           ref={panelRef}
+          data-island-popover
           role="dialog"
           aria-label={t('lighting:quickSettings.title')}
           variants={popoverVariants}
@@ -403,6 +411,21 @@ export function QuickLightingPopover({
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  {onSmartRecenter && (
+                    <button
+                      type="button"
+                      data-quick-recenter
+                      onClick={() => {
+                        onActivity?.();
+                        onSmartRecenter();
+                      }}
+                      title={t('dynamic-island:smart.recenterHint')}
+                      className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-400/20 px-2 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-400/30"
+                    >
+                      <LocateFixed className="h-2.5 w-2.5 text-sky-300" />
+                      {t('dynamic-island:smart.recenter')}
+                    </button>
+                  )}
                   {onOpenIslandLightingStudio && (
                     <button
                       type="button"
@@ -581,14 +604,45 @@ export function QuickLightingPopover({
 
                   <button
                     type="button"
+                    data-quick-screenshot
                     onClick={() => {
                       onActivity?.();
-                      void tauriClient.triggerScreenshot();
+                      void tauriClient
+                        .triggerScreenshot('snip')
+                        .then((res) => {
+                          setScreenshotNote({
+                            tone: 'ok',
+                            text:
+                              res.method === 'capture'
+                                ? t('dynamic-island:utilities.screenshotCaptured', {
+                                    dims: res.width && res.height ? `${res.width}×${res.height}` : 'PNG',
+                                  })
+                                : t('dynamic-island:utilities.screenshotSnipOpened'),
+                          });
+                        })
+                        .catch((err: unknown) => {
+                          setScreenshotNote({
+                            tone: 'error',
+                            text: formatIpcError(err),
+                          });
+                        })
+                        .finally(() => {
+                          window.setTimeout(() => setScreenshotNote(null), 3200);
+                        });
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-2 py-1.5 text-left text-[10px] font-medium hover:bg-white/14"
+                    title={screenshotNote?.text ?? t('dynamic-island:utilities.screenshot')}
+                    className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[10px] font-medium transition ${
+                      screenshotNote?.tone === 'error'
+                        ? 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                        : screenshotNote?.tone === 'ok'
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/10 bg-white/8 hover:bg-white/14'
+                    }`}
                   >
                     <Crop className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                    <span className="truncate">{t('dynamic-island:utilities.screenshot')}</span>
+                    <span className="truncate">
+                      {screenshotNote ? screenshotNote.text : t('dynamic-island:utilities.screenshot')}
+                    </span>
                   </button>
                 </div>
               )}

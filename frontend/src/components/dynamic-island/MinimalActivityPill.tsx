@@ -1,4 +1,15 @@
-import { Bell, Disc3, FolderOpen, Hourglass, Pin, Sparkles } from 'lucide-react';
+import {
+  Activity,
+  Bell,
+  ClipboardList,
+  Disc3,
+  Download,
+  FolderOpen,
+  Hourglass,
+  Layers,
+  Pin,
+  Sparkles,
+} from 'lucide-react';
 import { IslandTimerPillLabel } from './activity/IslandTimerCompact';
 import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
@@ -62,6 +73,14 @@ export function MinimalActivityPill({
       ? FolderOpen
       : item.kind === 'timer'
       ? Hourglass
+      : item.kind === 'download'
+      ? Download
+      : item.kind === 'clipboard'
+      ? ClipboardList
+      : item.kind === 'system_task'
+      ? Activity
+      : item.kind === 'custom'
+      ? Layers
       : Disc3;
 
   return (
@@ -107,9 +126,17 @@ export function MinimalActivityPill({
           <Pin className="h-2 w-2 fill-current" />
         </span>
       )}
-      {(item.kind === 'notification' || item.kind === 'shelf' || item.kind === 'lighting') && (
+      {(item.kind === 'notification' ||
+        item.kind === 'shelf' ||
+        item.kind === 'lighting' ||
+        item.kind === 'download' ||
+        item.kind === 'clipboard' ||
+        item.kind === 'system_task' ||
+        item.kind === 'custom') && (
         <span className="relative z-10 font-tabular text-[10px] font-semibold">
-          {item.label}
+          {item.kind === 'download' && typeof item.progressPercent === 'number'
+            ? `${Math.max(0, Math.min(100, Math.round(item.progressPercent)))}%`
+            : item.label}
         </span>
       )}
     </motion.button>

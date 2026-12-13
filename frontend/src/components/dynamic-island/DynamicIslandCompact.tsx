@@ -8,6 +8,8 @@ import type { AudioSpectrumFrame, DynamicIslandState } from '../../types/liquidG
 import { CompactTimeline, VinylArtwork } from './CompactVinylTimeline';
 import { NetworkIcon } from './NetworkIcon';
 import { MarqueeText } from './MarqueeText';
+import { UpNextHoverChip } from '../queue/UpNextHoverChip';
+import { useNextUpTrack } from '../../stores/useQueueStore';
 
 interface DynamicIslandCompactProps {
   state: DynamicIslandState;
@@ -17,9 +19,11 @@ interface DynamicIslandCompactProps {
   accentHex: string;
   clockText: string;
   vizEnabled: boolean;
+  hovered?: boolean;
   /** Fallback tint when ambient colour is off. */
   lightingPrimary?: string;
   onMediaAction?: (action: 'play' | 'pause' | 'toggle' | 'next' | 'previous') => void;
+  onOpenQueue?: () => void;
 }
 
 /** Compact shows the vinyl pill (spinning disc + timeline) whenever a music session exists. */
@@ -35,11 +39,14 @@ export function DynamicIslandCompact({
   accentHex,
   clockText,
   vizEnabled,
+  hovered = false,
   lightingPrimary = '#38BDF8',
   onMediaAction,
+  onOpenQueue,
 }: DynamicIslandCompactProps) {
   const { t } = useI18n();
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
+  const { nextTrack } = useNextUpTrack();
 
   const isNotch = silhouette === 'notch';
   const hasSession = state.media.has_session;
@@ -75,16 +82,25 @@ export function DynamicIslandCompact({
       >
         <VinylArtwork media={state.media} tint={tint} sizePx={isNotch ? 36 : 40} />
         <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center gap-[5px]">
-          <MarqueeText
-            title={artist ? `${state.media.title} • ${artist}` : state.media.title}
-            speed={24}
-            className={`min-w-0 leading-tight ${
-              isNotch ? 'text-[12px] font-semibold' : 'text-[13px] font-bold'
-            }`}
-          >
-            {state.media.title}
-            {artist ? <span className="font-medium text-white/60">{` • ${artist}`}</span> : null}
-          </MarqueeText>
+          {hovered && nextTrack ? (
+            <UpNextHoverChip
+              visible
+              compact
+              accentHex={tint}
+              onOpenQueue={onOpenQueue}
+            />
+          ) : (
+            <MarqueeText
+              title={artist ? `${state.media.title} • ${artist}` : state.media.title}
+              speed={24}
+              className={`min-w-0 leading-tight ${
+                isNotch ? 'text-[12px] font-semibold' : 'text-[13px] font-bold'
+              }`}
+            >
+              {state.media.title}
+              {artist ? <span className="font-medium text-white/60">{` • ${artist}`}</span> : null}
+            </MarqueeText>
+          )}
           <CompactTimeline media={state.media} tint={tint} />
         </div>
         {onMediaAction && (

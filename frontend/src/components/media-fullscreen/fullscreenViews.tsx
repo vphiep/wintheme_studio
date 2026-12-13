@@ -764,21 +764,13 @@ function SeekArc({ c, cx, cy, r, width, height }: { c: PlayerControls; cx: numbe
   useEffect(() => {
     if (dragRatio !== null) {
       paint(dragRatio, dragRatio * duration);
-      return;
+      return undefined;
     }
-    let timer: number | null = null;
-    const tick = () => {
-      timer = null;
-      const snap = engine.getSnapshot(performance.now());
+    return engine.subscribe((snap) => {
       paint(snap.ratio, snap.positionSeconds);
-      if (snap.isPlaying && !document.hidden) timer = window.setTimeout(tick, 250);
-    };
-    tick();
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-    };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, dragRatio, duration, r, cx, cy, m.is_playing, m.position_seconds, m.progress_seconds, m.track_id]);
+  }, [engine, dragRatio, duration, r, cx, cy]);
 
   const ratioFromPointer = (e: ReactPointerEvent) => {
     const deg = (Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI;
@@ -833,7 +825,9 @@ function SeekArc({ c, cx, cy, r, width, height }: { c: PlayerControls; cx: numbe
             if (dragRatio === null) return;
             const ratio = ratioFromPointer(e);
             setDragRatio(null);
-            void c.onSeek?.(ratio * duration);
+            const target = ratio * duration;
+            engine.confirmSeek(target, performance.now());
+            void c.onSeek?.(target);
           }}
           onPointerCancel={() => setDragRatio(null)}
         />

@@ -1,11 +1,23 @@
-import { useEffect, useMemo, useReducer, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useReducer, useState } from 'react';
 import { useNotchTimers } from '../notch/notchStores';
 import {
   CANCELLED_HOLD_MS,
   resolveTimerActivity,
   type TimerActivity,
   type TimerServiceStatus,
+  type TimerSnapshotLike,
 } from './islandActivityCoordinator';
+
+/**
+ * Replaces the shared timer store for the island components below it. Studio previews use it
+ * to show a sample timer without starting a real one (the store is shared with the overlay).
+ */
+export const TimerSnapshotOverrideContext = createContext<TimerSnapshotLike | null>(null);
+
+function useTimerSnapshot(): TimerSnapshotLike {
+  const store = useNotchTimers();
+  return useContext(TimerSnapshotOverrideContext) ?? store;
+}
 
 /**
  * Coarse timer activity (kind + status) for layout / priority decisions. Re-renders only when
@@ -15,7 +27,7 @@ import {
 export function useTimerActivityStatus(
   completionHoldMs: number
 ): { kind: TimerActivity['kind']; status: TimerServiceStatus } | null {
-  const timers = useNotchTimers();
+  const timers = useTimerSnapshot();
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const act = resolveTimerActivity(timers, Date.now(), completionHoldMs);
 
@@ -39,7 +51,7 @@ export function useTimerActivityStatus(
 
 /** Full live timer activity for leaf components; ticks on second boundaries while running. */
 export function useLiveTimerActivity(completionHoldMs: number): TimerActivity | null {
-  const timers = useNotchTimers();
+  const timers = useTimerSnapshot();
   const [now, setNow] = useState(() => Date.now());
   const running = timers.endsAt !== null || timers.stopwatchStartedAt !== null;
   useEffect(() => {

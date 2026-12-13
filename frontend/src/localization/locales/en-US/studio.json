@@ -33,6 +33,8 @@
     "hidePreview": "Hide Stage",
     "previewCollapsedNote": "Preview collapsed. Use \"Open Stage\" above to inspect interactive states without altering your live overlay layout.",
     "triggerNotif": "Test Toast",
+    "multiActivity": "Multi-activity",
+    "multiActivityHint": "Music + timer + a second player, as on the desktop",
     "triggerQuickSettings": "Quick Settings",
     "triggerSmartCompact": "Smart Compact",
     "sampleNotifTitle": "Sample Notification",

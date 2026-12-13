@@ -103,8 +103,13 @@ pub async fn control_media_session(
     state: State<'_, AppState>,
     action: String,
 ) -> AppResult<DynamicIslandState> {
-    let _ = MediaSessionPlatform::control_playback(&action);
-    let _ = state.island.sync_gsmtc_if_changed(&app);
+    let selected = crate::platform::media_session::get_selected_session_id();
+    if state.queue.as_island_media_overlay(selected.as_deref()).is_some() {
+        let _ = state.queue.transport(&app, &state.db, &action, None);
+    } else {
+        let _ = MediaSessionPlatform::control_playback(&action);
+    }
+    let _ = state.island.sync_gsmtc_with_queue(&app, &state.queue);
     state.island.snapshot()
 }
 
@@ -146,6 +151,14 @@ pub async fn seek_media_session(
     state: State<'_, AppState>,
     position_seconds: f64,
 ) -> AppResult<DynamicIslandState> {
+    let selected = crate::platform::media_session::get_selected_session_id();
+    if state.queue.as_island_media_overlay(selected.as_deref()).is_some() {
+        let snap = state
+            .queue
+            .transport(&app, &state.db, "seek", Some(position_seconds))?;
+        let _ = state.island.sync_gsmtc_with_queue(&app, &state.queue);
+        return state.island.confirm_seek(&app, snap.position_seconds);
+    }
     let Some(confirmed) = MediaSessionPlatform::seek_playback(position_seconds) else {
         return Err(AppError::WindowsApi(
             "Active Windows media session did not confirm timeline seek.".into(),
@@ -187,13 +200,21 @@ pub async fn finish_island_exit(app: AppHandle, generation: u32) -> AppResult<()
     IslandWindowManager::finish_exit(&app, generation)
 }
 
+/// The overlay finished its fullscreen exit animation: hide the window until fullscreen ends.
+#[tauri::command]
+pub async fn finish_fullscreen_hide(app: AppHandle, generation: u32) -> AppResult<()> {
+    IslandWindowManager::finish_fullscreen_hide(&app, generation)
+}
+
 #[tauri::command]
 pub async fn select_media_session(
     app: AppHandle,
     state: State<'_, AppState>,
     session_id: Option<String>,
 ) -> AppResult<DynamicIslandState> {
-    state.island.select_session(&app, session_id)
+    let next = state.island.select_session(&app, session_id)?;
+    let _ = state.island.sync_gsmtc_with_queue(&app, &state.queue);
+    state.island.snapshot().or(Ok(next))
 }
 
 #[tauri::command]
@@ -290,6 +311,10 @@ pub async fn sample_island_backdrop(
 
 /// HWND currently excluded from capture (0 = none), so a re-created window is excluded again.
 static LENS_EXCLUDED_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub(crate) fn is_overlay_excluded_from_capture() -> bool {
+    LENS_EXCLUDED_HWND.load(std::sync::atomic::Ordering::SeqCst) != 0
+}
 /// Hash of the last backdrop frame sent to the webview (0 = none / force the next one).
 static LENS_LAST_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -492,4 +517,11 @@ pub async fn report_island_footprint(
 #[tauri::command]
 pub async fn get_smart_island_status() -> AppResult<Option<crate::services::smart_island::runtime::SmartIslandStatus>> {
     Ok(crate::services::smart_island::status())
+}
+
+/// Glides the island back to its default spot and keeps it there for the app in front.
+/// Returns false when Smart Island is not running (the island already sits at its default).
+#[tauri::command]
+pub async fn recenter_smart_island() -> AppResult<bool> {
+    Ok(crate::services::smart_island::recenter())
 }

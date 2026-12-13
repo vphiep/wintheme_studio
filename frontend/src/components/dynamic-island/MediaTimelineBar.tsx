@@ -70,22 +70,18 @@ export function MediaTimelineBar({
     0,
     media.duration_precise_seconds ?? media.duration_seconds ?? 0
   );
-  const isLive = media.has_session && duration <= 0;
+  const isLive = media.has_session && (media.timeline_available === false || duration <= 0);
 
-  // Drive fill & timestamps via DOM refs. A thin progress bar moves only a few px/s, so a
-  // ~4Hz timer is visually identical to a per-frame rAF loop while letting the compositor idle.
+  // Subscribe to the single window-wide centralized timeline ticker (no per-component timer).
   useEffect(() => {
-    let timerId: number | null = null;
     let lastShownSecond = -1;
 
-    const tick = () => {
-      timerId = null;
-      const snap = engine.getSnapshot(performance.now());
-      const effectiveRatio = draggingRatio !== null ? draggingRatio : snap.ratio;
+    const paint = (snapPos: number, snapRatio: number) => {
+      const effectiveRatio = draggingRatio !== null ? draggingRatio : snapRatio;
       const effectivePos =
         draggingRatio !== null && duration > 0
           ? draggingRatio * duration
-          : snap.positionSeconds;
+          : snapPos;
 
       const clamped = Math.max(0, Math.min(1, effectiveRatio));
       if (fillRef.current) {
@@ -104,7 +100,10 @@ export function MediaTimelineBar({
       if (wholeSec !== lastShownSecond || draggingRatio !== null) {
         lastShownSecond = wholeSec;
         if (elapsedRef.current) {
-          elapsedRef.current.textContent = I18nEngine.formatMediaTime(effectivePos);
+          elapsedRef.current.textContent =
+            media.has_session && media.timeline_available === false
+              ? '--:--'
+              : I18nEngine.formatMediaTime(effectivePos);
         }
         if (remainingRef.current && !isLive) {
           if (rightFormat === 'remaining' && duration > 0) {
@@ -115,27 +114,17 @@ export function MediaTimelineBar({
           }
         }
       }
-
-      if (snap.isPlaying && draggingRatio === null && !document.hidden) {
-        timerId = window.setTimeout(tick, 250);
-      }
     };
 
-    const onVisibility = () => {
-      if (!document.hidden && timerId === null) tick();
-      else if (document.hidden && timerId !== null) {
-        window.clearTimeout(timerId);
-        timerId = null;
-      }
-    };
+    if (draggingRatio !== null) {
+      paint(duration > 0 ? draggingRatio * duration : 0, draggingRatio);
+      return undefined;
+    }
 
-    tick();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (timerId !== null) window.clearTimeout(timerId);
-    };
-  }, [engine, duration, isLive, draggingRatio, rightFormat, media.is_playing, media.position_seconds, media.progress_seconds, media.track_id]);
+    return engine.subscribe((snap) => {
+      paint(snap.positionSeconds, snap.ratio);
+    });
+  }, [engine, duration, isLive, draggingRatio, rightFormat]);
 
   const computeRatioFromPointer = (clientX: number): number => {
     const el = trackRef.current;

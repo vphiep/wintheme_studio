@@ -378,26 +378,13 @@ function SeekArc({
   useEffect(() => {
     if (dragRatio !== null) {
       paint(dragRatio, dragRatio * duration);
-      return;
+      return undefined;
     }
-    let timer: number | null = null;
-    const tick = () => {
-      timer = null;
-      const snap = engine.getSnapshot(performance.now());
+    return engine.subscribe((snap) => {
       paint(snap.ratio, snap.positionSeconds);
-      if (snap.isPlaying && !document.hidden) timer = window.setTimeout(tick, 250);
-    };
-    const onVisibility = () => {
-      if (!document.hidden && timer === null) tick();
-    };
-    tick();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (timer !== null) window.clearTimeout(timer);
-    };
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, dragRatio, duration, media.is_playing, media.position_seconds, media.progress_seconds, media.track_id]);
+  }, [engine, dragRatio, duration]);
 
   const ratioFromPointer = (e: ReactPointerEvent) => {
     const svg = svgRef.current;
@@ -481,7 +468,9 @@ function SeekArc({
             if (dragRatio === null) return;
             const ratio = ratioFromPointer(e);
             setDragRatio(null);
-            void onSeek?.(ratio * duration);
+            const target = ratio * duration;
+            engine.confirmSeek(target, performance.now());
+            void onSeek?.(target);
           }}
           onPointerCancel={() => setDragRatio(null)}
         />

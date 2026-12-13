@@ -292,7 +292,7 @@ pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             // The next fullscreen sync re-applies suppression if a real fullscreen app is up.
-            let _ = IslandWindowManager::set_fullscreen_suppressed(&handle, false);
+            let _ = IslandWindowManager::set_fullscreen_suppressed_animated(&handle, false);
             let _ = handle.emit(MEDIA_FULLSCREEN_CHANGED_EVENT, false);
         }
     });

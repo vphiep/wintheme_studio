@@ -13,4 +13,6 @@ pub mod policy;
 pub mod profiles;
 pub mod runtime;
 
-pub use runtime::{before_restore, is_active, notify, report_footprint, shutdown, start, status};
+pub use runtime::{
+    before_restore, is_active, notify, recenter, report_footprint, shutdown, start, status,
+};

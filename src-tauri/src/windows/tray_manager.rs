@@ -11,6 +11,7 @@ const TRAY_UID: u32 = 0x5754_5301;
 pub enum TrayAction {
     OpenStudio,
     ToggleDynamicIsland,
+    RecenterIsland,
     OpenQuickSettings,
     OpenLightingStudio,
     OpenSettings,
@@ -23,6 +24,7 @@ pub struct TrayLocaleStrings {
     pub open_studio: &'static str,
     pub enable_island: &'static str,
     pub disable_island: &'static str,
+    pub recenter_island: &'static str,
     pub quick_settings: &'static str,
     pub lighting_studio: &'static str,
     pub settings: &'static str,
@@ -36,6 +38,7 @@ pub fn strings_for_locale(locale: &str) -> TrayLocaleStrings {
             open_studio: "Mở WinTheme Studio",
             enable_island: "Bật Dynamic Island",
             disable_island: "Tắt Dynamic Island",
+            recenter_island: "Đưa Island về giữa",
             quick_settings: "Mở Cài đặt nhanh",
             lighting_studio: "Mở Studio Ánh sáng",
             settings: "Mở Cài đặt",
@@ -47,6 +50,7 @@ pub fn strings_for_locale(locale: &str) -> TrayLocaleStrings {
             open_studio: "Open WinTheme Studio",
             enable_island: "Enable Dynamic Island",
             disable_island: "Disable Dynamic Island",
+            recenter_island: "Recenter Island",
             quick_settings: "Open Quick Settings",
             lighting_studio: "Open Lighting Studio",
             settings: "Open Settings",
@@ -218,7 +222,7 @@ mod windows_impl {
         GetSystemMetrics, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
         RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenuEx,
         TranslateMessage, CW_USEDEFAULT, HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR,
-        MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON, TPM_NONOTIFY,
+        MF_CHECKED, MF_ENABLED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SM_CXSMICON, TPM_NONOTIFY,
         TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP,
         WM_NULL, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
@@ -233,6 +237,7 @@ mod windows_impl {
     const IDM_LIGHTING_STUDIO: u32 = 1004;
     const IDM_SETTINGS: u32 = 1005;
     const IDM_EXIT: u32 = 1006;
+    const IDM_RECENTER_ISLAND: u32 = 1007;
 
     struct TrayIconOwner {
         hicon: HICON,
@@ -352,6 +357,7 @@ mod windows_impl {
             strings.enable_island
         };
         let island_w = to_wide(island_label);
+        let recenter_w = to_wide(strings.recenter_island);
         let quick_w = to_wide(strings.quick_settings);
         let lighting_w = to_wide(strings.lighting_studio);
         let settings_w = to_wide(strings.settings);
@@ -371,6 +377,12 @@ mod windows_impl {
                 MF_STRING | if island_enabled { MF_CHECKED } else { MF_UNCHECKED },
                 IDM_TOGGLE_ISLAND as usize,
                 PCWSTR(island_w.as_ptr()),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING | if island_enabled { MF_ENABLED } else { MF_GRAYED },
+                IDM_RECENTER_ISLAND as usize,
+                PCWSTR(recenter_w.as_ptr()),
             );
             let _ = AppendMenuW(
                 menu,
@@ -405,6 +417,7 @@ mod windows_impl {
             match selected.0 as u32 {
                 IDM_OPEN_STUDIO => dispatch_action(TrayAction::OpenStudio),
                 IDM_TOGGLE_ISLAND => dispatch_action(TrayAction::ToggleDynamicIsland),
+                IDM_RECENTER_ISLAND => dispatch_action(TrayAction::RecenterIsland),
                 IDM_QUICK_SETTINGS => dispatch_action(TrayAction::OpenQuickSettings),
                 IDM_LIGHTING_STUDIO => dispatch_action(TrayAction::OpenLightingStudio),
                 IDM_SETTINGS => dispatch_action(TrayAction::OpenSettings),

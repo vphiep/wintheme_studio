@@ -100,8 +100,17 @@ pub async fn lock_workstation() -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn trigger_screenshot() -> AppResult<()> {
-    Win32Platform::launch_shell_target("ms-screenclip:")
+pub async fn trigger_screenshot(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: Option<String>,
+) -> AppResult<crate::platform::screenshot::ScreenshotOutcome> {
+    let dir = state.paths.db_path.parent().map(|p| p.to_path_buf());
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::screenshot::trigger(&app, dir.as_deref(), mode.as_deref())
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::WindowsApi(format!("Screenshot task failed: {e}")))?
 }
 
 #[tauri::command]

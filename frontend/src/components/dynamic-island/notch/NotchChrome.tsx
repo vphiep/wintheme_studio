@@ -5,6 +5,7 @@ import type { AudioSpectrumFrame } from '../../../types/liquidGlass';
 
 export type NotchHubPage =
   | 'media'
+  | 'queue'
   | 'apps'
   | 'widgets'
   | 'utilities'
@@ -19,6 +20,7 @@ export type NotchHubPage =
 
 export const NOTCH_HUB_PAGES: NotchHubPage[] = [
   'media',
+  'queue',
   'apps',
   'widgets',
   'utilities',

@@ -55,6 +55,7 @@
     "mediaShort": "Nhạc",
     "hubTabs": {
       "media": "Media",
+      "queue": "Hàng đợi",
       "apps": "Ứng dụng",
       "lighting": "Ánh sáng",
       "quick": "Nhanh",
@@ -164,6 +165,12 @@
     "flashlight": "Đèn pin",
     "flashlightOff": "Tắt đèn pin màn hình",
     "screenshot": "Chụp ảnh",
+    "screenshotScreen": "Chụp toàn màn hình",
+    "screenshotSnipHint": "Chọn vùng hoặc cửa sổ",
+    "screenshotSnipOpened": "Đã mở công cụ cắt ảnh",
+    "screenshotCaptured": "Đã lưu {{dims}} · sao chép vào bộ nhớ tạm",
+    "screenshotSavedOnly": "Đã lưu {{dims}} vào Screenshots",
+    "screenshotFailed": "Chụp ảnh thất bại: {{error}}",
     "camera": "Camera",
     "lock": "Khóa",
     "running": "đang chạy",
@@ -291,7 +298,11 @@
     "pinned": "Đã ghim",
     "pinActivity": "Ghim island nhạc",
     "pinAlways": "Ghim, luôn hiển thị",
-    "pinAlwaysDesc": "Giữ trình phát đã ghim dạng viên nhỏ khi hoạt động khác đang hiển thị",
+    "pinAlwaysHint": "Như trên, và không biến mất: thu thành viên nhỏ khi xem video/app toàn màn hình (game vẫn ẩn) và giữ viên nhạc cạnh thông báo, hẹn giờ.",
+    "pinActivityShort": "Không nhảy sang app khác",
+    "pinAlwaysShort": "Không ẩn khi toàn màn hình",
+    "pinActivityHint": "Island luôn bám trình phát này: không nhảy sang app khác đang phát, không nhường chỗ cho hẹn giờ khi tạm dừng.",
+    "pinAlwaysDesc": "Không ẩn island nhạc khi có video/app toàn màn hình (thu thành viên nhỏ, game vẫn ẩn) và giữ viên nhạc cạnh thông báo, hẹn giờ.",
     "pinnedUnavailable": "{{provider}} không khả dụng",
     "switchPin": "Ghim {{app}} thay thế",
     "dismissTitle": "Ẩn tạm thời",
@@ -318,7 +329,8 @@
     "noPin": "Chưa ghim gì",
     "providersHint": "Nhận diện: Spotify, Apple Music (ứng dụng), SoundCloud, YouTube Music (qua tích hợp trình duyệt). Trình phát khác hiển thị là Không xác định.",
     "pinGroupIsland": "Nhạc trên island",
-    "pinFullscreen": "Ghim toàn màn hình"
+    "pinFullscreen": "Ghim toàn màn hình",
+    "recenter": "Đưa về giữa"
   },
   "pageDock": {
     "title": "Thanh trang",
@@ -335,7 +347,7 @@
     "backToIsland": "Thu về island",
     "escHint": "Esc để thu về island",
     "nothingPlaying": "Không có nhạc đang phát",
-    "keysHint": "1–6 hoặc M đổi kiểu  ·  Space phát/dừng  ·  ← → tua  ·  ↑ ↓ âm lượng  ·  L lời bài hát  ·  S cài đặt  ·  V ánh sáng  ·  T giao diện  ·  Esc thu về island",
+    "keysHint": "1–6 hoặc M đổi kiểu  ·  Space phát/dừng  ·  ← → tua  ·  ↑ ↓ âm lượng  ·  L lời bài hát  ·  S cài đặt  ·  V ánh sáng  ·  G hiệu ứng 3D  ·  T giao diện  ·  Esc thu về island",
     "view": "Kiểu hiển thị",
     "prevView": "Kiểu trước",
     "nextView": "Kiểu tiếp theo",
@@ -361,7 +373,16 @@
     "lightingOffShort": "Tắt",
     "lightingSoftShort": "Dịu",
     "lightingVividShort": "Rực rỡ",
-    "lightingFooter": "Kiểu, màu và độ nhạy lấy từ cài đặt Lighting Studio.",
+    "vizModeRow": "Kiểu Visualizer 3D riêng",
+    "vizModeHint": "Chọn hiệu ứng quanh 4 viền màn hình hoặc sân khấu 3D (G)",
+    "vizModes": {
+      "edge_plasma": "4-Viền Plasma",
+      "edge_spectrum": "4-Viền Phổ âm",
+      "edge_particles": "4-Viền Hạt sáng",
+      "stage_vortex": "Xoáy 3D",
+      "studio_sync": "Studio Island"
+    },
+    "lightingFooter": "Các chế độ 4-viền chạy toàn màn quanh khung hình; Studio Island lấy từ cài đặt Lighting Studio.",
     "lightingUnavailable": "Chưa đọc được cài đặt Lighting Studio."
   },
   "smart": {
@@ -382,7 +403,7 @@
     "revealTopEdge": "Hiện khi chạm mép trên",
     "revealTopEdgeDesc": "Khi xem video toàn màn hình, đưa chuột lên mép trên để hiện island thu gọn. Không áp dụng cho game.",
     "positioningTitle": "Định vị",
-    "positioningDesc": "Thứ tự thử khi va chạm: giữa, thu gọn, trái, phải, rồi tự ẩn.",
+    "positioningDesc": "Thứ tự thử khi va chạm: giữa, thu gọn, trái, phải. Với cửa sổ thường island không bao giờ tự ẩn (chỉ thu gọn); chỉ tự ẩn khi bạn chọn \"Tự ẩn\" hoặc app toàn màn hình.",
     "collisionFallback": "Khi island bị vướng",
     "fb_reposition": "Thu gọn, rồi dời trái/phải",
     "fb_compact": "Chỉ thu gọn",
@@ -462,7 +483,13 @@
       "clear": "Mép trên trống",
       "collision": "Vướng thanh công cụ",
       "fullscreen": "Video toàn màn hình"
-    }
+    },
+    "recenter": "Về giữa",
+    "recenterHint": "Đưa island về giữa ngay và giữ ở đó cho ứng dụng đang mở. Smart Island tự hoạt động lại khi bạn chuyển sang app khác.",
+    "reason_manual_center": "Bạn đã đưa về giữa",
+    "magneticTitle": "Vị trí Thực tế & Đưa về giữa",
+    "magneticDesc": "Theo dõi vị trí hiện tại của Island trên màn hình. Nhấn Về giữa để hút Island trở lại trung tâm ngay lập tức.",
+    "recenteredToast": "Đã về giữa ✓"
   },
   "themes": {
     "title": "Theme Toàn bộ Island",

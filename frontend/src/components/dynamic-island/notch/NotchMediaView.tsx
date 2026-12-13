@@ -22,10 +22,12 @@ import { LyricsPanel } from '../LyricsPanel';
 import { MediaTimelineBar } from '../MediaTimelineBar';
 import { type NotchHubPage } from './NotchChrome';
 import { MarqueeText } from '../MarqueeText';
+import { QueueShortcutButton, UpNextHoverChip } from '../../queue/UpNextHoverChip';
 
 interface NotchMediaViewProps {
   state: DynamicIslandState;
   liked: boolean;
+  hovered?: boolean;
   onToggleLike: () => void;
   classification: MediaClassification;
   lighting: LightingStudioConfig;
@@ -33,9 +35,11 @@ interface NotchMediaViewProps {
   clockText: string;
   volumePercent?: number;
   lyricsOpen: boolean;
+  nextViewName?: string;
   onToggleLyrics: () => void;
   onToggleMusicViewMode?: () => void;
   onToggleQuickSettings: () => void;
+  onOpenQueue?: () => void;
   onCollapse: () => void;
   onSelectNotchPage: (page: NotchHubPage) => void;
   onSetVolume?: (percent: number) => void;
@@ -58,10 +62,13 @@ export function NotchMediaView({
   state,
   classification,
   lighting,
+  hovered = false,
   volumePercent,
   lyricsOpen,
+  nextViewName,
   onToggleLyrics,
   onToggleMusicViewMode,
+  onOpenQueue,
   onCollapse,
   onSetVolume,
   onMediaAction,
@@ -200,6 +207,11 @@ export function NotchMediaView({
   // shared MusicControlRow, never here.
   const utilityStrip = (
     <div className="flex shrink-0 items-center gap-1 self-start text-white">
+      <QueueShortcutButton
+        accentHex={activeColor}
+        onOpenQueue={onOpenQueue}
+        onActivity={onActivity}
+      />
       <button
         type="button"
         onClick={(e) => {
@@ -226,8 +238,16 @@ export function NotchMediaView({
             onToggleMusicViewMode();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          title={t('media:views.radial_studio')}
-          aria-label={t('media:views.radial_studio')}
+          title={
+            nextViewName
+              ? t('media:controls.nextView', { name: nextViewName })
+              : t('media:controls.switchView')
+          }
+          aria-label={
+            nextViewName
+              ? t('media:controls.nextView', { name: nextViewName })
+              : t('media:controls.switchView')
+          }
           className="rounded-full p-1 text-white/60 transition hover:bg-white/12 hover:text-white"
         >
           <LayoutTemplate className="h-3.5 w-3.5" />
@@ -250,6 +270,7 @@ export function NotchMediaView({
 
   return (
     <div
+      data-music-presentation={lyricsOpen ? 'lyrics_card' : 'compact_bar'}
       className="group relative flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
       onClick={(e) => {
         e.stopPropagation();
@@ -349,7 +370,19 @@ export function NotchMediaView({
             showThumb
             timelineStyle="wavy"
             rightFormat="remaining"
-            footerCenterSlot={inlineVolumeSlot}
+            footerCenterSlot={
+              hovered ? (
+                <UpNextHoverChip
+                  visible={hovered}
+                  compact
+                  accentHex={activeColor}
+                  onOpenQueue={onOpenQueue}
+                  onActivity={onActivity}
+                />
+              ) : (
+                inlineVolumeSlot
+              )
+            }
             onSeek={canSeek ? onSeekMedia : undefined}
             onActivity={onActivity}
           />

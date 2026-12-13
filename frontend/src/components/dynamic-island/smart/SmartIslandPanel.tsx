@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Plus, ScanSearch, Trash2 } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { ArrowLeft, ArrowRight, Check, LocateFixed, Plus, ScanSearch, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import { isTauriRuntime, tauriClient } from '../../../services/tauriClient';
 import type {
@@ -48,6 +49,24 @@ export function SmartIslandPanel({ config, onChange }: SmartIslandPanelProps) {
 
   const status = useSmartStatus(smart.enabled);
   const off = !smart.enabled;
+
+  const [justRecentered, setJustRecentered] = useState(false);
+  const recenterTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (recenterTimerRef.current !== null) window.clearTimeout(recenterTimerRef.current);
+    },
+    []
+  );
+  const handleRecenterNow = () => {
+    void tauriClient.recenterSmartIsland();
+    setJustRecentered(true);
+    if (recenterTimerRef.current !== null) window.clearTimeout(recenterTimerRef.current);
+    recenterTimerRef.current = window.setTimeout(() => {
+      recenterTimerRef.current = null;
+      setJustRecentered(false);
+    }, 1500);
+  };
   const [scenario, setScenario] = useState<'clear' | 'collision' | 'fullscreen'>('collision');
   const activeTheme = getIslandTheme(config.theme_id);
   const previewPillBg =
@@ -83,8 +102,124 @@ export function SmartIslandPanel({ config, onChange }: SmartIslandPanelProps) {
     return { position: 'compact' as const, reasonKey: 'reason_collision' };
   })();
 
+  const livePos = status?.visibility === 'auto_hidden' ? 'hidden' : (status?.position ?? 'default');
+  const liveOffCenter = livePos === 'left' || livePos === 'right' || livePos === 'compact';
+
   return (
     <div className="space-y-5">
+      {/* Magnetic Live Screen Horizon Dock — ALWAYS visible so Recenter is effortless to spot & use */}
+      <StudioSection
+        title={t('dynamic-island:smart.magneticTitle')}
+        description={t('dynamic-island:smart.magneticDesc')}
+        right={
+          <div className="flex items-center gap-2">
+            {status && <StatusChip status={status} />}
+            <motion.button
+              type="button"
+              data-smart-recenter-hero
+              disabled={!config.overlay_window_open}
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.94 }}
+              onClick={handleRecenterNow}
+              title={t('dynamic-island:smart.recenterHint')}
+              className={`relative inline-flex items-center gap-1.5 overflow-hidden rounded-full border px-3.5 py-1.5 text-[11.5px] font-semibold shadow-lg transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                justRecentered
+                  ? 'border-emerald-400/60 bg-emerald-500/25 text-emerald-100'
+                  : liveOffCenter
+                  ? 'border-sky-300/70 bg-sky-500/30 text-white ring-2 ring-sky-400/30'
+                  : 'border-white/25 bg-white/12 text-white hover:border-sky-400/60 hover:bg-sky-500/22'
+              }`}
+            >
+              {justRecentered ? (
+                <Check size={14} className="text-emerald-300" aria-hidden />
+              ) : (
+                <LocateFixed size={14} className={liveOffCenter ? 'animate-pulse text-sky-300' : 'text-sky-300'} aria-hidden />
+              )}
+              <span>
+                {justRecentered ? t('dynamic-island:smart.recenteredToast') : t('dynamic-island:smart.recenter')}
+              </span>
+            </motion.button>
+          </div>
+        }
+      >
+        <div className="space-y-2.5">
+          {/* Top-of-monitor magnetic horizon track */}
+          <div className="relative flex h-16 items-center overflow-hidden rounded-xl border border-white/12 bg-gradient-to-b from-slate-950 via-[#090B12] to-slate-950 px-4">
+            {/* Subtle center magnetic reticle */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute left-1/2 top-1.5 bottom-1.5 w-px -translate-x-1/2 bg-gradient-to-b from-transparent via-sky-400/50 to-transparent"
+            />
+            <div
+              aria-hidden
+              className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border transition-all duration-300 ${
+                liveOffCenter || justRecentered
+                  ? 'h-10 w-28 border-sky-400/45 bg-sky-500/10'
+                  : 'h-9 w-24 border-white/10 bg-white/[0.03]'
+              }`}
+            />
+            {/* Tick marks Left / Center / Right */}
+            <div className="pointer-events-none absolute inset-x-4 bottom-1.5 flex items-center justify-between text-[9px] font-medium uppercase tracking-wider text-white/35">
+              <span>{t('dynamic-island:smart.pos_left')}</span>
+              <span className={livePos === 'default' ? 'text-sky-300/80' : ''}>
+                {t('dynamic-island:smart.pos_default')}
+              </span>
+              <span>{t('dynamic-island:smart.pos_right')}</span>
+            </div>
+
+            {/* Live island indicator gliding to actual position */}
+            {livePos !== 'hidden' ? (
+              <motion.div
+                layout
+                animate={{
+                  left:
+                    livePos === 'left'
+                      ? '16%'
+                      : livePos === 'right'
+                      ? '84%'
+                      : '50%',
+                  width: livePos === 'compact' ? 84 : 132,
+                }}
+                transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                style={{
+                  transform: 'translateX(-50%)',
+                  background: previewPillBg,
+                }}
+                className={`absolute top-2.5 flex h-7 items-center justify-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold shadow-md ${
+                  activeTheme.polarity === 'light'
+                    ? 'border-white/60 text-slate-900'
+                    : 'border-white/30 text-white'
+                }`}
+              >
+                {livePos === 'left' && <ArrowRight className="h-3 w-3 text-sky-400" />}
+                <span className="truncate">
+                  {status ? t(`dynamic-island:smart.pos_${livePos}`) : t('dynamic-island:smart.pos_default')}
+                </span>
+                {livePos === 'right' && <ArrowLeft className="h-3 w-3 text-sky-400" />}
+              </motion.div>
+            ) : (
+              <span className="mx-auto mb-3 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-[10.5px] font-medium text-amber-200">
+                {t('dynamic-island:smart.vis_auto_hidden')}
+              </span>
+            )}
+          </div>
+          {status && (
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+              <span>{t(`dynamic-island:smart.reason_${status.reason}`)}</span>
+              {liveOffCenter && (
+                <button
+                  type="button"
+                  onClick={handleRecenterNow}
+                  className="font-medium text-sky-300 hover:underline"
+                >
+                  {t('dynamic-island:smart.recenter')} →
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </StudioSection>
+
       <StudioSection
         title={t('dynamic-island:smart.previewTitle')}
         description={t('dynamic-island:smart.previewDesc')}
@@ -172,7 +307,21 @@ export function SmartIslandPanel({ config, onChange }: SmartIslandPanelProps) {
         <StudioSection
           title={t('dynamic-island:smart.title')}
           description={t('dynamic-island:smart.description')}
-          right={status ? <StatusChip status={status} /> : undefined}
+          right={
+            <div className="flex items-center gap-2">
+              {status && <StatusChip status={status} />}
+              <StudioButton
+                size="sm"
+                variant="secondary"
+                data-smart-recenter
+                title={t('dynamic-island:smart.recenterHint')}
+                onClick={handleRecenterNow}
+              >
+                <LocateFixed size={13} className="mr-1 inline text-sky-300" aria-hidden />
+                {justRecentered ? t('dynamic-island:smart.recenteredToast') : t('dynamic-island:smart.recenter')}
+              </StudioButton>
+            </div>
+          }
         >
           <div>
             <StudioToggle

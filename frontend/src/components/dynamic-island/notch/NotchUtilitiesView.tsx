@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
   BatteryCharging,
@@ -8,6 +8,7 @@ import {
   Flashlight,
   Lock,
   Minus,
+  Monitor,
   Moon,
   Pause,
   Play,
@@ -16,7 +17,8 @@ import {
   Timer as TimerIcon,
 } from 'lucide-react';
 import { useI18n } from '../../../localization';
-import { tauriClient } from '../../../services/tauriClient';
+import { formatIpcError, tauriClient } from '../../../services/tauriClient';
+import { captureClipboardNow } from './notchStores';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
 import type { NotchHubPage } from './NotchIconNavBar';
 import {
@@ -53,6 +55,65 @@ export function NotchUtilitiesView({
 }: NotchUtilitiesViewProps) {
   const { locale, t } = useI18n();
   const [subMode, setSubMode] = useState<UtilitiesSubMode>(initialSubMode);
+  const [capturingScreenshot, setCapturingScreenshot] = useState(false);
+  const [screenshotFeedback, setScreenshotFeedback] = useState<{
+    tone: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showScreenshotStatus = (tone: 'ok' | 'error', text: string) => {
+    setScreenshotFeedback({ tone, text });
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setScreenshotFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 3600);
+  };
+
+  const handleScreenshot = (mode: 'snip' | 'screen') => {
+    onActivity();
+    if (capturingScreenshot) return;
+    setCapturingScreenshot(true);
+    void tauriClient
+      .triggerScreenshot(mode)
+      .then((res) => {
+        if (res.method === 'capture') {
+          const dims =
+            res.width && res.height ? `${res.width}×${res.height}` : 'PNG';
+          showScreenshotStatus(
+            'ok',
+            res.copied_to_clipboard
+              ? t('dynamic-island:utilities.screenshotCaptured', { dims })
+              : t('dynamic-island:utilities.screenshotSavedOnly', { dims })
+          );
+          if (res.copied_to_clipboard) {
+            void captureClipboardNow();
+          }
+        } else {
+          showScreenshotStatus('ok', t('dynamic-island:utilities.screenshotSnipOpened'));
+        }
+      })
+      .catch((err: unknown) => {
+        showScreenshotStatus(
+          'error',
+          t('dynamic-island:utilities.screenshotFailed', { error: formatIpcError(err) })
+        );
+      })
+      .finally(() => {
+        setCapturingScreenshot(false);
+      });
+  };
 
   const utils = useNotchUtilities();
 
@@ -424,17 +485,32 @@ export function NotchUtilitiesView({
             <span>{t('dynamic-island:utilities.flashlight')}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              onActivity();
-              void tauriClient.triggerScreenshot();
-            }}
-            className="flex items-center justify-center gap-2 rounded-full bg-white/10 py-2 transition hover:bg-white/18"
-          >
-            <Crop className="h-3.5 w-3.5" />
-            <span>{t('dynamic-island:utilities.screenshot')}</span>
-          </button>
+          <div className="flex items-stretch overflow-hidden rounded-full bg-white/10">
+            <button
+              type="button"
+              data-utilities-screenshot
+              disabled={capturingScreenshot}
+              onClick={() => handleScreenshot('snip')}
+              onPointerDown={(e) => e.stopPropagation()}
+              title={t('dynamic-island:utilities.screenshotSnipHint')}
+              className="flex flex-1 items-center justify-center gap-1.5 py-2 pl-3 pr-2 transition hover:bg-white/18 disabled:opacity-55"
+            >
+              <Crop className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t('dynamic-island:utilities.screenshot')}</span>
+            </button>
+            <button
+              type="button"
+              data-utilities-screenshot-screen
+              disabled={capturingScreenshot}
+              onClick={() => handleScreenshot('screen')}
+              onPointerDown={(e) => e.stopPropagation()}
+              title={t('dynamic-island:utilities.screenshotScreen')}
+              aria-label={t('dynamic-island:utilities.screenshotScreen')}
+              className="flex items-center justify-center border-l border-white/12 px-2.5 py-2 transition hover:bg-white/18 disabled:opacity-55"
+            >
+              <Monitor className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
           <button
             type="button"
@@ -461,6 +537,17 @@ export function NotchUtilitiesView({
           <Lock className="h-3.5 w-3.5" />
           <span>{t('dynamic-island:utilities.lock')}</span>
         </button>
+
+        {screenshotFeedback && (
+          <p
+            data-utilities-screenshot-status
+            className={`truncate text-center text-[10px] font-medium ${
+              screenshotFeedback.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'
+            }`}
+          >
+            {screenshotFeedback.text}
+          </p>
+        )}
       </div>
 
     </div>

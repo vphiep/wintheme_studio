@@ -63,6 +63,9 @@ impl ApplicationStateManager {
                     tracing::warn!("Tray toggle Dynamic Island failed: {}", err);
                 }
             }
+            TrayAction::RecenterIsland => {
+                crate::services::smart_island::recenter();
+            }
             TrayAction::OpenQuickSettings => {
                 if let Err(err) = Self::open_quick_settings(app) {
                     tracing::warn!("Tray open Quick Settings failed: {}", err);

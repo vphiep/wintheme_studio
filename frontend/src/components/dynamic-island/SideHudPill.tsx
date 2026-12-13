@@ -93,6 +93,7 @@ export function SideHudPill({
       animate={{ opacity: 1, scale: 1 }}
       exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
       transition={spring}
+      data-island-hit
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       style={{

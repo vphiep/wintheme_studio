@@ -15,9 +15,40 @@ import type {
   LightingStudioConfig,
   LiquidGlassWorkspace,
   MediaSessionInfo,
+  PlaybackQueueSnapshot,
+  QueueInsertTarget,
+  QueueSection,
   SmartIslandStatus,
+  SpotifyAuthStatus,
   SystemTelemetry,
 } from '../types/liquidGlass';
+
+export interface ScreenshotOutcome {
+  method: 'snip' | 'capture';
+  width?: number | null;
+  height?: number | null;
+  saved_path?: string | null;
+  copied_to_clipboard: boolean;
+}
+
+export function formatIpcError(err: unknown, fallback = 'Operation failed'): string {
+  if (err instanceof Error) return err.message || fallback;
+  if (typeof err === 'string') return err || fallback;
+  if (
+    err &&
+    typeof err === 'object' &&
+    'message' in err &&
+    typeof (err as { message: unknown }).message === 'string'
+  ) {
+    return (
+      (err as { message: string }).message.replace(
+        /^(?:Permission denied while accessing OS resource|Windows API error|Unsupported feature on this Windows build|Security policy violation):\s*/i,
+        ''
+      ) || fallback
+    );
+  }
+  return fallback;
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -61,7 +92,7 @@ let previewWorkspace: LiquidGlassWorkspace = {
     hide_windows_osd: false,
     appearance_mode: 'adaptive',
     enable_hover_expansion: true,
-    hover_delay_ms: 240,
+    hover_delay_ms: 120,
     notification_duration_ms: 4500,
     animation_speed: 1.0,
     idle_width: 264,
@@ -111,6 +142,7 @@ let previewWorkspace: LiquidGlassWorkspace = {
   },
 };
 
+let previewSuspendedMode: DynamicIslandMode | null = null;
 let previewIslandState: DynamicIslandState = {
   mode: 'compact',
   config: previewWorkspace.island,
@@ -175,6 +207,42 @@ async function call<T>(command: string, args: Record<string, unknown> | undefine
   }
   return Promise.resolve(fallback());
 }
+
+const emptyQueueSnapshot = (): PlaybackQueueSnapshot => ({
+  active_source: 'idle',
+  current: null,
+  is_playing: false,
+  position_seconds: 0,
+  duration_seconds: 0,
+  next_in_queue: [],
+  next_from_context: [],
+  context_label: null,
+  recently_played: [],
+  shuffle: false,
+  repeat: 'none',
+  capabilities: {
+    mode: 'idle',
+    queue_source_kind: 'internal_queue',
+    provider_status: 'not_applicable',
+    can_control_queue: true,
+    can_play_pause: false,
+    can_skip_previous: false,
+    can_skip_next: false,
+    can_shuffle: true,
+    can_repeat: true,
+    can_seek: false,
+  },
+  last_error: null,
+  total_upcoming: 0,
+  external_queue_synced_at_ms: null,
+  spotify_status: {
+    configured_client_id: false,
+    connected: false,
+    has_playback_scope: false,
+    availability: 'disconnected',
+    redirect_uri: 'http://127.0.0.1:43821/callback',
+  },
+});
 
 export const tauriClient = {
   getSystemDiagnostics: () =>
@@ -270,6 +338,22 @@ export const tauriClient = {
           severity,
           timestamp: new Date().toISOString(),
         };
+        const isCritical = severity.toLowerCase() === 'critical' || severity.toLowerCase() === 'urgent';
+        const isUserPanel =
+          previewIslandState.mode === 'expanded' || previewIslandState.mode === 'interactive';
+        if (isUserPanel && !isCritical) {
+          const queue = [...(previewIslandState.notification_queue ?? [])];
+          if (!previewIslandState.active_notification) {
+            previewIslandState = { ...previewIslandState, active_notification: nextNotif };
+          } else {
+            queue.push(nextNotif);
+            previewIslandState = { ...previewIslandState, notification_queue: queue.slice(-4) };
+          }
+          return previewIslandState;
+        }
+        if (previewIslandState.mode !== 'notification' && previewSuspendedMode === null) {
+          previewSuspendedMode = previewIslandState.mode;
+        }
         const queue = [...(previewIslandState.notification_queue ?? [])];
         if (previewIslandState.active_notification) {
           queue.push(previewIslandState.active_notification);
@@ -290,16 +374,30 @@ export const tauriClient = {
       { notificationId: notificationId ?? null },
       () => {
         const queue = [...(previewIslandState.notification_queue ?? [])];
-        const nextActive = queue.pop();
+        let nextActive = previewIslandState.active_notification;
+        if (!notificationId || nextActive?.id === notificationId) {
+          nextActive = queue.pop();
+        } else {
+          const filtered = queue.filter((n) => n.id !== notificationId);
+          queue.length = 0;
+          queue.push(...filtered);
+        }
+        let nextMode: DynamicIslandMode = previewIslandState.mode;
+        if (!nextActive && previewIslandState.mode === 'notification') {
+          const restored = previewSuspendedMode;
+          previewSuspendedMode = null;
+          nextMode =
+            restored === 'expanded' || restored === 'interactive'
+              ? restored
+              : previewIslandState.media.has_session && previewIslandState.media.is_playing
+              ? 'media'
+              : 'compact';
+        }
         previewIslandState = {
           ...previewIslandState,
           active_notification: nextActive,
           notification_queue: queue,
-          mode: nextActive
-            ? 'notification'
-            : previewIslandState.media.has_session && previewIslandState.media.is_playing
-            ? 'media'
-            : 'compact',
+          mode: nextMode,
         };
         return previewIslandState;
       }
@@ -368,6 +466,10 @@ export const tauriClient = {
   finishIslandExit: (generation: number) =>
     call<void>('finish_island_exit', { generation }, () => undefined),
 
+  /** The overlay finished its fullscreen exit animation: the backend may now hide the window. */
+  finishFullscreenHide: (generation: number) =>
+    call<void>('finish_fullscreen_hide', { generation }, () => undefined),
+
   selectMediaSession: (sessionId: string | null) =>
     call<DynamicIslandState>('select_media_session', { sessionId }, () => {
       previewIslandState = {
@@ -421,6 +523,9 @@ export const tauriClient = {
 
   getSmartIslandStatus: () =>
     call<SmartIslandStatus | null>('get_smart_island_status', undefined, () => null),
+
+  /** Glides the island back to its default spot and keeps it there for the app in front. */
+  recenterSmartIsland: () => call<boolean>('recenter_smart_island', undefined, () => false),
 
   sampleIslandBackdrop: () =>
     call<{
@@ -499,8 +604,10 @@ export const tauriClient = {
   lockWorkstation: () =>
     call<void>('lock_workstation', undefined, () => undefined),
 
-  triggerScreenshot: () =>
-    call<void>('trigger_screenshot', undefined, () => undefined),
+  triggerScreenshot: (mode?: 'snip' | 'screen'): Promise<ScreenshotOutcome> =>
+    isTauriRuntime()
+      ? invoke<ScreenshotOutcome>('trigger_screenshot', { mode: mode ?? null })
+      : Promise.reject(new Error('Screenshot capture requires the Windows desktop app')),
 
   readClipboardText: () =>
     call<string>('read_clipboard_text', undefined, () => ''),
@@ -547,4 +654,101 @@ export const tauriClient = {
 
   setIslandInputFocus: (active: boolean) =>
     call<void>('set_island_input_focus', { active }, () => undefined),
+
+  getPlaybackQueue: () =>
+    call<PlaybackQueueSnapshot>('get_playback_queue', undefined, emptyQueueSnapshot),
+
+  pickAudioTargets: (pickFolder: boolean) =>
+    call<string[]>('pick_audio_targets', { pickFolder }, () => []),
+
+  queueAddPaths: (
+    paths: string[],
+    target: QueueInsertTarget,
+    contextLabel?: string | null,
+    allowDuplicates = false
+  ) =>
+    call<PlaybackQueueSnapshot>(
+      'queue_add_paths',
+      { paths, target, contextLabel: contextLabel ?? null, allowDuplicates },
+      emptyQueueSnapshot
+    ),
+
+  queuePlayNow: (trackId: string) =>
+    call<PlaybackQueueSnapshot>('queue_play_now', { trackId }, emptyQueueSnapshot),
+
+  queueRemove: (section: QueueSection, trackId: string) =>
+    call<PlaybackQueueSnapshot>('queue_remove', { section, trackId }, emptyQueueSnapshot),
+
+  queueClear: (includeContext = false) =>
+    call<PlaybackQueueSnapshot>('queue_clear', { includeContext }, emptyQueueSnapshot),
+
+  queueReorder: (section: QueueSection, fromIndex: number, toIndex: number) =>
+    call<PlaybackQueueSnapshot>(
+      'queue_reorder',
+      { section, fromIndex, toIndex },
+      emptyQueueSnapshot
+    ),
+
+  queueTransport: (
+    action:
+      | 'play'
+      | 'pause'
+      | 'toggle'
+      | 'next'
+      | 'previous'
+      | 'shuffle'
+      | 'repeat'
+      | 'seek',
+    positionSeconds?: number
+  ) =>
+    call<PlaybackQueueSnapshot>(
+      'queue_transport',
+      { action, positionSeconds: positionSeconds ?? null },
+      emptyQueueSnapshot
+    ),
+
+  queueRefreshAvailability: () =>
+    call<PlaybackQueueSnapshot>('queue_refresh_availability', undefined, emptyQueueSnapshot),
+
+  getQueueTrackArtwork: (trackId: string) =>
+    call<string | null>('get_queue_track_artwork', { trackId }, () => null),
+
+  getSpotifyAuthStatus: () =>
+    call<SpotifyAuthStatus>('get_spotify_auth_status', undefined, () => ({
+      configured_client_id: false,
+      connected: false,
+      has_playback_scope: false,
+      availability: 'disconnected',
+      redirect_uri: 'http://127.0.0.1:43821/callback',
+    })),
+
+  configureSpotifyClient: (clientId: string) =>
+    call<SpotifyAuthStatus>('configure_spotify_client', { clientId }, () => ({
+      configured_client_id: Boolean(clientId.trim()),
+      connected: false,
+      has_playback_scope: false,
+      availability: 'disconnected',
+      redirect_uri: 'http://127.0.0.1:43821/callback',
+    })),
+
+  connectSpotifyOAuth: () =>
+    call<SpotifyAuthStatus>('connect_spotify_oauth', undefined, () => ({
+      configured_client_id: false,
+      connected: false,
+      has_playback_scope: false,
+      availability: 'disconnected',
+      redirect_uri: 'http://127.0.0.1:43821/callback',
+    })),
+
+  disconnectSpotifyOAuth: () =>
+    call<SpotifyAuthStatus>('disconnect_spotify_oauth', undefined, () => ({
+      configured_client_id: false,
+      connected: false,
+      has_playback_scope: false,
+      availability: 'disconnected',
+      redirect_uri: 'http://127.0.0.1:43821/callback',
+    })),
+
+  refreshExternalQueue: () =>
+    call<PlaybackQueueSnapshot>('refresh_external_queue', undefined, emptyQueueSnapshot),
 };

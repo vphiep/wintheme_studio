@@ -48,6 +48,241 @@ pub fn monotonic_now_ms() -> f64 {
     origin.elapsed().as_secs_f64() * 1000.0
 }
 
+pub const UNIX_EPOCH_IN_WINDOWS_100NS: i64 = 116_444_736_000_000_000;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GsmtcTimelineSample {
+    pub position_seconds: f64,
+    pub duration_seconds: f64,
+    pub min_seek_seconds: f64,
+    pub max_seek_seconds: f64,
+    pub timeline_available: bool,
+    pub position_updated_ms: f64,
+    pub sample_monotonic_ms: f64,
+}
+
+/// Computes an authoritative monotonic timeline snapshot from Windows GSMTC properties.
+/// Windows reports `Position` as of `LastUpdatedTime`; when playing, we extrapolate forward
+/// strictly bounded by valid duration and playback rate rather than freezing on stale reports.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_gsmtc_timeline(
+    start_ticks: i64,
+    raw_pos_ticks: i64,
+    end_ticks: i64,
+    min_ticks: i64,
+    max_ticks: i64,
+    last_updated_utc_ticks: Option<i64>,
+    now_utc_ticks: i64,
+    sample_monotonic_ms: f64,
+    is_playing: bool,
+    playback_rate: f64,
+    can_seek: bool,
+) -> GsmtcTimelineSample {
+    let duration_s = ((end_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
+    let min_seek_s = ((min_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
+    let max_seek_s = ((max_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
+    let raw_pos_s = ((raw_pos_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
+    let rate = if playback_rate.is_finite() && playback_rate > 0.05 && playback_rate <= 4.0 {
+        playback_rate
+    } else {
+        1.0
+    };
+
+    let timeline_available = duration_s > 0.0 || can_seek || raw_pos_ticks > start_ticks;
+    if !timeline_available {
+        return GsmtcTimelineSample {
+            position_seconds: 0.0,
+            duration_seconds: 0.0,
+            min_seek_seconds: 0.0,
+            max_seek_seconds: 0.0,
+            timeline_available: false,
+            position_updated_ms: sample_monotonic_ms,
+            sample_monotonic_ms,
+        };
+    }
+
+    let mut pos_s = raw_pos_s;
+    let mut updated_ms = sample_monotonic_ms;
+
+    if is_playing {
+        if let Some(last_ticks) = last_updated_utc_ticks {
+            if last_ticks > UNIX_EPOCH_IN_WINDOWS_100NS && now_utc_ticks > last_ticks {
+                let max_extrap_s = if duration_s > 0.0 {
+                    duration_s.max(600.0)
+                } else {
+                    600.0
+                };
+                let elapsed_s = ((now_utc_ticks - last_ticks) as f64 / 10_000_000.0)
+                    .clamp(0.0, max_extrap_s);
+                pos_s += elapsed_s * rate;
+                updated_ms = (sample_monotonic_ms - elapsed_s * 1000.0).max(0.0);
+            }
+        }
+    }
+
+    if duration_s > 0.0 {
+        pos_s = pos_s.clamp(0.0, duration_s);
+    }
+
+    GsmtcTimelineSample {
+        position_seconds: pos_s,
+        duration_seconds: duration_s,
+        min_seek_seconds: min_seek_s,
+        max_seek_seconds: max_seek_s,
+        timeline_available: true,
+        position_updated_ms: updated_ms,
+        sample_monotonic_ms,
+    }
+}
+
+/// Event-driven WinRT GSMTC wake pump so playback state, track switches, and seeks trigger
+/// immediate watcher synchronization while keeping a calm periodic fallback interval.
+pub struct GsmtcEventPump {
+    wake_tx: std::sync::mpsc::SyncSender<()>,
+    wake_rx: std::sync::mpsc::Receiver<()>,
+    #[cfg(target_os = "windows")]
+    mgr: Option<windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager>,
+    #[cfg(target_os = "windows")]
+    mgr_tokens: Vec<i64>,
+    #[cfg(target_os = "windows")]
+    session_key: String,
+    #[cfg(target_os = "windows")]
+    session: Option<windows::Media::Control::GlobalSystemMediaTransportControlsSession>,
+    #[cfg(target_os = "windows")]
+    session_tokens: (Option<i64>, Option<i64>, Option<i64>),
+}
+
+impl Default for GsmtcEventPump {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GsmtcEventPump {
+    pub fn new() -> Self {
+        let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+        Self {
+            wake_tx,
+            wake_rx,
+            #[cfg(target_os = "windows")]
+            mgr: None,
+            #[cfg(target_os = "windows")]
+            mgr_tokens: Vec::new(),
+            #[cfg(target_os = "windows")]
+            session_key: String::new(),
+            #[cfg(target_os = "windows")]
+            session: None,
+            #[cfg(target_os = "windows")]
+            session_tokens: (None, None, None),
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn refresh_subscriptions(&mut self, active_session_id: &str) {
+        use windows::Foundation::TypedEventHandler;
+        use windows::Media::Control::{
+            CurrentSessionChangedEventArgs, GlobalSystemMediaTransportControlsSession,
+            GlobalSystemMediaTransportControlsSessionManager, MediaPropertiesChangedEventArgs,
+            PlaybackInfoChangedEventArgs, SessionsChangedEventArgs,
+            TimelinePropertiesChangedEventArgs,
+        };
+
+        if self.mgr.is_none() {
+            if let Ok(mgr) =
+                GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                    .and_then(|op| join_timeout(&op))
+            {
+                let tx1 = self.wake_tx.clone();
+                if let Ok(tok1) = mgr.CurrentSessionChanged(&TypedEventHandler::<
+                    GlobalSystemMediaTransportControlsSessionManager,
+                    CurrentSessionChangedEventArgs,
+                >::new(move |_, _| {
+                    let _ = tx1.try_send(());
+                    Ok(())
+                })) {
+                    self.mgr_tokens.push(tok1);
+                }
+                let tx2 = self.wake_tx.clone();
+                if let Ok(tok2) = mgr.SessionsChanged(&TypedEventHandler::<
+                    GlobalSystemMediaTransportControlsSessionManager,
+                    SessionsChangedEventArgs,
+                >::new(move |_, _| {
+                    let _ = tx2.try_send(());
+                    Ok(())
+                })) {
+                    self.mgr_tokens.push(tok2);
+                }
+                self.mgr = Some(mgr);
+            }
+        }
+
+        if active_session_id == self.session_key && self.session.is_some() {
+            return;
+        }
+
+        if let Some(old) = self.session.take() {
+            if let Some(t) = self.session_tokens.0.take() {
+                let _ = old.RemoveTimelinePropertiesChanged(t);
+            }
+            if let Some(t) = self.session_tokens.1.take() {
+                let _ = old.RemovePlaybackInfoChanged(t);
+            }
+            if let Some(t) = self.session_tokens.2.take() {
+                let _ = old.RemoveMediaPropertiesChanged(t);
+            }
+        }
+        self.session_key = active_session_id.to_string();
+        if active_session_id.is_empty() {
+            return;
+        }
+
+        if let Some((_, _, next_session)) = MediaSessionPlatform::collect_sessions() {
+            let tx_tl = self.wake_tx.clone();
+            let t_tl = next_session
+                .TimelinePropertiesChanged(&TypedEventHandler::<
+                    GlobalSystemMediaTransportControlsSession,
+                    TimelinePropertiesChangedEventArgs,
+                >::new(move |_, _| {
+                    let _ = tx_tl.try_send(());
+                    Ok(())
+                }))
+                .ok();
+            let tx_pb = self.wake_tx.clone();
+            let t_pb = next_session
+                .PlaybackInfoChanged(&TypedEventHandler::<
+                    GlobalSystemMediaTransportControlsSession,
+                    PlaybackInfoChangedEventArgs,
+                >::new(move |_, _| {
+                    let _ = tx_pb.try_send(());
+                    Ok(())
+                }))
+                .ok();
+            let tx_mp = self.wake_tx.clone();
+            let t_mp = next_session
+                .MediaPropertiesChanged(&TypedEventHandler::<
+                    GlobalSystemMediaTransportControlsSession,
+                    MediaPropertiesChangedEventArgs,
+                >::new(move |_, _| {
+                    let _ = tx_mp.try_send(());
+                    Ok(())
+                }))
+                .ok();
+            self.session = Some(next_session);
+            self.session_tokens = (t_tl, t_pb, t_mp);
+        }
+    }
+
+    pub fn wait_next(&mut self, active_session_id: &str, timeout: std::time::Duration) {
+        #[cfg(target_os = "windows")]
+        self.refresh_subscriptions(active_session_id);
+        #[cfg(not(target_os = "windows"))]
+        let _ = active_session_id;
+
+        let _ = self.wake_rx.recv_timeout(timeout);
+        while self.wake_rx.try_recv().is_ok() {}
+    }
+}
+
 fn browser_context_file_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .map(|base| PathBuf::from(base).join("WinThemeStudio").join("browser-media.json"))
@@ -535,47 +770,49 @@ impl MediaSessionPlatform {
             }
         };
 
-        const UNIX_EPOCH_IN_WINDOWS_100NS: i64 = 116_444_736_000_000_000;
         let now_windows_ticks: i64 = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| (d.as_nanos() / 100) as i64 + UNIX_EPOCH_IN_WINDOWS_100NS)
             .unwrap_or(0);
+        let sample_monotonic_ms = monotonic_now_ms();
 
-        let (position_seconds, duration_precise_seconds, min_seek_seconds, max_seek_seconds) =
-            session
-                .GetTimelineProperties()
-                .map(|tl| {
-                    let start_ticks = tl.StartTime().map(|d| d.Duration).unwrap_or(0);
-                    let raw_pos_ticks = tl.Position().map(|d| d.Duration).unwrap_or(0);
-                    let end_ticks = tl.EndTime().map(|d| d.Duration).unwrap_or(0);
-                    let min_ticks = tl.MinSeekTime().map(|d| d.Duration).unwrap_or(start_ticks);
-                    let max_ticks = tl.MaxSeekTime().map(|d| d.Duration).unwrap_or(end_ticks);
+        let timeline = session
+            .GetTimelineProperties()
+            .map(|tl| {
+                let start_ticks = tl.StartTime().map(|d| d.Duration).unwrap_or(0);
+                let raw_pos_ticks = tl.Position().map(|d| d.Duration).unwrap_or(0);
+                let end_ticks = tl.EndTime().map(|d| d.Duration).unwrap_or(0);
+                let min_ticks = tl.MinSeekTime().map(|d| d.Duration).unwrap_or(start_ticks);
+                let max_ticks = tl.MaxSeekTime().map(|d| d.Duration).unwrap_or(end_ticks);
+                let last_updated_utc_ticks = tl.LastUpdatedTime().ok().map(|dt| dt.UniversalTime);
+                compute_gsmtc_timeline(
+                    start_ticks,
+                    raw_pos_ticks,
+                    end_ticks,
+                    min_ticks,
+                    max_ticks,
+                    last_updated_utc_ticks,
+                    now_windows_ticks,
+                    sample_monotonic_ms,
+                    is_playing,
+                    playback_rate,
+                    can_seek,
+                )
+            })
+            .unwrap_or(GsmtcTimelineSample {
+                position_seconds: 0.0,
+                duration_seconds: 0.0,
+                min_seek_seconds: 0.0,
+                max_seek_seconds: 0.0,
+                timeline_available: false,
+                position_updated_ms: sample_monotonic_ms,
+                sample_monotonic_ms,
+            });
 
-                    let duration_s = ((end_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
-                    let min_seek_s = ((min_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
-                    let max_seek_s = ((max_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
-                    let mut pos_s = ((raw_pos_ticks - start_ticks) as f64 / 10_000_000.0).max(0.0);
-
-                    if is_playing {
-                        if let Ok(last_updated) = tl.LastUpdatedTime() {
-                            let last_ticks = last_updated.UniversalTime;
-                            if last_ticks > UNIX_EPOCH_IN_WINDOWS_100NS
-                                && now_windows_ticks > last_ticks
-                            {
-                                let elapsed_s = ((now_windows_ticks - last_ticks) as f64
-                                    / 10_000_000.0)
-                                    .clamp(0.0, 600.0);
-                                pos_s += elapsed_s * playback_rate;
-                            }
-                        }
-                    }
-
-                    if duration_s > 0.0 {
-                        pos_s = pos_s.clamp(0.0, duration_s);
-                    }
-                    (pos_s, duration_s, min_seek_s, max_seek_s)
-                })
-                .unwrap_or((0.0, 0.0, 0.0, 0.0));
+        let position_seconds = timeline.position_seconds;
+        let duration_precise_seconds = timeline.duration_seconds;
+        let min_seek_seconds = timeline.min_seek_seconds;
+        let max_seek_seconds = timeline.max_seek_seconds;
 
         let browser_context = if is_browser_aumid(&source_app_id) {
             read_fresh_browser_context()
@@ -593,7 +830,8 @@ impl MediaSessionPlatform {
             source_app_name,
             playback_type_hint,
             can_play_pause,
-            can_seek: can_seek || (max_seek_seconds > min_seek_seconds && duration_precise_seconds > 0.0),
+            can_seek: (can_seek || (max_seek_seconds > min_seek_seconds && duration_precise_seconds > 0.0))
+                && timeline.timeline_available,
             can_skip_next,
             can_skip_previous,
             can_shuffle,
@@ -602,6 +840,7 @@ impl MediaSessionPlatform {
             repeat_mode,
             min_seek_seconds,
             max_seek_seconds,
+            timeline_available: timeline.timeline_available,
             title,
             artist,
             album,
@@ -611,7 +850,9 @@ impl MediaSessionPlatform {
             position_seconds,
             duration_precise_seconds,
             playback_rate,
-            timestamp_ms: monotonic_now_ms(),
+            position_updated_ms: timeline.position_updated_ms,
+            timestamp_ms: timeline.sample_monotonic_ms,
+            snapshot_seq: 0,
             sessions,
             selected_session_id: get_selected_session_id(),
             browser_context,
@@ -765,5 +1006,79 @@ mod tests {
         assert_eq!(loaded.host, "www.youtube.com");
         assert_eq!(loaded.video_width, 1920);
         set_browser_media_context(None);
+    }
+
+    #[test]
+    fn compute_gsmtc_timeline_extrapolates_playing_freezes_paused_and_handles_unavailable() {
+        let base_utc = UNIX_EPOCH_IN_WINDOWS_100NS + 1_700_000_000 * 10_000_000;
+        let sec = 10_000_000_i64;
+
+        // Playing at 16s reported 33s ago -> must extrapolate to 49s
+        let playing = compute_gsmtc_timeline(
+            0,
+            16 * sec,
+            301 * sec,
+            0,
+            301 * sec,
+            Some(base_utc),
+            base_utc + 33 * sec,
+            50_000.0,
+            true,
+            1.0,
+            true,
+        );
+        assert!(playing.timeline_available);
+        assert!((playing.position_seconds - 49.0).abs() < 1e-6);
+        assert!((playing.duration_seconds - 301.0).abs() < 1e-6);
+        assert!((playing.position_updated_ms - 17_000.0).abs() < 1e-3);
+
+        // Long track (> 600s) playing without updates for 900s -> must NOT stall at 600s
+        let long_mix = compute_gsmtc_timeline(
+            0,
+            10 * sec,
+            1800 * sec,
+            0,
+            1800 * sec,
+            Some(base_utc),
+            base_utc + 900 * sec,
+            950_000.0,
+            true,
+            1.0,
+            true,
+        );
+        assert!((long_mix.position_seconds - 910.0).abs() < 1e-6);
+
+        // Paused track with old LastUpdatedTime -> must NOT accumulate elapsed time
+        let paused = compute_gsmtc_timeline(
+            0,
+            49 * sec,
+            301 * sec,
+            0,
+            301 * sec,
+            Some(base_utc),
+            base_utc + 33 * sec,
+            50_000.0,
+            false,
+            1.0,
+            true,
+        );
+        assert!((paused.position_seconds - 49.0).abs() < 1e-6);
+
+        // Livestream / unavailable timeline (end == start == 0, can_seek == false)
+        let unavail = compute_gsmtc_timeline(
+            0,
+            0,
+            0,
+            0,
+            0,
+            Some(base_utc),
+            base_utc + 30 * sec,
+            50_000.0,
+            true,
+            1.0,
+            false,
+        );
+        assert!(!unavail.timeline_available);
+        assert!((unavail.position_seconds - 0.0).abs() < 1e-6);
     }
 }

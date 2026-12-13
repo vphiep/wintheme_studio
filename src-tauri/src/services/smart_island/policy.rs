@@ -94,6 +94,8 @@ pub enum DecisionReason {
     OwnPlayer,
     /// One of our own windows (Studio, the island) is in front.
     OwnWindow,
+    /// The user pressed "Recenter": the island stays centred for the app that was in front.
+    ManualCenter,
 }
 
 impl DecisionReason {
@@ -285,7 +287,10 @@ pub fn decide_windowed(
             return Decision::new(*p, reason_for(p));
         }
     }
-    let allow_hide = fallback != SmartCollisionFallback::Compact;
+    // A normal / maximized window never makes the island vanish unless the user chose that
+    // fallback: a fully covered top band (a maximized browser's tabs + address bar) only
+    // compacts it. Hiding stays for fullscreen apps and the explicit auto-hide fallback.
+    let allow_hide = fallback == SmartCollisionFallback::AutoHide;
     let compact = scored
         .iter()
         .find(|c| c.candidate.placement.position == IslandPosition::Compact);
@@ -305,6 +310,9 @@ pub struct FullscreenInput {
     pub behavior: SmartFullscreenBehavior,
     /// The cursor is parked at the top edge and reveal is allowed for this app.
     pub edge_reveal: bool,
+    /// The user pinned a media player with "Always visible": instead of hiding, the island
+    /// stays as a compact pill over fullscreen video/apps (never over games or exclusive mode).
+    pub pinned_always_visible: bool,
 }
 
 /// Our own window (Studio, the island itself) is in front: there is no other app to avoid. A
@@ -329,6 +337,12 @@ pub fn decide_fullscreen(f: &FullscreenInput) -> Decision {
         SmartFullscreenBehavior::AutoHide => {
             if f.edge_reveal {
                 return Decision::new(Placement::compact(), DecisionReason::EdgeReveal);
+            }
+            if f.pinned_always_visible
+                && f.kind != SmartAppKind::Game
+                && f.class != WindowClass::ExclusiveFullscreen
+            {
+                return Decision::new(Placement::compact(), DecisionReason::FullscreenCompact);
             }
             let reason = match (f.kind, f.class) {
                 (SmartAppKind::Game, _) => DecisionReason::FullscreenGame,
@@ -657,10 +671,13 @@ mod tests {
         );
         assert_eq!(d.reason, DecisionReason::NoSafePosition);
         assert_eq!(
-            d.placement,
-            Placement::HIDDEN,
-            "compact also badly covered: hide"
+            d.placement.position,
+            IslandPosition::Compact,
+            "reposition never hides for a windowed app (maximized browser): compact"
         );
+        assert!(d.placement.is_visible());
+        let h = decide(&wall, &Placement::DEFAULT, SmartCollisionFallback::AutoHide);
+        assert_eq!(h.placement, Placement::HIDDEN, "only the auto-hide fallback hides");
         let c = decide(&wall, &Placement::DEFAULT, SmartCollisionFallback::Compact);
         assert_eq!(
             c.placement.position,
@@ -690,6 +707,7 @@ mod tests {
             class: WindowClass::BorderlessFullscreen,
             behavior: SmartFullscreenBehavior::AutoHide,
             edge_reveal: false,
+            pinned_always_visible: false,
         };
         assert_eq!(
             decide_fullscreen(&f),
@@ -705,6 +723,28 @@ mod tests {
         assert_eq!(decide_fullscreen(&f).placement, Placement::DEFAULT);
         f.behavior = SmartFullscreenBehavior::Compact;
         assert_eq!(decide_fullscreen(&f).placement, Placement::compact());
+    }
+
+    // A media player pinned with "Always visible" stays as a compact pill over fullscreen
+    // video/apps instead of hiding, but still steps aside for games and exclusive fullscreen.
+    #[test]
+    fn pinned_always_visible_stays_compact_except_games() {
+        let mut f = FullscreenInput {
+            kind: SmartAppKind::Browser,
+            class: WindowClass::BorderlessFullscreen,
+            behavior: SmartFullscreenBehavior::AutoHide,
+            edge_reveal: false,
+            pinned_always_visible: true,
+        };
+        assert_eq!(
+            decide_fullscreen(&f),
+            Decision::new(Placement::compact(), DecisionReason::FullscreenCompact)
+        );
+        f.kind = SmartAppKind::Game;
+        assert_eq!(decide_fullscreen(&f).placement, Placement::HIDDEN);
+        f.kind = SmartAppKind::Generic;
+        f.class = WindowClass::ExclusiveFullscreen;
+        assert_eq!(decide_fullscreen(&f).placement, Placement::HIDDEN);
     }
 
     // Scenario E: games hide, never reveal.
@@ -730,6 +770,7 @@ mod tests {
             class: WindowClass::ExclusiveFullscreen,
             behavior: SmartFullscreenBehavior::AutoHide,
             edge_reveal: false,
+            pinned_always_visible: false,
         };
         assert_eq!(decide_fullscreen(&f).reason, DecisionReason::FullscreenGame);
     }

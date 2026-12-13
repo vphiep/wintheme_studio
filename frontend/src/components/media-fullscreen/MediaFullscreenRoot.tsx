@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, Minimize2, Music2, Settings2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Frame, Minimize2, Music2, Settings2 } from 'lucide-react';
 import { I18nProvider, useI18n } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import type {
@@ -12,9 +12,16 @@ import type {
   SystemTelemetry,
 } from '../../types/liquidGlass';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
+import { acceptNewestIslandState } from '../../media/playbackTimelineStore';
 import { MUSIC_VIEW_STORAGE_KEY } from '../../media/musicViewStorage';
 import { MEDIA_PROVIDER_LABEL, detectMediaProvider } from '../dynamic-island/activity/islandActivityCoordinator';
 import { FullscreenLighting, LIGHTING_LEVELS, type LightingLevel } from './FullscreenLighting';
+import {
+  FULLSCREEN_VISUALIZER_MODES,
+  FULLSCREEN_VIZ_KEY,
+  readFullscreenVizMode,
+  type FullscreenVisualizerMode,
+} from './fullscreenVisualizerPresets';
 import { SHOWCASE, lightingStage, showcaseGridTemplate, showcaseLayout } from './fullscreenLayout';
 import {
   FULL_BLEED_VIEWS,
@@ -148,6 +155,20 @@ function MediaFullscreen() {
     () => setLightingLevel((l) => LIGHTING_LEVELS[(LIGHTING_LEVELS.indexOf(l) + 1) % LIGHTING_LEVELS.length]),
     []
   );
+  const [vizMode, setVizMode] = useState<FullscreenVisualizerMode>(readFullscreenVizMode);
+  useEffect(() => {
+    window.localStorage.setItem(FULLSCREEN_VIZ_KEY, vizMode);
+  }, [vizMode]);
+  const cycleVizMode = useCallback(
+    () =>
+      setVizMode(
+        (m) =>
+          FULLSCREEN_VISUALIZER_MODES[
+            (FULLSCREEN_VISUALIZER_MODES.indexOf(m) + 1) % FULLSCREEN_VISUALIZER_MODES.length
+          ]
+      ),
+    []
+  );
   const [theme, setTheme] = useState<FullscreenTheme>(readFullscreenTheme);
   useEffect(() => {
     window.localStorage.setItem(FULLSCREEN_THEME_KEY, theme);
@@ -180,10 +201,12 @@ function MediaFullscreen() {
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
     void tauriClient.getIslandState().then((s) => {
-      setIsland(s);
+      setIsland((prev) => acceptNewestIslandState(prev, s));
       setView((v) => v ?? initialView(s.config));
     });
-    const un = listen<DynamicIslandState>('island:state-changed', (e) => setIsland(e.payload));
+    const un = listen<DynamicIslandState>('island:state-changed', (e) =>
+      setIsland((prev) => acceptNewestIslandState(prev, e.payload))
+    );
     // Lighting Studio settings (mode, colours, reactivity) — the same ones the island uses.
     void tauriClient
       .getLiquidGlassWorkspace()
@@ -242,10 +265,18 @@ function MediaFullscreen() {
       media,
       accent,
       volume: shownVolume,
-      onAction: (action) => void tauriClient.controlMediaSession(action).then(setIsland),
-      onSeek: (pos) => tauriClient.seekMediaSession(pos).then((s) => (setIsland(s), true)),
+      onAction: (action) =>
+        void tauriClient
+          .controlMediaSession(action)
+          .then((s) => setIsland((prev) => acceptNewestIslandState(prev, s))),
+      onSeek: (pos) =>
+        tauriClient
+          .seekMediaSession(pos)
+          .then((s) => (setIsland((prev) => acceptNewestIslandState(prev, s)), true)),
       onShuffle: () =>
-        void tauriClient.setMediaShuffleRepeat(media.shuffle_active ? 'shuffle_off' : 'shuffle_on').then(setIsland),
+        void tauriClient
+          .setMediaShuffleRepeat(media.shuffle_active ? 'shuffle_off' : 'shuffle_on')
+          .then((s) => setIsland((prev) => acceptNewestIslandState(prev, s))),
       onRepeat: () => {
         const next =
           !media.repeat_mode || media.repeat_mode === 'none'
@@ -253,7 +284,9 @@ function MediaFullscreen() {
             : media.repeat_mode === 'list'
             ? 'repeat_track'
             : 'repeat_none';
-        void tauriClient.setMediaShuffleRepeat(next).then(setIsland);
+        void tauriClient
+          .setMediaShuffleRepeat(next)
+          .then((s) => setIsland((prev) => acceptNewestIslandState(prev, s)));
       },
       onVolume: changeVolume,
       onActivity: wake,
@@ -291,6 +324,8 @@ function MediaFullscreen() {
         setView(FULLSCREEN_VIEWS[Number(e.key) - 1].id);
       } else if (e.key === 'v' || e.key === 'V') {
         cycleLighting();
+      } else if (e.key === 'g' || e.key === 'G') {
+        cycleVizMode();
       } else if (e.key === 't' || e.key === 'T') {
         cycleTheme();
       } else if (!controls) {
@@ -322,8 +357,9 @@ function MediaFullscreen() {
   const fullBleed = FULL_BLEED_VIEWS.includes(activeView);
   const split = lyricsOpen && !OWN_LYRICS_VIEWS.includes(activeView);
   const hasVisibleLighting = Boolean(lighting && controls && !suspended && lightingLevel !== 'off');
-  // Card (+ lyrics) + 3D stage as one centred composition; see fullscreenLayout.ts.
-  const showcase = showcaseLayout(activeView, split, hasVisibleLighting);
+  // Dedicated fullscreen modes (4-edge shaders/bars/particles & vortex) frame the centered player;
+  // only `studio_sync` places the Island's 3D stage beside the card.
+  const showcase = showcaseLayout(activeView, split, hasVisibleLighting && vizMode === 'studio_sync');
   const stage = lightingStage(activeView, split, showcase);
   const look = backdropLook(backdrop, backdropBlur, activeView === 'lyrics_card');
   const chrome: FullscreenChrome = {
@@ -396,6 +432,7 @@ function MediaFullscreen() {
           view={activeView}
           stage={stage}
           level={lightingLevel}
+          vizMode={vizMode}
           isPlaying={Boolean(media?.is_playing)}
         />
       )}
@@ -416,6 +453,19 @@ function MediaFullscreen() {
         <span />
 
         <span className="pointer-events-auto flex items-center justify-end gap-2">
+          {lighting && (
+            <button
+              type="button"
+              data-fs-viz-cycle
+              onClick={cycleVizMode}
+              title={t('dynamic-island:fullscreenPlayer.vizModeHint')}
+              {...pill('bg-white/8')}
+            >
+              {pillSkin?.layers}
+              <Frame className="h-4 w-4" style={{ color: rgba(accent, 1) }} />
+              {t(`dynamic-island:fullscreenPlayer.vizModes.${vizMode}`)}
+            </button>
+          )}
           <button
             type="button"
             data-fs-settings-open
@@ -600,6 +650,8 @@ function MediaFullscreen() {
         onBlur={(v) => setBackdropBlur(clampBackdropBlur(v))}
         lightingLevel={lightingLevel}
         onLightingLevel={setLightingLevel}
+        vizMode={vizMode}
+        onVizMode={setVizMode}
         lightingAvailable={Boolean(lighting)}
         accent={rgba(accent, 1)}
         reducedMotion={reducedMotion}

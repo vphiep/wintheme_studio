@@ -4,6 +4,7 @@ import {
   DEFAULT_LIQUID_GLASS_THEME,
   type LiquidGlassThemeConfig,
 } from '../design-system/liquid-glass/LiquidGlassEngine';
+import { acceptNewestIslandState } from '../media/playbackTimelineStore';
 import { isTauriRuntime, tauriClient } from '../services/tauriClient';
 import { createPatchReconciler } from './patchReconciler';
 import type {
@@ -163,7 +164,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         appearance,
         preferences,
         workspace,
-        islandState,
+        islandState: acceptNewestIslandState(get().islandState, islandState),
         displays,
         loading: false,
       });
@@ -220,7 +221,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setIslandMode: async (mode) => {
     try {
       const islandState = await tauriClient.setIslandMode(mode);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
     } catch (err) {
       set({ errorBanner: formatError(err) });
     }
@@ -231,7 +232,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const islandState = await tauriClient.updateIslandConfig(config);
       const ws = get().workspace;
       set({
-        islandState,
+        islandState: acceptNewestIslandState(get().islandState, islandState),
         workspace: ws ? { ...ws, island: config } : ws,
         toastMessage: config.enabled && config.overlay_window_open
           ? 'Dynamic Island floating overlay active.'
@@ -245,7 +246,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   pushIslandNotification: async (title, body) => {
     try {
       const islandState = await tauriClient.pushIslandNotification(title, body);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
     } catch (err) {
       set({ errorBanner: formatError(err) });
     }
@@ -254,7 +255,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   dismissIslandNotification: async (notificationId) => {
     try {
       const islandState = await tauriClient.dismissIslandNotification(notificationId);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
     } catch (err) {
       set({ errorBanner: formatError(err) });
     }
@@ -263,7 +264,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   updateIslandMedia: async (media) => {
     try {
       const islandState = await tauriClient.updateIslandMedia(media);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
     } catch (err) {
       set({ errorBanner: formatError(err) });
     }
@@ -272,7 +273,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   controlMediaSession: async (action) => {
     try {
       const islandState = await tauriClient.controlMediaSession(action);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
     } catch (err) {
       set({ errorBanner: formatError(err) });
     }
@@ -281,7 +282,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   seekMediaSession: async (positionSeconds) => {
     try {
       const islandState = await tauriClient.seekMediaSession(positionSeconds);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
       return true;
     } catch {
       return false;
@@ -291,7 +292,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   selectMediaSession: async (sessionId) => {
     try {
       const islandState = await tauriClient.selectMediaSession(sessionId);
-      set({ islandState });
+      set({ islandState: acceptNewestIslandState(get().islandState, islandState) });
     } catch (err) {
       set({ errorBanner: formatError(err) });
     }
@@ -356,7 +357,9 @@ export function subscribeToBackendState(): () => void {
   if (!isTauriRuntime()) return () => undefined;
   const pending: Array<Promise<UnlistenFn>> = [
     listen<DynamicIslandState>('island:state-changed', (ev) => {
-      useAppStore.setState({ islandState: ev.payload });
+      useAppStore.setState((state) => ({
+        islandState: acceptNewestIslandState(state.islandState, ev.payload),
+      }));
     }),
     listen<LiquidGlassWorkspace>('workspace:changed', (ev) => {
       useAppStore.getState().applyBackendWorkspace(ev.payload);

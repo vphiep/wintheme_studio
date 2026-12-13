@@ -130,6 +130,105 @@ impl Database {
         Ok(workspace)
     }
 
+    pub fn get_playback_queue(&self) -> AppResult<crate::models::queue::PersistedQueueState> {
+        let conn = self.lock_conn()?;
+        let json: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'playback_queue'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match json {
+            Some(raw) => Ok(serde_json::from_str(&raw)?),
+            None => Ok(crate::models::queue::PersistedQueueState::default()),
+        }
+    }
+
+    pub fn save_playback_queue(
+        &self,
+        queue: &crate::models::queue::PersistedQueueState,
+    ) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        let now = Utc::now().to_rfc3339();
+        let value = serde_json::to_string(queue)?;
+        conn.execute(
+            r#"
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('playback_queue', ?1, ?2)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            "#,
+            params![value, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_spotify_client_id(&self) -> AppResult<Option<String>> {
+        let conn = self.lock_conn()?;
+        let val: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'spotify_client_id'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(val.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+    }
+
+    pub fn save_spotify_client_id(&self, client_id: Option<&str>) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        match client_id.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(clean) => {
+                let now = Utc::now().to_rfc3339();
+                conn.execute(
+                    r#"
+                    INSERT INTO app_settings (key, value, updated_at)
+                    VALUES ('spotify_client_id', ?1, ?2)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    "#,
+                    params![clean, now],
+                )?;
+            }
+            None => {
+                conn.execute("DELETE FROM app_settings WHERE key = 'spotify_client_id'", [])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the DPAPI-encrypted Spotify token blob (never plain JSON tokens).
+    pub fn get_spotify_secret_blob(&self) -> AppResult<Option<String>> {
+        let conn = self.lock_conn()?;
+        let val: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'spotify_tokens_dpapi'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(val.filter(|s| !s.is_empty()))
+    }
+
+    pub fn save_spotify_secret_blob(&self, encrypted_blob: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            r#"
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('spotify_tokens_dpapi', ?1, ?2)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            "#,
+            params![encrypted_blob, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_spotify_secret_blob(&self) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM app_settings WHERE key = 'spotify_tokens_dpapi'", [])?;
+        Ok(())
+    }
+
     fn write_workspace(conn: &Connection, workspace: &LiquidGlassWorkspace) -> AppResult<()> {
         let now = Utc::now().to_rfc3339();
         let value = serde_json::to_string(workspace)?;

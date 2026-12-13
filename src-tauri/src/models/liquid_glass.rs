@@ -130,7 +130,7 @@ pub enum SmartFullscreenBehavior {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SmartCollisionFallback {
-    /// center -> compact -> left -> right -> auto-hide
+    /// center -> compact -> left -> right -> compact (never hides a windowed app)
     #[default]
     Reposition,
     /// center -> compact (never moves sideways, never hides for a collision)
@@ -454,7 +454,7 @@ fn default_viz_fps() -> u32 {
 }
 
 fn default_hover_delay_ms() -> u32 {
-    240
+    120
 }
 
 fn default_notification_duration_ms() -> u32 {
@@ -519,7 +519,7 @@ impl Default for DynamicIslandConfig {
             hide_windows_osd: false,
             appearance_mode: IslandAppearanceMode::Adaptive,
             enable_hover_expansion: true,
-            hover_delay_ms: 240,
+            hover_delay_ms: 120,
             notification_duration_ms: 4500,
             animation_speed: 1.0,
             idle_width: 264,
@@ -663,6 +663,8 @@ pub struct MediaSessionInfo {
     pub min_seek_seconds: f64,
     #[serde(default)]
     pub max_seek_seconds: f64,
+    #[serde(default)]
+    pub timeline_available: bool,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -676,7 +678,11 @@ pub struct MediaSessionInfo {
     #[serde(default = "default_playback_rate")]
     pub playback_rate: f64,
     #[serde(default)]
+    pub position_updated_ms: f64,
+    #[serde(default)]
     pub timestamp_ms: f64,
+    #[serde(default)]
+    pub snapshot_seq: u64,
     #[serde(default)]
     pub sessions: Vec<MediaSessionSummary>,
     #[serde(default)]
@@ -717,6 +723,7 @@ impl Default for MediaSessionInfo {
             repeat_mode: "none".into(),
             min_seek_seconds: 0.0,
             max_seek_seconds: 0.0,
+            timeline_available: false,
             title: "No Active Media".into(),
             artist: "Windows Media Session".into(),
             album: "Standby".into(),
@@ -726,7 +733,9 @@ impl Default for MediaSessionInfo {
             position_seconds: 0.0,
             duration_precise_seconds: 0.0,
             playback_rate: 1.0,
+            position_updated_ms: 0.0,
             timestamp_ms: 0.0,
+            snapshot_seq: 0,
             sessions: Vec::new(),
             selected_session_id: None,
             browser_context: None,

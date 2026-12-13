@@ -28,6 +28,9 @@ const OVERLAY_POPOVER_BOTTOM_MARGIN: f64 = 16.0;
 
 static QUICK_POPOVER_OPEN: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN_SUPPRESSED: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN_HIDE_GENERATION: AtomicU32 = AtomicU32::new(0);
+static FULLSCREEN_HIDE_PENDING: AtomicBool = AtomicBool::new(false);
+const FULLSCREEN_HIDE_FALLBACK: Duration = Duration::from_millis(1600);
 static ACTIVE_MONITOR_OVERRIDE: AtomicIsize = AtomicIsize::new(-1);
 static LAYOUT_OVERRIDE_W: AtomicU32 = AtomicU32::new(0);
 static LAYOUT_OVERRIDE_H: AtomicU32 = AtomicU32::new(0);
@@ -48,6 +51,8 @@ static PARK_GENERATION: AtomicU32 = AtomicU32::new(0);
 pub const ISLAND_UNPARK_EVENT: &str = "island:unpark";
 pub const ISLAND_EXIT_EVENT: &str = "island:exit";
 pub const ISLAND_EXIT_CANCEL_EVENT: &str = "island:exit-cancel";
+pub const ISLAND_FULLSCREEN_HIDE_EVENT: &str = "island:fullscreen-hide";
+pub const ISLAND_FULLSCREEN_SHOW_EVENT: &str = "island:fullscreen-show";
 /// Emitted to the overlay when a temporary dismiss ends (`{ "reason": "timeout" | "manual" }`).
 pub const ISLAND_TEMP_RESTORE_EVENT: &str = "island:temp-restore";
 
@@ -159,7 +164,11 @@ impl IslandWindowManager {
     }
 
     pub fn is_fullscreen_suppressed() -> bool {
-        FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
+        FULLSCREEN_SUPPRESSED.load(Ordering::SeqCst)
+    }
+
+    pub fn is_fullscreen_hide_pending() -> bool {
+        FULLSCREEN_HIDE_PENDING.load(Ordering::SeqCst)
     }
 
     fn show_and_configure_overlay(app: &AppHandle) {
@@ -209,7 +218,10 @@ impl IslandWindowManager {
     /// Temporarily hides or restores the overlay window when a fullscreen app covers its
     /// monitor without modifying the persisted `overlay_window_open` preference.
     pub fn set_fullscreen_suppressed(app: &AppHandle, suppressed: bool) -> AppResult<()> {
-        let prev = FULLSCREEN_SUPPRESSED.swap(suppressed, Ordering::Relaxed);
+        if FULLSCREEN_HIDE_PENDING.swap(false, Ordering::SeqCst) {
+            FULLSCREEN_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
+        let prev = FULLSCREEN_SUPPRESSED.swap(suppressed, Ordering::SeqCst);
         if prev == suppressed {
             return Ok(());
         }
@@ -224,11 +236,103 @@ impl IslandWindowManager {
         Ok(())
     }
 
+    /// Animated fullscreen hide/restore using the user's configured Entrance Animation.
+    /// When entering fullscreen, plays the exit animation backwards first then hides; when
+    /// returning from fullscreen, primes the entrance pose before revealing the overlay.
+    pub fn set_fullscreen_suppressed_animated(app: &AppHandle, suppressed: bool) -> AppResult<()> {
+        if suppressed {
+            let prev = FULLSCREEN_SUPPRESSED.swap(true, Ordering::SeqCst);
+            let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
+                FULLSCREEN_HIDE_PENDING.store(false, Ordering::SeqCst);
+                return Ok(());
+            };
+            if prev && !FULLSCREEN_HIDE_PENDING.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            if PARKED.load(Ordering::SeqCst)
+                || TEMP_HIDDEN.load(Ordering::SeqCst)
+                || !existing.is_visible().unwrap_or(false)
+            {
+                FULLSCREEN_HIDE_PENDING.store(false, Ordering::SeqCst);
+                Self::hide_overlay_window(&existing);
+                return Ok(());
+            }
+            if FULLSCREEN_HIDE_PENDING.swap(true, Ordering::SeqCst) {
+                return Ok(());
+            }
+            let generation = FULLSCREEN_HIDE_GENERATION
+                .fetch_add(1, Ordering::SeqCst)
+                .wrapping_add(1);
+            if app
+                .emit_to(
+                    DYNAMIC_ISLAND_LABEL,
+                    ISLAND_FULLSCREEN_HIDE_EVENT,
+                    IslandExitPayload { generation },
+                )
+                .is_err()
+            {
+                FULLSCREEN_HIDE_PENDING.store(false, Ordering::SeqCst);
+                Self::hide_overlay_window(&existing);
+                return Ok(());
+            }
+            let handle = app.clone();
+            std::thread::Builder::new()
+                .name("island-fullscreen-hide-fallback".into())
+                .spawn(move || {
+                    std::thread::sleep(FULLSCREEN_HIDE_FALLBACK);
+                    let _ = Self::finish_fullscreen_hide(&handle, generation);
+                })
+                .ok();
+            return Ok(());
+        }
+
+        let had_pending = FULLSCREEN_HIDE_PENDING.swap(false, Ordering::SeqCst);
+        if had_pending {
+            FULLSCREEN_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
+        let prev = FULLSCREEN_SUPPRESSED.swap(false, Ordering::SeqCst);
+        if !prev && !had_pending {
+            return Ok(());
+        }
+        if PARKED.load(Ordering::SeqCst) || TEMP_HIDDEN.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some() {
+            if app
+                .emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_FULLSCREEN_SHOW_EVENT, ())
+                .is_err()
+            {
+                Self::show_and_configure_overlay(app);
+                return Ok(());
+            }
+            Self::spawn_reveal_fallback(app, Duration::from_millis(900));
+        }
+        Ok(())
+    }
+
+    pub fn finish_fullscreen_hide(app: &AppHandle, generation: u32) -> AppResult<()> {
+        if FULLSCREEN_HIDE_GENERATION.load(Ordering::SeqCst) != generation
+            || !FULLSCREEN_HIDE_PENDING.swap(false, Ordering::SeqCst)
+        {
+            return Ok(());
+        }
+        if FULLSCREEN_SUPPRESSED.load(Ordering::SeqCst) {
+            if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                Self::hide_overlay_window(&window);
+            }
+        }
+        Ok(())
+    }
+
     /// Stores the suppression flag without showing the window (the caller shows it, e.g. after
     /// the overlay got the event that primes its restore entrance).
     pub fn mark_fullscreen_suppressed(app: &AppHandle, suppressed: bool) {
-        FULLSCREEN_SUPPRESSED.store(suppressed, Ordering::Relaxed);
+        if !suppressed && FULLSCREEN_HIDE_PENDING.swap(false, Ordering::SeqCst) {
+            FULLSCREEN_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
+        FULLSCREEN_SUPPRESSED.store(suppressed, Ordering::SeqCst);
         if suppressed {
+            FULLSCREEN_HIDE_PENDING.store(false, Ordering::SeqCst);
             if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
                 Self::hide_overlay_window(&window);
             }
@@ -589,7 +693,7 @@ impl IslandWindowManager {
         if PARKED.load(Ordering::SeqCst) {
             return; // hidden on purpose (exit finished); never resurrect a parked window
         }
-        if FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
+        if FULLSCREEN_SUPPRESSED.load(Ordering::SeqCst) {
             return; // a fullscreen app covers the monitor; un-suppressing shows it again
         }
         if TEMP_HIDDEN.load(Ordering::SeqCst) {
@@ -678,7 +782,10 @@ impl IslandWindowManager {
         EXIT_PENDING.store(false, Ordering::SeqCst);
         PARKED.store(false, Ordering::SeqCst);
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
-        FULLSCREEN_SUPPRESSED.store(false, Ordering::Relaxed);
+        if FULLSCREEN_HIDE_PENDING.swap(false, Ordering::SeqCst) {
+            FULLSCREEN_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
+        FULLSCREEN_SUPPRESSED.store(false, Ordering::SeqCst);
         ACTIVE_MONITOR_OVERRIDE.store(-1, Ordering::Relaxed);
         LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
@@ -711,7 +818,10 @@ impl IslandWindowManager {
     ) -> AppResult<()> {
         QUICK_POPOVER_OPEN.store(open, Ordering::Relaxed);
         if open {
-            FULLSCREEN_SUPPRESSED.store(false, Ordering::Relaxed);
+            if FULLSCREEN_HIDE_PENDING.swap(false, Ordering::SeqCst) {
+            FULLSCREEN_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
+        }
+        FULLSCREEN_SUPPRESSED.store(false, Ordering::SeqCst);
         }
         let Some(existing) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) else {
             return Ok(());

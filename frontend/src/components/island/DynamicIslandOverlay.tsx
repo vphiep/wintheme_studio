@@ -8,6 +8,7 @@ import {
   LiquidGlassProvider,
 } from '../../design-system/liquid-glass';
 import { I18nProvider } from '../../localization';
+import { acceptNewestIslandState } from '../../media/playbackTimelineStore';
 import { tauriClient } from '../../services/tauriClient';
 import { createPatchReconciler } from '../../stores/patchReconciler';
 import type {
@@ -45,6 +46,9 @@ import {
 const ISLAND_TEMP_RESTORE_EVENT = 'island:temp-restore';
 /** Smart Island placement changes (`services/smart_island/runtime.rs`). */
 const SMART_PLACEMENT_EVENT = 'island:smart-placement';
+/** Animated fullscreen suppression events (`island_window.rs`). */
+const ISLAND_FULLSCREEN_HIDE_EVENT = 'island:fullscreen-hide';
+const ISLAND_FULLSCREEN_SHOW_EVENT = 'island:fullscreen-show';
 
 export function DynamicIslandOverlay() {
   const [islandState, setIslandState] = useState<DynamicIslandState | null>(null);
@@ -69,12 +73,14 @@ export function DynamicIslandOverlay() {
     force?: boolean;
   } | null>(null);
   const dismissExitNoncesRef = useRef<Set<number>>(new Set());
+  const fullscreenExitGenRef = useRef<Map<number, number>>(new Map());
 
   // ---- Smart Island placement: position comes from the native engine, Motion animates it -----
   const [smartPosition, setSmartPosition] = useState<SmartIslandPosition>('default');
   const smartMotion = useAnimationControls();
   const smartHiddenRef = useRef(false);
   const [smartAutoHidden, setSmartAutoHidden] = useState(false);
+  const [smartReason, setSmartReason] = useState<string>('');
   /** A placement event arrived: the initial status query (possibly older) must not override it. */
   const smartEventSeenRef = useRef(false);
   const reducedMotionRef = useRef(false);
@@ -149,11 +155,18 @@ export function DynamicIslandOverlay() {
     visibility.dismiss(ms);
   }, [visibility]);
   const handleHoverChange = useCallback((h: boolean) => visibility.setHovered(h), [visibility]);
-  const handleUpdatePinnedMedia = useCallback((next: IslandPinnedMediaSettings) => {
-    const cfg = islandStateRef.current?.config;
-    if (!cfg) return;
-    void tauriClient.updateIslandConfig({ ...cfg, pinned_media: next }).then(setIslandState);
+  const commitIslandState = useCallback((next: DynamicIslandState) => {
+    setIslandState((prev) => acceptNewestIslandState(prev, next));
   }, []);
+
+  const handleUpdatePinnedMedia = useCallback(
+    (next: IslandPinnedMediaSettings) => {
+      const cfg = islandStateRef.current?.config;
+      if (!cfg) return;
+      void tauriClient.updateIslandConfig({ ...cfg, pinned_media: next }).then(commitIslandState);
+    },
+    [commitIslandState]
+  );
   const exitGenerationRef = useRef<Map<number, number>>(new Map());
   const committedBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const targetBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -263,6 +276,12 @@ export function DynamicIslandOverlay() {
       visibilityRef.current?.exitFinished();
       return;
     }
+    const fsGen = fullscreenExitGenRef.current.get(nonce);
+    fullscreenExitGenRef.current.delete(nonce);
+    if (fsGen !== undefined) {
+      void tauriClient.finishFullscreenHide(fsGen);
+      return;
+    }
     const generation = exitGenerationRef.current.get(nonce);
     exitGenerationRef.current.delete(nonce);
     if (generation !== undefined) void tauriClient.finishIslandExit(generation);
@@ -338,7 +357,7 @@ export function DynamicIslandOverlay() {
     const rootEl = document.getElementById('root');
     if (rootEl) rootEl.style.cssText = clearCss;
 
-    void tauriClient.getIslandState().then(setIslandState);
+    void tauriClient.getIslandState().then(commitIslandState);
     void tauriClient
       .getLiquidGlassWorkspace()
       .then((ws) => setLighting(pendingLightingRef.current.overlay(ws.lighting)));
@@ -359,11 +378,14 @@ export function DynamicIslandOverlay() {
     let unlistenExitCancel: (() => void) | undefined;
     let unlistenUnpark: (() => void) | undefined;
     let unlistenTempRestore: (() => void) | undefined;
+    let unlistenFullscreenHide: (() => void) | undefined;
+    let unlistenFullscreenShow: (() => void) | undefined;
 
     let unlistenSmart: (() => void) | undefined;
     void tauriClient.getSmartIslandStatus().then((status) => {
       if (status && !smartEventSeenRef.current) {
         setSmartPosition(status.position);
+        setSmartReason(status.reason);
         smartHiddenRef.current = status.visibility === 'auto_hidden';
         setSmartAutoHidden(smartHiddenRef.current);
       }
@@ -376,16 +398,11 @@ export function DynamicIslandOverlay() {
       smartHiddenRef.current = next.visibility === 'auto_hidden';
       setSmartAutoHidden(smartHiddenRef.current);
       setSmartPosition(next.position);
+      setSmartReason(next.reason);
       if (reducedMotionRef.current || next.visibility !== 'visible') return;
       if (wasHidden) {
-        // Back from an auto-hide (fullscreen ended, edge reveal): settle in from above.
-        smartMotion.set({ opacity: 0, y: -10, scale: 0.94 });
-        void smartMotion.start({
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          transition: { type: 'spring', stiffness: 360, damping: 30, mass: 0.8 },
-        });
+        // Reveal transition is owned by ISLAND_FULLSCREEN_SHOW_EVENT (plays configured entrance).
+        smartMotion.set({ opacity: 1, y: 0, scale: 1 });
       } else if (next.animate) {
         // The OS window glides ~320 ms; the glass body breathes with it.
         void smartMotion.start({
@@ -396,6 +413,34 @@ export function DynamicIslandOverlay() {
       }
     }).then((fn) => {
       unlistenSmart = fn;
+    });
+
+    void listen<{ generation: number }>(ISLAND_FULLSCREEN_HIDE_EVENT, (event) => {
+      const generation = event.payload?.generation ?? 0;
+      smartMotion.stop();
+      smartMotion.set({ opacity: 1, y: 0, scale: 1 });
+      setExitRequest((prev) => {
+        const nonce = (prev?.nonce ?? 0) + 1;
+        fullscreenExitGenRef.current.set(nonce, generation);
+        return { nonce, generation, preset: null };
+      });
+    }).then((fn) => {
+      unlistenFullscreenHide = fn;
+    });
+
+    void listen(ISLAND_FULLSCREEN_SHOW_EVENT, () => {
+      fullscreenExitGenRef.current.clear();
+      setExitRequest(null);
+      smartMotion.stop();
+      smartMotion.set({ opacity: 1, y: 0, scale: 1 });
+      setEntranceReplay((prev) => ({
+        nonce: prev.nonce + 1,
+        preset: null,
+        surface: null,
+        reveal: true,
+      }));
+    }).then((fn) => {
+      unlistenFullscreenShow = fn;
     });
 
     // The native deadline (or the island hotkey) ended a temporary dismiss.
@@ -454,7 +499,7 @@ export function DynamicIslandOverlay() {
     });
 
     void listen<DynamicIslandState>('island:state-changed', (event) => {
-      setIslandState(event.payload);
+      commitIslandState(event.payload);
     }).then((fn) => {
       unlistenState = fn;
     });
@@ -493,6 +538,8 @@ export function DynamicIslandOverlay() {
       unlistenExitCancel?.();
       unlistenUnpark?.();
       unlistenTempRestore?.();
+      unlistenFullscreenHide?.();
+      unlistenFullscreenShow?.();
       unlistenSmart?.();
     };
   }, [smartMotion]);
@@ -544,6 +591,15 @@ export function DynamicIslandOverlay() {
                 onHoverChange={handleHoverChange}
                 onUpdatePinnedMedia={handleUpdatePinnedMedia}
                 smartCompact={smartPosition === 'compact'}
+                smartPosition={smartPosition}
+                onSmartRecenter={
+                  smartPosition === 'left' ||
+                  smartPosition === 'right' ||
+                  (smartPosition === 'compact' &&
+                    (smartReason === 'collision' || smartReason === 'no_safe_position'))
+                    ? () => void tauriClient.recenterSmartIsland()
+                    : undefined
+                }
                 smartAutoHidden={smartAutoHidden}
                 onSmartFootprintChange={handleSmartFootprint}
                 tone="adaptive"
@@ -551,28 +607,28 @@ export function DynamicIslandOverlay() {
                 dismissOnOutsideClick
                 onSilhouetteChange={setSilhouette}
                 onDismissNotification={(notificationId) =>
-                  void tauriClient.dismissIslandNotification(notificationId).then(setIslandState)
+                  void tauriClient.dismissIslandNotification(notificationId).then(commitIslandState)
                 }
                 onModeChange={(mode: DynamicIslandMode) =>
-                  void tauriClient.setIslandMode(mode).then(setIslandState)
+                  void tauriClient.setIslandMode(mode).then(commitIslandState)
                 }
                 onUpdateMedia={(media: MediaSessionInfo) =>
-                  void tauriClient.updateIslandMedia(media).then(setIslandState)
+                  void tauriClient.updateIslandMedia(media).then(commitIslandState)
                 }
                 onMediaAction={(action) =>
-                  void tauriClient.controlMediaSession(action).then(setIslandState)
+                  void tauriClient.controlMediaSession(action).then(commitIslandState)
                 }
                 onSeekMedia={(pos) =>
                   tauriClient
                     .seekMediaSession(pos)
                     .then((next) => {
-                      setIslandState(next);
+                      commitIslandState(next);
                       return true;
                     })
                     .catch(() => false)
                 }
                 onSelectSession={(sessionId) =>
-                  void tauriClient.selectMediaSession(sessionId).then(setIslandState)
+                  void tauriClient.selectMediaSession(sessionId).then(commitIslandState)
                 }
                 onQuickPopoverOpenChange={handleQuickPopoverOpenChange}
                 onLayoutBoundsChange={handleLayoutBoundsChange}

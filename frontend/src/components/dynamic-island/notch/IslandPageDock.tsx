@@ -90,8 +90,15 @@ export function IslandPageDock({
     borderOpacity: 0.42,
     shadowIntensity: 0.42,
   });
-  const items = NAV_ITEMS.filter((it) => settings.items.includes(it.id)).sort(
-    (a, b) => settings.items.indexOf(a.id) - settings.items.indexOf(b.id)
+  const items = NAV_ITEMS.filter((it) => settings.items.includes(it.id) || it.id === 'queue').sort(
+    (a, b) => {
+      const ia = settings.items.indexOf(a.id);
+      const ib = settings.items.indexOf(b.id);
+      if (ia === -1 && ib === -1) return 0;
+      if (ia === -1) return a.id === 'queue' ? -1 : 1;
+      if (ib === -1) return b.id === 'queue' ? 1 : -1;
+      return ia - ib;
+    }
   );
   const showQuick = settings.show_quick_settings && Boolean(onToggleQuickSettings);
   const showCollapse = settings.show_collapse && Boolean(onCollapse);

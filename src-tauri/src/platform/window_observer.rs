@@ -311,6 +311,19 @@ mod imp {
         unsafe { GetCursorPos(&mut p).ok().map(|_| (p.x, p.y)) }
     }
 
+    /// `GetWindowRect` of any window (physical px); `None` for a null or dead handle.
+    pub fn window_rect(hwnd: isize) -> Option<Rect> {
+        if hwnd == 0 {
+            return None;
+        }
+        let mut r = RECT::default();
+        unsafe {
+            GetWindowRect(HWND(hwnd as *mut std::ffi::c_void), &mut r)
+                .ok()
+                .map(|_| rect(r))
+        }
+    }
+
     unsafe extern "system" fn on_win_event(
         _hook: HWINEVENTHOOK,
         event: u32,
@@ -403,7 +416,9 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{capture_foreground, capture_top_on_monitor, cursor_pos, start_hook, stop_hook};
+pub use imp::{
+    capture_foreground, capture_top_on_monitor, cursor_pos, start_hook, stop_hook, window_rect,
+};
 
 #[cfg(not(target_os = "windows"))]
 pub fn capture_foreground() -> Option<ForegroundSnapshot> {
@@ -415,6 +430,10 @@ pub fn capture_top_on_monitor(_monitor: Rect) -> Option<ForegroundSnapshot> {
 }
 #[cfg(not(target_os = "windows"))]
 pub fn cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+#[cfg(not(target_os = "windows"))]
+pub fn window_rect(_hwnd: isize) -> Option<Rect> {
     None
 }
 #[cfg(not(target_os = "windows"))]

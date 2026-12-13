@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Disc3,
   Film,
+  Heart,
   Layers,
   LayoutGrid,
   LayoutTemplate,
@@ -31,7 +32,9 @@ import type {
   MediaSessionInfo,
 } from '../../types/liquidGlass';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
+import { playbackTimelineStore } from '../../media/playbackTimelineStore';
 import { LyricsPanel } from './LyricsPanel';
+import { VinylArtwork, CompactTimeline } from './CompactVinylTimeline';
 import { VinylDeckView } from './VinylDeckView';
 import { MediaTimelineBar } from './MediaTimelineBar';
 import { type NotchHubPage } from './notch/NotchChrome';
@@ -40,8 +43,10 @@ import { RadialMediaStudioView } from './RadialMediaStudioView';
 import { MusicControlRow } from './MusicControlRow';
 import type { IslandPinnedMediaSettings } from '../../types/liquidGlass';
 import { MarqueeText } from './MarqueeText';
+import { QueueShortcutButton, UpNextHoverChip } from '../queue/UpNextHoverChip';
 
 export type MusicViewMode =
+  | 'compact_pill'
   | 'compact_bar'
   | 'lyrics_card'
   | 'radial_studio'
@@ -50,6 +55,7 @@ export type MusicViewMode =
 
 /** Order the view toggle cycles through. */
 export const MUSIC_VIEW_ORDER: MusicViewMode[] = [
+  'compact_pill',
   'compact_bar',
   'lyrics_card',
   'radial_studio',
@@ -72,7 +78,9 @@ interface DynamicIslandPlayerProps {
   spectrum?: AudioSpectrumFrame;
   liked: boolean;
   quickSettingsOpen: boolean;
+  hovered?: boolean;
   onToggleQuickSettings: () => void;
+  onOpenQueue?: () => void;
   onToggleMusicViewMode?: () => void;
   lyricsOpen?: boolean;
   onToggleLyrics?: () => void;
@@ -106,7 +114,9 @@ export function DynamicIslandPlayer({
   spectrum,
   liked,
   quickSettingsOpen,
+  hovered = false,
   onToggleQuickSettings,
+  onOpenQueue,
   onToggleMusicViewMode,
   lyricsOpen = false,
   onToggleLyrics,
@@ -133,7 +143,7 @@ export function DynamicIslandPlayer({
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const lyrics = useSyncedLyrics(
     state.media,
-    lyricsOpen && musicViewMode === 'lyrics_card' && classification.type === 'music'
+    (musicViewMode === 'lyrics_card' || lyricsOpen) && classification.type === 'music'
   );
   const [typeMenuOpen, setTypeMenuOpen] = useState(false);
 
@@ -202,8 +212,9 @@ export function DynamicIslandPlayer({
   const handleSeekOffset = (deltaSeconds: number) => {
     if (!canSeek || !onSeekMedia) return;
     onActivity();
-    const cur = state.media.position_seconds ?? state.media.progress_seconds ?? 0;
+    const cur = playbackTimelineStore.getEstimatedPosition();
     const target = Math.max(0, Math.min(duration, cur + deltaSeconds));
+    playbackTimelineStore.confirmSeek(target);
     void onSeekMedia(target);
   };
 
@@ -350,6 +361,12 @@ export function DynamicIslandPlayer({
           )}
         </div>
       )}
+
+      <QueueShortcutButton
+        accentHex={activeColor}
+        onOpenQueue={onOpenQueue}
+        onActivity={onActivity}
+      />
 
       {/* Music View Mode Toggle (Switch between Compact Bar & Large Artwork Hero) */}
       {contentType === 'music' && state.media.has_session && onToggleMusicViewMode && (
@@ -509,28 +526,183 @@ export function DynamicIslandPlayer({
   }
 
   // =========================================================================
+  // 1-PILL. COMPACT CAPSULE PILL (Single-row floating capsule — distinct from multi-row cards)
+  // =========================================================================
+  if (contentType === 'music' && state.media.has_session && musicViewMode === 'compact_pill') {
+    const isNotch = silhouette === 'notch';
+    return (
+      <div
+        data-music-presentation="compact_pill"
+        className="group relative flex h-full w-full items-center gap-2.5 pl-2.5 pr-3"
+        onClick={(e) => {
+          e.stopPropagation();
+          setSessionMenuOpen(false);
+          setTypeMenuOpen(false);
+          onActivity();
+        }}
+      >
+        <div className="relative shrink-0">
+          <VinylArtwork media={state.media} tint={activeColor} sizePx={isNotch ? 38 : 44} />
+          {state.media.is_playing && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-black/70"
+              style={{ backgroundColor: activeColor, boxShadow: `0 0 8px ${activeColor}` }}
+            />
+          )}
+        </div>
+
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-center gap-1.5">
+          <MarqueeText
+            title={`${displayTitle} • ${displayArtist}`}
+            speed={24}
+            className="min-w-0 text-[12.5px] font-semibold leading-tight"
+          >
+            {displayTitle}
+            <span className="font-normal opacity-60">{` · ${displayArtist}`}</span>
+          </MarqueeText>
+          <CompactTimeline media={state.media} tint={activeColor} />
+        </div>
+
+        <div className="relative z-10 flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivity();
+              onToggleLike();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={t('media:controls.favorite')}
+            title={t('media:controls.favorite')}
+            className="rounded-full p-1.5 opacity-80 transition hover:bg-white/15 hover:opacity-100"
+          >
+            <Heart className={`h-3.5 w-3.5 ${liked ? 'fill-rose-400 text-rose-400' : ''}`} />
+          </button>
+          <button
+            type="button"
+            disabled={!canSkipPrev}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleStepPlayback('previous');
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={t('media:controls.previous')}
+            title={t('media:controls.previous')}
+            className="rounded-full p-1.5 opacity-85 transition hover:bg-white/15 hover:opacity-100 disabled:opacity-30"
+          >
+            <SkipBack className="h-3.5 w-3.5 fill-current" />
+          </button>
+          <motion.button
+            type="button"
+            whileTap={reducedMotion ? undefined : { scale: 0.9 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleStepPlayback('toggle');
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-950 shadow-md transition hover:brightness-110"
+            style={{
+              background: activeColor || '#FFFFFF',
+              boxShadow: `0 2px 12px ${activeColor}66`,
+            }}
+          >
+            {state.media.is_playing ? (
+              <Pause className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
+            )}
+          </motion.button>
+          <button
+            type="button"
+            disabled={!canSkipNext}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleStepPlayback('next');
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={t('media:controls.next')}
+            title={t('media:controls.next')}
+            className="rounded-full p-1.5 opacity-85 transition hover:bg-white/15 hover:opacity-100 disabled:opacity-30"
+          >
+            <SkipForward className="h-3.5 w-3.5 fill-current" />
+          </button>
+          <QueueShortcutButton
+            accentHex={activeColor}
+            onOpenQueue={onOpenQueue}
+            onActivity={onActivity}
+          />
+          {onToggleMusicViewMode && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onActivity();
+                onToggleMusicViewMode();
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              title={t('media:controls.nextView', {
+                name: t(`media:views.${nextMusicViewMode(musicViewMode)}`),
+              })}
+              aria-label={t('media:controls.nextView', {
+                name: t(`media:views.${nextMusicViewMode(musicViewMode)}`),
+              })}
+              className="rounded-full p-1.5 opacity-70 transition hover:bg-white/15 hover:opacity-100"
+            >
+              <LayoutTemplate className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCollapse();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            title={t('media:controls.collapse')}
+            aria-label={t('media:controls.collapse')}
+            className="rounded-full p-1.5 opacity-60 transition hover:bg-white/15 hover:opacity-100"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
   // 1-NOTCH. MACBOOK / IMAC NOTCH MUSIC & SPLIT LYRICS LAYOUT
   // =========================================================================
   if (
     silhouette === 'notch' &&
     contentType === 'music' &&
     state.media.has_session &&
-    musicViewMode !== 'artwork_hero'
+    (musicViewMode === 'compact_bar' || musicViewMode === 'lyrics_card')
   ) {
     return (
       <NotchMediaView
         state={state}
         liked={liked}
+        hovered={hovered}
         onToggleLike={onToggleLike}
         classification={classification}
         lighting={lighting}
         spectrum={spectrum}
         clockText={clockText}
         volumePercent={volumePercent}
-        lyricsOpen={lyricsOpen}
-        onToggleLyrics={() => onToggleLyrics?.()}
+        lyricsOpen={musicViewMode === 'lyrics_card' ? true : lyricsOpen}
+        nextViewName={t(`media:views.${nextMusicViewMode(musicViewMode)}`)}
+        onToggleLyrics={() => {
+          if (musicViewMode === 'lyrics_card') {
+            onToggleMusicViewMode?.();
+          } else {
+            onToggleLyrics?.();
+          }
+        }}
         onToggleMusicViewMode={onToggleMusicViewMode}
         onToggleQuickSettings={onToggleQuickSettings}
+        onOpenQueue={onOpenQueue}
         onCollapse={onCollapse}
         onSelectNotchPage={(page) => {
           if (page === 'media') return;
@@ -548,11 +720,12 @@ export function DynamicIslandPlayer({
   }
 
   // =========================================================================
-  // 1A. MUSIC DEFAULT COMPACT BAR LAYOUT (Default when music opens)
+  // 1A. MUSIC DEFAULT COMPACT BAR LAYOUT (2-row Studio Player Card)
   // =========================================================================
   if (contentType === 'music' && state.media.has_session && musicViewMode === 'compact_bar') {
     return (
       <div
+        data-music-presentation="compact_bar"
         className="flex h-full flex-col justify-between px-4 py-3.5"
         onClick={(e) => {
           e.stopPropagation();
@@ -561,7 +734,7 @@ export function DynamicIslandPlayer({
           onActivity();
         }}
       >
-        {/* TOP: Artwork + Track Metadata + Action Strip (with Artwork Hero View toggle) */}
+        {/* TOP: Square Album Artwork + Track Metadata + Live Mini EQ + Action Strip */}
         <div className="relative z-10 flex items-center gap-3.5">
           <div className="relative h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[16px] shadow-md">
             {state.media.artwork_data_url ? (
@@ -589,12 +762,29 @@ export function DynamicIslandPlayer({
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <MarqueeText
-                  style={TYPOGRAPHY_TOKENS['heading-medium']}
-                  className="font-semibold leading-snug"
-                >
-                  {displayTitle}
-                </MarqueeText>
+                <div className="flex items-center gap-2">
+                  <MarqueeText
+                    style={TYPOGRAPHY_TOKENS['heading-medium']}
+                    className="min-w-0 flex-1 font-semibold leading-snug"
+                  >
+                    {displayTitle}
+                  </MarqueeText>
+                  {vizActive && (
+                    <div className="flex h-4 shrink-0 items-end gap-[2px] px-1">
+                      {[1, 4, 8, 12].map((bandIdx, idx) => (
+                        <span
+                          key={idx}
+                          className="w-[2px] rounded-full"
+                          style={{
+                            height: `${Math.max(3, Math.min(12, (spectrum?.spectrum[bandIdx] ?? rms) * 14))}px`,
+                            backgroundColor: activeColor,
+                            transition: 'height 80ms linear',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <p
                   style={TYPOGRAPHY_TOKENS['body-small']}
                   className="mt-0.5 truncate opacity-75"
@@ -620,21 +810,34 @@ export function DynamicIslandPlayer({
           onActivity={onActivity}
         />
 
-        {/* BOTTOM: the shared music control row (same slots in every music view) */}
-        <div className="relative z-10">
-          <MusicControlRow
-            media={state.media}
-            liked={liked}
-            onToggleLike={onToggleLike}
-            onStep={handleStepPlayback}
-            onActivity={onActivity}
-            canSkipPrev={canSkipPrev}
-            canSkipNext={canSkipNext}
-            pinnedMedia={pinnedMedia}
-            onChangePinnedMedia={onChangePinnedMedia}
-            size="md"
-            justify="center"
-          />
+        {/* BOTTOM: Up Next Hover Chip + shared music control row */}
+        <div className="relative z-10 flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <MusicControlRow
+              media={state.media}
+              liked={liked}
+              onToggleLike={onToggleLike}
+              onStep={handleStepPlayback}
+              onActivity={onActivity}
+              canSkipPrev={canSkipPrev}
+              canSkipNext={canSkipNext}
+              pinnedMedia={pinnedMedia}
+              onChangePinnedMedia={onChangePinnedMedia}
+              size="md"
+              justify="center"
+            />
+          </div>
+          {hovered && (
+            <div className="max-w-[175px] shrink-0">
+              <UpNextHoverChip
+                visible={hovered}
+                compact
+                accentHex={activeColor}
+                onOpenQueue={onOpenQueue}
+                onActivity={onActivity}
+              />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -655,12 +858,13 @@ export function DynamicIslandPlayer({
     );
 
   // =========================================================================
-  // 1C. MUSIC LYRICS CARD — dark glass card, big transport, synced lyrics (LRCLIB)
+  // 1C. MUSIC LYRICS CARD — Lyrics-First Editorial Stage (Lyrics always central)
   // =========================================================================
   if (contentType === 'music' && state.media.has_session && musicViewMode === 'lyrics_card') {
     return (
       <div
-        className="group relative flex h-full flex-col px-4 pb-2.5 pt-3.5"
+        data-music-presentation="lyrics_card"
+        className="group relative flex h-full flex-col justify-between px-4 pb-3 pt-3"
         onClick={(e) => {
           e.stopPropagation();
           setSessionMenuOpen(false);
@@ -668,70 +872,66 @@ export function DynamicIslandPlayer({
           onActivity();
         }}
       >
-        <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5">
-          <div className="hidden group-hover:flex">{renderQuickActionStrip(true)}</div>
-          {onToggleLyrics && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivity();
-                onToggleLyrics();
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-pressed={lyricsOpen}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium transition ${
-                lyricsOpen ? 'bg-white/30 text-white' : 'bg-white/14 hover:bg-white/24'
-              }`}
-            >
-              <MessageSquareText className="h-3 w-3" />
-              {t('media:lyrics.button')}
-            </button>
-          )}
-        </div>
+        {/* Subtle ambient spotlight behind lyrics */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-10 top-12 bottom-14 rounded-full opacity-20 blur-2xl"
+          style={{
+            background: `radial-gradient(circle, ${activeColor}, transparent 70%)`,
+          }}
+        />
 
-        <div className="relative z-10 flex items-center gap-4">
-          <div className="relative h-[96px] w-[96px] shrink-0 overflow-hidden rounded-[18px] shadow-lg">
-            {artworkNode('h-full w-full', 'h-8 w-8')}
-            <div className="pointer-events-none absolute inset-0 rounded-[18px] ring-1 ring-inset ring-white/15" />
-          </div>
-          <div className="min-w-0 flex-1 pt-3 text-center">
-            <MarqueeText className="text-[17px] font-semibold leading-tight text-white">{displayTitle}</MarqueeText>
-            <p className="mt-0.5 truncate text-[12px] font-medium" style={{ color: activeColor }}>
-              {displayArtist}
-            </p>
-            <div className="mt-2.5">
-              <MusicControlRow
-                media={state.media}
-                liked={liked}
-                onToggleLike={onToggleLike}
-                onStep={handleStepPlayback}
-                onActivity={onActivity}
-                canSkipPrev={canSkipPrev}
-                canSkipNext={canSkipNext}
-                pinnedMedia={pinnedMedia}
-                onChangePinnedMedia={onChangePinnedMedia}
-                size="sm"
-                justify="center"
-              />
+        {/* Slim top header strip: mini cover + single-line Track · Artist + Lyrics badge + controls */}
+        <div className="relative z-20 flex items-center justify-between gap-2.5 border-b border-white/10 pb-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow ring-1 ring-white/20">
+              {artworkNode('h-full w-full', 'h-4 w-4')}
             </div>
+            <div className="min-w-0 flex-1">
+              <MarqueeText className="text-[12.5px] font-semibold leading-tight text-white">
+                {displayTitle}
+                <span className="font-normal opacity-65">{` · ${displayArtist}`}</span>
+              </MarqueeText>
+            </div>
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-semibold ring-1 ring-white/20"
+              style={{ backgroundColor: `${activeColor}28`, color: '#FFFFFF' }}
+            >
+              <MessageSquareText className="h-2.5 w-2.5" style={{ color: activeColor }} />
+              {t('media:lyrics.button')}
+            </span>
           </div>
+          {renderQuickActionStrip(true)}
         </div>
 
-        {lyricsOpen && (
-          <div className="relative z-10 mt-2 min-h-0 flex-1">
-            <LyricsPanel state={lyrics} accentHex={activeColor} />
-          </div>
-        )}
+        {/* Dominant center synced lyrics stage */}
+        <div className="relative z-10 my-1.5 min-h-0 flex-1 overflow-hidden">
+          <LyricsPanel state={lyrics} accentHex={activeColor} align="center" size="lg" />
+        </div>
 
-        <div className={`relative z-10 ${lyricsOpen ? 'mt-1' : 'mt-auto'}`}>
+        {/* Compact footer: slim timeline + centered transport */}
+        <div className="relative z-10 space-y-1.5 border-t border-white/10 pt-2">
           <MediaTimelineBar
             media={state.media}
-            accentColor="#FFFFFF"
+            accentColor={activeColor}
             glowActive={false}
             showThumb={false}
+            layout="inline"
             onSeek={canSeek ? onSeekMedia : undefined}
             onActivity={onActivity}
+          />
+          <MusicControlRow
+            media={state.media}
+            liked={liked}
+            onToggleLike={onToggleLike}
+            onStep={handleStepPlayback}
+            onActivity={onActivity}
+            canSkipPrev={canSkipPrev}
+            canSkipNext={canSkipNext}
+            pinnedMedia={pinnedMedia}
+            onChangePinnedMedia={onChangePinnedMedia}
+            size="sm"
+            justify="center"
           />
         </div>
       </div>

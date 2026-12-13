@@ -103,7 +103,7 @@ fn fnv1a_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
     hash
 }
 
-fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut buf, width, height);
@@ -172,7 +172,7 @@ fn downsample_rgba_if_needed(width: u32, height: u32, rgba: &[u8], max_dim: u32)
     (tw, th, out)
 }
 
-fn bgra_top_down_to_rgba(bgra: &mut [u8]) {
+pub(crate) fn bgra_top_down_to_rgba(bgra: &mut [u8]) {
     let mut all_alpha_zero = true;
     for px in bgra.chunks_exact_mut(4) {
         px.swap(0, 2);
@@ -589,10 +589,11 @@ pub fn start_watcher(app: AppHandle, image_dir: Option<PathBuf>) {
                     last_seq = seq;
                     if let Some(entry) = imp::read(image_dir.as_deref()) {
                         let key = format!(
-                            "{}|{}|{}",
+                            "{}|{}|{}|{}",
                             entry.kind,
                             entry.text,
-                            entry.files.join("\n")
+                            entry.files.join("\n"),
+                            entry.image_path.as_deref().unwrap_or("")
                         );
                         if last_key.as_ref() != Some(&key) {
                             let _ = app.emit(EVENT_CLIPBOARD_CHANGED, &entry);

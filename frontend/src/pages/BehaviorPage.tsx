@@ -1,7 +1,9 @@
 import { useState } from 'react';
+import { LocateFixed } from 'lucide-react';
 import { getIslandTheme } from '../components/dynamic-island/islandThemes';
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import { useI18n } from '../localization';
+import { tauriClient } from '../services/tauriClient';
 import { useAppStore } from '../stores/useAppStore';
 import { IslandInteractionPanel } from '../components/dynamic-island/IslandInteractionPanel';
 import { SmartIslandPanel } from '../components/dynamic-island/smart/SmartIslandPanel';
@@ -71,11 +73,11 @@ export function BehaviorPage() {
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
               <StudioSlider
                 label={t('dynamic-island:behavior.hoverDelay')}
-                valueLabel={`${cfg.hover_delay_ms ?? 240} ms`}
-                min={80}
+                valueLabel={`${cfg.hover_delay_ms ?? 120} ms`}
+                min={60}
                 max={1000}
                 step={20}
-                value={cfg.hover_delay_ms ?? 240}
+                value={cfg.hover_delay_ms ?? 120}
                 onChange={(v) => void updateIslandConfig({ ...cfg, hover_delay_ms: v })}
               />
               <StudioSlider
@@ -200,15 +202,32 @@ export function BehaviorPage() {
 
               return (
                 <div className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-3">
-                  <div className="flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-secondary)]">
                     <span>{t('studio:behavior.placementPreviewTitle')}</span>
-                    <span className="font-tabular">
-                      {cfg.follow_active_monitor
-                        ? t('dynamic-island:placement.followActiveMonitor')
-                        : `#${cfg.monitor_index + 1}`}
-                      {' · '}
-                      {t(`dynamic-island:placement.anchors.${cfg.anchor}`)} · {cfg.top_offset_px}px
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-tabular">
+                        {cfg.follow_active_monitor
+                          ? t('dynamic-island:placement.followActiveMonitor')
+                          : `#${cfg.monitor_index + 1}`}
+                        {' · '}
+                        {t(`dynamic-island:placement.anchors.${cfg.anchor}`)} · {cfg.top_offset_px}px
+                      </span>
+                      <button
+                        type="button"
+                        data-behavior-recenter
+                        onClick={() => {
+                          if (cfg.anchor !== 'center') {
+                            void updateIslandConfig({ ...cfg, anchor: 'center' });
+                          }
+                          void tauriClient.recenterSmartIsland();
+                        }}
+                        title={t('dynamic-island:smart.recenterHint')}
+                        className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 transition hover:bg-sky-500/28 hover:text-white"
+                      >
+                        <LocateFixed className="h-2.5 w-2.5 text-sky-300" aria-hidden />
+                        {t('dynamic-island:smart.recenter')}
+                      </button>
+                    </div>
                   </div>
                   <div className="relative h-28 w-full overflow-hidden rounded-md bg-[#09090B]">
                     {displays.map((d) => {

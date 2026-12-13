@@ -6,6 +6,14 @@ import type {
   MediaSessionInfo,
 } from '../../types/liquidGlass.ts';
 import type { MediaContentType } from '../../media/MediaTypeClassifier.ts';
+import {
+  createInitialIslandControllerState,
+  reduceIslandController,
+} from './state/IslandController.ts';
+import type {
+  IslandControllerSnapshot,
+  MediaActivityPayload,
+} from './state/islandTypes.ts';
 
 export type IslandActivityState =
   | 'IDLE'
@@ -23,13 +31,24 @@ export type ResolvedVisualSilhouette = 'notch' | 'dynamic_island';
 
 export interface SecondaryActivityItem {
   id: string;
-  kind: 'media' | 'notification' | 'lighting' | 'shelf' | 'timer';
+  kind:
+    | 'media'
+    | 'notification'
+    | 'lighting'
+    | 'shelf'
+    | 'timer'
+    | 'download'
+    | 'clipboard'
+    | 'system_task'
+    | 'custom';
   /** Media capsule of the pinned session (Always Visible pin). */
   pinned?: boolean;
   label: string;
   sublabel?: string;
   sessionId?: string;
   active?: boolean;
+  progressPercent?: number;
+  count?: number;
 }
 
 export interface IslandMachineContext {
@@ -43,6 +62,8 @@ export interface IslandMachineContext {
   lightingStudioActive: boolean;
   secondaryActivities: SecondaryActivityItem[];
   lastTransitionReason: string;
+  /** Underlying unified controller snapshot. */
+  controller: IslandControllerSnapshot;
 }
 
 export type IslandMachineEvent =
@@ -127,11 +148,49 @@ export function buildSecondaryActivities(
   return items;
 }
 
+function projectActivityState(
+  c: IslandControllerSnapshot,
+  media: MediaSessionInfo,
+  _contentType: MediaContentType,
+  secondaryCount: number,
+  autoActivitySwitching: boolean
+): IslandActivityState {
+  const primary = c.primaryActivityId ? c.activities[c.primaryActivityId] : null;
+  if (primary?.type === 'LIGHTING') return 'LIGHTING_STUDIO';
+  if (primary?.type === 'QUICK_CONTROLS') return 'QUICK_SETTINGS';
+  if (primary?.type === 'NOTIFICATION') return 'NOTIFICATION';
+  if (c.interaction.hovered && (!primary || c.presentation === 'COMPACT') && !media.has_session) {
+    return 'HOVER';
+  }
+  if (c.backendMode === 'system_status') return 'HOVER';
+  if (c.backendMode === 'expanded' || c.backendMode === 'interactive') return 'QUICK_SETTINGS';
+
+  if (primary?.type === 'MEDIA') {
+    const p = primary.payload as MediaActivityPayload;
+    if (c.presentation === 'EXPANDED') {
+      if (p.contentType === 'video') return 'MOVIE_PLAYBACK';
+      if (p.contentType === 'livestream') return 'LIVESTREAM';
+      return 'MEDIA_EXPANDED';
+    }
+    if (!autoActivitySwitching) return c.interaction.hovered ? 'HOVER' : 'IDLE';
+    if (p.media.is_playing) {
+      if (p.contentType === 'livestream') return 'LIVESTREAM';
+      if (p.contentType === 'video') return 'MOVIE_PLAYBACK';
+      return secondaryCount > 0 ? 'MULTI_ACTIVITY' : 'MEDIA_COMPACT';
+    }
+    if (c.backendMode === 'media') return 'MEDIA_EXPANDED';
+  }
+
+  if (c.interaction.hovered) return 'HOVER';
+  return secondaryCount > 0 ? 'MULTI_ACTIVITY' : 'IDLE';
+}
+
 export function createInitialIslandMachine(
   config: Partial<DynamicIslandConfig> | undefined
 ): IslandMachineContext {
+  const controller = createInitialIslandControllerState(config);
   return {
-    appearanceMode: config?.appearance_mode ?? 'adaptive',
+    appearanceMode: controller.appearanceMode,
     activityState: 'IDLE',
     previousActivityState: 'IDLE',
     mediaContentType: 'unknown',
@@ -140,204 +199,98 @@ export function createInitialIslandMachine(
     hasActiveNotification: false,
     lightingStudioActive: false,
     secondaryActivities: [],
-    lastTransitionReason: 'Initialized',
+    lastTransitionReason: controller.lastTransitionReason,
+    controller,
   };
 }
 
-function resolveBaseMediaState(
-  hasMedia: boolean,
-  contentType: MediaContentType,
-  secondaryCount: number
-): IslandActivityState {
-  if (!hasMedia) {
-    return secondaryCount > 0 ? 'MULTI_ACTIVITY' : 'IDLE';
-  }
-  if (contentType === 'livestream') {
-    return 'LIVESTREAM';
-  }
-  if (contentType === 'video') {
-    return 'MOVIE_PLAYBACK';
-  }
-  if (secondaryCount > 0) {
-    return 'MULTI_ACTIVITY';
-  }
-  return 'MEDIA_COMPACT';
-}
-
-function restoreUnderlyingState(ctx: IslandMachineContext): IslandActivityState {
-  if (ctx.hasActiveNotification) return 'NOTIFICATION';
-  if (ctx.hasMediaSession) {
-    return resolveBaseMediaState(
-      true,
-      ctx.mediaContentType,
-      ctx.secondaryActivities.length
-    );
-  }
-  return ctx.secondaryActivities.length > 0 ? 'MULTI_ACTIVITY' : 'IDLE';
-}
-
 /**
- * Pure interaction state machine separating appearanceMode (NOTCH | DYNAMIC_ISLAND | ADAPTIVE)
- * from concurrent activityState (IDLE .. MULTI_ACTIVITY) with explicit priority rules.
+ * Compatibility adapter over the unified `reduceIslandController` engine.
+ * Preserves existing `IslandStateMachine` exports without duplicating state logic.
  */
 export function islandStateReducer(
   ctx: IslandMachineContext,
   event: IslandMachineEvent
 ): IslandMachineContext {
+  let c = ctx.controller;
+  let secondary = ctx.secondaryActivities;
+  let mediaContentType = ctx.mediaContentType;
+  let hasMediaSession = ctx.hasMediaSession;
+  let isMediaPlaying = ctx.isMediaPlaying;
+  let hasActiveNotification = ctx.hasActiveNotification;
+  let lightingStudioActive = ctx.lightingStudioActive;
+
   switch (event.type) {
     case 'SET_APPEARANCE_MODE': {
-      return {
-        ...ctx,
-        appearanceMode: event.mode,
-        lastTransitionReason: `Appearance switched to ${event.mode}`,
-      };
+      c = reduceIslandController(c, { type: 'SET_APPEARANCE_MODE', mode: event.mode });
+      break;
     }
-
     case 'POINTER_ENTER': {
-      if (!event.enableHoverExpansion) return ctx;
-      if (ctx.activityState === 'IDLE') {
-        return {
-          ...ctx,
-          activityState: 'HOVER',
-          previousActivityState: 'IDLE',
-          lastTransitionReason: 'Hover entered idle notch/island',
-        };
+      c = reduceIslandController(c, {
+        type: 'POINTER_ENTER',
+        enableHoverExpansion: event.enableHoverExpansion,
+      });
+      if (c.interaction.hoverPending) {
+        c = reduceIslandController(c, { type: 'HOVER_ACTIVATE_TIMER_FIRED' });
       }
-      return ctx;
+      break;
     }
-
     case 'POINTER_LEAVE': {
-      if (ctx.activityState === 'HOVER') {
-        return {
-          ...ctx,
-          activityState: 'IDLE',
-          lastTransitionReason: 'Pointer left hover state',
-        };
+      c = reduceIslandController(c, { type: 'POINTER_LEAVE' });
+      if (c.interaction.collapsePending) {
+        c = reduceIslandController(c, { type: 'COLLAPSE_TIMER_FIRED' });
       }
-      return ctx;
+      break;
     }
-
     case 'CLICK_IDLE':
     case 'OPEN_QUICK_SETTINGS': {
-      const prev =
-        ctx.activityState === 'QUICK_SETTINGS'
-          ? ctx.previousActivityState
-          : ctx.activityState === 'HOVER'
-          ? 'IDLE'
-          : ctx.activityState;
-      return {
-        ...ctx,
-        previousActivityState: prev,
-        activityState: 'QUICK_SETTINGS',
-        lastTransitionReason: 'User opened Quick Settings',
-      };
+      c = reduceIslandController(c, { type: 'OPEN_QUICK_CONTROLS' });
+      break;
     }
-
     case 'CLOSE_QUICK_SETTINGS': {
-      if (ctx.activityState !== 'QUICK_SETTINGS') return ctx;
-      return {
-        ...ctx,
-        activityState: restoreUnderlyingState(ctx),
-        lastTransitionReason: 'Closed Quick Settings',
-      };
+      c = reduceIslandController(c, { type: 'CLOSE_QUICK_CONTROLS' });
+      break;
     }
-
     case 'OPEN_LIGHTING_STUDIO': {
-      const prev =
-        ctx.activityState === 'LIGHTING_STUDIO'
-          ? ctx.previousActivityState
-          : ctx.activityState === 'HOVER'
-          ? 'IDLE'
-          : ctx.activityState;
-      return {
-        ...ctx,
-        previousActivityState: prev,
-        activityState: 'LIGHTING_STUDIO',
-        lightingStudioActive: true,
-        lastTransitionReason: 'User opened Lighting Studio',
-      };
+      c = reduceIslandController(c, { type: 'OPEN_LIGHTING_STUDIO' });
+      lightingStudioActive = true;
+      break;
     }
-
     case 'CLOSE_LIGHTING_STUDIO': {
-      if (ctx.activityState !== 'LIGHTING_STUDIO') return ctx;
-      return {
-        ...ctx,
-        lightingStudioActive: false,
-        activityState: restoreUnderlyingState({ ...ctx, lightingStudioActive: false }),
-        lastTransitionReason: 'Closed Lighting Studio',
-      };
+      c = reduceIslandController(c, { type: 'CLOSE_LIGHTING_STUDIO' });
+      lightingStudioActive = false;
+      break;
     }
-
     case 'EXPAND_MEDIA': {
       if (!ctx.hasMediaSession && ctx.activityState === 'IDLE') {
-        return {
-          ...ctx,
-          previousActivityState: 'IDLE',
-          activityState: 'QUICK_SETTINGS',
-          lastTransitionReason: 'Idle click opened Quick Settings',
-        };
+        c = reduceIslandController(c, { type: 'OPEN_QUICK_CONTROLS' });
+      } else {
+        c = reduceIslandController(c, { type: 'CLICK', targetView: 'media' });
       }
-      return {
-        ...ctx,
-        previousActivityState:
-          ctx.activityState === 'MEDIA_EXPANDED'
-            ? ctx.previousActivityState
-            : ctx.activityState,
-        activityState: 'MEDIA_EXPANDED',
-        lastTransitionReason: 'Expanded media panel',
-      };
+      break;
     }
-
     case 'COLLAPSE_MEDIA': {
-      if (ctx.activityState === 'MEDIA_EXPANDED') {
-        return {
-          ...ctx,
-          activityState: resolveBaseMediaState(
-            ctx.hasMediaSession,
-            ctx.mediaContentType,
-            ctx.secondaryActivities.length
-          ),
-          lastTransitionReason: 'Collapsed expanded media panel',
-        };
-      }
-      return {
-        ...ctx,
-        activityState: ctx.hasMediaSession ? 'MEDIA_COMPACT' : 'IDLE',
-        lastTransitionReason: 'Returned to compact/idle',
-      };
+      c = reduceIslandController(c, { type: 'COLLAPSE', suppressHoverMs: 0 });
+      break;
     }
-
     case 'NOTIFICATION_ARRIVED': {
-      // Do not interrupt active Quick Settings or Lighting Studio interaction.
-      if (ctx.activityState === 'QUICK_SETTINGS' || ctx.activityState === 'LIGHTING_STUDIO') {
-        return {
-          ...ctx,
-          hasActiveNotification: true,
-          lastTransitionReason: 'Notification queued without interrupting user panel',
-        };
-      }
-      return {
-        ...ctx,
-        hasActiveNotification: true,
-        previousActivityState:
-          ctx.activityState === 'NOTIFICATION' ? ctx.previousActivityState : ctx.activityState,
-        activityState: 'NOTIFICATION',
-        lastTransitionReason: 'Notification expanded Island',
+      const notif: IslandNotification = event.notification ?? {
+        id: 'notif-compat',
+        title: 'Notification',
+        body: '',
+        app_name: 'System',
+        severity: 'info',
+        timestamp: new Date().toISOString(),
       };
+      c = reduceIslandController(c, { type: 'PUSH_NOTIFICATION', notification: notif });
+      hasActiveNotification = true;
+      break;
     }
-
     case 'DISMISS_NOTIFICATION': {
-      const updated = { ...ctx, hasActiveNotification: false };
-      if (ctx.activityState === 'NOTIFICATION') {
-        return {
-          ...updated,
-          activityState: restoreUnderlyingState(updated),
-          lastTransitionReason: 'Notification dismissed/expired',
-        };
-      }
-      return updated;
+      c = reduceIslandController(c, { type: 'DISMISS_NOTIFICATION', id: null });
+      hasActiveNotification = false;
+      break;
     }
-
     case 'ACTIVATE_SECONDARY': {
       if (event.item.kind === 'lighting') {
         return islandStateReducer(ctx, { type: 'OPEN_LIGHTING_STUDIO' });
@@ -349,136 +302,110 @@ export function islandStateReducer(
           lastTransitionReason: 'Opened queued notification activity',
         };
       }
-      return {
-        ...ctx,
-        activityState: 'MEDIA_EXPANDED',
-        lastTransitionReason: `Activated secondary activity (${event.item.label})`,
-      };
+      c = reduceIslandController(c, { type: 'CLICK', targetView: 'media' });
+      break;
     }
-
     case 'ESCAPE': {
-      if (ctx.activityState === 'QUICK_SETTINGS') {
-        return islandStateReducer(ctx, { type: 'CLOSE_QUICK_SETTINGS' });
-      }
       if (ctx.activityState === 'LIGHTING_STUDIO') {
-        return islandStateReducer(ctx, { type: 'CLOSE_LIGHTING_STUDIO' });
+        lightingStudioActive = false;
       }
       if (ctx.activityState === 'NOTIFICATION') {
-        return islandStateReducer(ctx, { type: 'DISMISS_NOTIFICATION' });
+        hasActiveNotification = false;
       }
-      if (ctx.activityState === 'MEDIA_EXPANDED') {
-        return islandStateReducer(ctx, { type: 'COLLAPSE_MEDIA' });
-      }
-      if (ctx.activityState === 'HOVER') {
-        return islandStateReducer(ctx, { type: 'POINTER_LEAVE' });
-      }
-      return ctx;
+      c = reduceIslandController(c, { type: 'ESCAPE' });
+      break;
     }
-
     case 'SYNC_BACKEND_STATE': {
-      const secondary = buildSecondaryActivities(
+      secondary = buildSecondaryActivities(
         event.media,
         event.notificationQueueCount,
         ctx.lightingStudioActive,
         event.shelfCount ?? 0
       );
-      const nextCtx: IslandMachineContext = {
-        ...ctx,
-        mediaContentType: event.contentType,
-        hasMediaSession: event.media.has_session,
-        isMediaPlaying: event.media.is_playing,
-        hasActiveNotification: event.hasNotification,
-        secondaryActivities: secondary,
-      };
+      mediaContentType = event.contentType;
+      hasMediaSession = event.media.has_session;
+      isMediaPlaying = event.media.is_playing;
+      hasActiveNotification = event.hasNotification;
 
-      // Priority 1: Preserve active user lock cleanly (unless user hit a specific external mode switch or media died during media_expanded).
-      if (isUserLockedActivity(ctx.activityState)) {
-        if (ctx.activityState === 'MEDIA_EXPANDED' && !event.media.has_session && event.backendMode === 'compact') {
-          return {
-            ...nextCtx,
-            activityState: secondary.length > 0 ? 'MULTI_ACTIVITY' : 'IDLE',
-            lastTransitionReason: 'Media session ended; restored idle state',
-          };
-        }
-        return nextCtx;
-      }
+      const synthNotif: IslandNotification | null = event.hasNotification
+        ? {
+            id: 'notif-backend-sync',
+            title: 'Notification',
+            body: '',
+            app_name: 'System',
+            severity: 'info',
+            timestamp: new Date().toISOString(),
+          }
+        : null;
 
-      // Priority 2: Notifications take temporary precedence.
-      if (event.backendMode === 'notification' && event.hasNotification) {
-        return {
-          ...nextCtx,
-          activityState: 'NOTIFICATION',
-          lastTransitionReason: 'Backend notification active',
-        };
-      }
+      c = reduceIslandController(c, {
+        type: 'SYNC_BACKEND_STATE',
+        backendMode: event.backendMode,
+        config: { auto_activity_switching: event.autoActivitySwitching },
+        media: event.media,
+        contentType: event.contentType,
+        activeNotification: synthNotif,
+      });
 
-      // Explicit backend mode mappings from Stage / Hub controls
-      if (event.backendMode === 'media') {
-        if (ctx.activityState === 'MEDIA_COMPACT' && event.media.has_session) {
-          return {
-            ...nextCtx,
-            activityState:
-              event.contentType === 'video'
-                ? 'MOVIE_PLAYBACK'
-                : event.contentType === 'livestream'
-                ? 'LIVESTREAM'
-                : secondary.length > 0
-                ? 'MULTI_ACTIVITY'
-                : 'MEDIA_EXPANDED',
-          };
-        }
-        return {
-          ...nextCtx,
-          activityState: event.media.has_session ? 'MEDIA_EXPANDED' : 'QUICK_SETTINGS',
-          lastTransitionReason: 'Synced backend media expanded mode',
-        };
-      }
-
-      if (event.backendMode === 'expanded' || event.backendMode === 'interactive') {
-        return {
-          ...nextCtx,
-          activityState: 'QUICK_SETTINGS',
-          lastTransitionReason: 'Synced backend expanded/hub mode',
-        };
-      }
-
-      if (event.backendMode === 'system_status') {
-        return {
-          ...nextCtx,
-          activityState: 'HOVER',
-          lastTransitionReason: 'Synced system status hover/glance mode',
-        };
-      }
-
-      // Backend is Compact / idle: apply automatic activity switching if enabled.
-      if (!event.autoActivitySwitching) {
-        return {
-          ...nextCtx,
-          activityState: ctx.activityState === 'HOVER' ? 'HOVER' : 'IDLE',
-          lastTransitionReason: 'Auto activity switching disabled',
-        };
-      }
-
-      if (event.media.has_session && event.media.is_playing) {
-        const autoTarget = resolveBaseMediaState(true, event.contentType, secondary.length);
-        return {
-          ...nextCtx,
-          activityState: autoTarget,
-          lastTransitionReason: `Active ${event.contentType} session mapped to ${autoTarget}`,
-        };
-      }
-
-      if (ctx.activityState === 'HOVER') {
-        return nextCtx;
-      }
+      const primaryMedia = c.activities['media:active']?.payload as MediaActivityPayload | undefined;
+      const nextActivityState = projectActivityState(
+        c,
+        primaryMedia?.media ?? event.media,
+        event.contentType,
+        secondary.length,
+        event.autoActivitySwitching
+      );
 
       return {
-        ...nextCtx,
-        activityState: secondary.length > 0 ? 'MULTI_ACTIVITY' : 'IDLE',
-        lastTransitionReason: 'Returned to calm idle/minimal activity state',
+        ...ctx,
+        appearanceMode: c.appearanceMode,
+        previousActivityState: ctx.activityState,
+        activityState: nextActivityState,
+        mediaContentType,
+        hasMediaSession,
+        isMediaPlaying,
+        hasActiveNotification,
+        lightingStudioActive,
+        secondaryActivities: secondary,
+        lastTransitionReason: c.lastTransitionReason,
+        controller: c,
       };
     }
   }
+
+  const mediaPayload = c.activities['media:active']?.payload as MediaActivityPayload | undefined;
+  const mediaSnapshot: MediaSessionInfo = mediaPayload?.media ?? {
+    has_session: hasMediaSession,
+    is_playing: isMediaPlaying,
+    title: '',
+    artist: '',
+    album: '',
+    progress_seconds: 0,
+    duration_seconds: 0,
+  };
+  const nextActivityState = projectActivityState(
+    c,
+    mediaSnapshot,
+    mediaContentType,
+    secondary.length,
+    c.policy.autoActivitySwitching
+  );
+
+  return {
+    ...ctx,
+    appearanceMode: c.appearanceMode,
+    previousActivityState:
+      nextActivityState === ctx.activityState ? ctx.previousActivityState : ctx.activityState,
+    activityState: nextActivityState,
+    mediaContentType,
+    hasMediaSession,
+    isMediaPlaying,
+    hasActiveNotification,
+    lightingStudioActive,
+    secondaryActivities: secondary,
+    lastTransitionReason: c.lastTransitionReason,
+    controller: c,
+  };
 }
 
 /**
@@ -495,8 +422,6 @@ export function resolveVisualSilhouette(
   if (appearanceMode === 'dynamic_island') {
     return 'dynamic_island';
   }
-  // Adaptive: calm MacBook Notch silhouette in IDLE / HOVER / QUICK_SETTINGS,
-  // dynamic floating iPhone pill during active media, movies, livestreams, notifications & studio visualizer.
   if (
     activityState === 'IDLE' ||
     activityState === 'HOVER' ||

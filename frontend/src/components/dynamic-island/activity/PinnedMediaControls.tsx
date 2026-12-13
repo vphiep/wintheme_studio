@@ -90,7 +90,7 @@ export function PinMediaButton({
     void tauriClient.setMediaFullscreen(true);
   };
 
-  const item = (action: PinScope | 'unpin', label: string, active: boolean) => (
+  const item = (action: PinScope | 'unpin', label: string, active: boolean, hint?: string, detail?: string) => (
     <button
       type="button"
       key={action}
@@ -99,12 +99,17 @@ export function PinMediaButton({
         choose(action);
       }}
       onPointerDown={(e) => e.stopPropagation()}
-      className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium hover:bg-white/12 ${
+      data-pin-scope={action}
+      title={detail}
+      className={`flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium hover:bg-white/12 ${
         active ? 'bg-white/14' : ''
       }`}
     >
-      {label}
-      {active && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+      <span className="min-w-0">
+        <span className="block">{label}</span>
+        {hint && <span className="block truncate text-[9.5px] font-normal leading-snug text-white/50">{hint}</span>}
+      </span>
+      {active && <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-current" />}
     </button>
   );
 
@@ -157,16 +162,34 @@ export function PinMediaButton({
                         ...(placement === 'up'
                           ? { bottom: window.innerHeight - anchor.top + 8 }
                           : { top: anchor.bottom + 8 }),
+                        // Never cut off by the overlay window: scroll instead of hiding the last items.
+                        maxHeight: Math.max(
+                          96,
+                          placement === 'up' ? anchor.top - 14 : window.innerHeight - anchor.bottom - 14
+                        ),
+                        overflowY: 'auto',
                       }
                     : undefined
                 }
-                className={`z-[9999] w-52 rounded-xl border border-white/15 bg-black/80 p-1 text-white shadow-2xl backdrop-blur-xl`}
+                className={`z-[9999] w-56 rounded-xl border border-white/15 bg-black/80 p-1 text-white shadow-2xl backdrop-blur-xl`}
               >
                 <span className="block px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wider text-white/40">
                   {t('dynamic-island:interaction.pinGroupIsland')}
                 </span>
-                {item('activity', t('dynamic-island:interaction.pinActivity'), scope === 'activity')}
-                {item('always', t('dynamic-island:interaction.pinAlways'), scope === 'always')}
+                {item(
+                  'activity',
+                  t('dynamic-island:interaction.pinActivity'),
+                  scope === 'activity',
+                  t('dynamic-island:interaction.pinActivityShort'),
+                  t('dynamic-island:interaction.pinActivityHint')
+                )}
+                {item(
+                  'always',
+                  t('dynamic-island:interaction.pinAlways'),
+                  scope === 'always',
+                  t('dynamic-island:interaction.pinAlwaysShort'),
+                  t('dynamic-island:interaction.pinAlwaysHint')
+                )}
                 {pinnedHere && item('unpin', t('dynamic-island:interaction.unpin'), false)}
                 <span className="my-1 block h-px bg-white/12" />
                 <button

@@ -187,8 +187,8 @@ export function RadialMediaStudioView({
                 onToggleMusicViewMode();
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              title={t('media:views.radial_studio')}
-              aria-label={t('media:views.radial_studio')}
+              title={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
+              aria-label={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
               className="rounded-full bg-white/10 p-1.5 text-white/75 transition hover:bg-white/20 hover:text-white"
             >
               <LayoutTemplate className="h-3 w-3" />
@@ -348,7 +348,8 @@ export function RadialMediaStudioView({
                   onToggleMusicViewMode();
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                aria-label={t('media:controls.nextView', { name: '' })}
+                title={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
+                aria-label={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
                 className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/75 hover:bg-white/20 hover:text-white"
               >
                 <MoreVertical className="h-3 w-3" />

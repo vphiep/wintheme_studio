@@ -118,14 +118,14 @@ export function NotchAppsView({
 
   return (
     <div
-      className="flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
+      className="flex h-full min-w-0 flex-col justify-between px-2 pb-2.5 pt-3"
       onClick={(e) => {
         e.stopPropagation();
         onActivity();
       }}
     >
       {/* Header Row */}
-      <div className="flex items-center justify-between gap-2 pb-1.5">
+      <div className="flex items-center justify-between gap-2 px-2 pb-1.5">
         <div className="flex items-center gap-2">
           {adding && (
             <button
@@ -189,7 +189,7 @@ export function NotchAppsView({
 
       {/* Main Content */}
       {adding ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 px-2">
           <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px]">
             <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
             <input
@@ -222,7 +222,7 @@ export function NotchAppsView({
             </button>
           )}
 
-          <div className="grid min-h-0 flex-1 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+          <div className="grid min-h-0 w-full min-w-0 flex-1 grid-cols-2 gap-1.5 overflow-y-auto overflow-x-hidden pr-0.5">
             {loadingInstalled ? (
               <p className="col-span-2 py-4 text-center text-[11px] opacity-60">
                 {t('dynamic-island:weather.loading')}
@@ -270,12 +270,15 @@ export function NotchAppsView({
               <p className="text-[11px]">{t('dynamic-island:apps.empty')}</p>
             </div>
           ) : (
-            <div className="grid max-h-[144px] grid-cols-5 gap-2 overflow-y-auto py-0.5 pr-0.5">
+            <div
+              data-quick-apps-grid
+              className="grid max-h-[148px] w-full min-w-0 grid-cols-5 gap-2 overflow-y-auto px-2 py-2"
+            >
               {apps.map((app) => {
                 const Icon = ICON_MAP[app.iconKey] ?? AppWindow;
                 const justLaunched = launchedId === app.id;
                 return (
-                  <div key={app.id} className="group relative">
+                  <div key={app.id} data-quick-app-item className="group relative min-w-0">
                     <button
                       type="button"
                       onClick={() => handleLaunch(app)}

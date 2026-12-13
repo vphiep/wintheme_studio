@@ -55,6 +55,7 @@
     "mediaShort": "Media",
     "hubTabs": {
       "media": "Media",
+      "queue": "Queue",
       "apps": "Apps",
       "lighting": "Lighting",
       "quick": "Quick",
@@ -164,6 +165,12 @@
     "flashlight": "Flashlight",
     "flashlightOff": "Turn off screen flashlight",
     "screenshot": "Screenshot",
+    "screenshotScreen": "Capture full screen",
+    "screenshotSnipHint": "Select region or window",
+    "screenshotSnipOpened": "Snipping overlay opened",
+    "screenshotCaptured": "Saved {{dims}} · copied to clipboard",
+    "screenshotSavedOnly": "Saved {{dims}} to Screenshots",
+    "screenshotFailed": "Screenshot failed: {{error}}",
     "camera": "Camera",
     "lock": "Lock",
     "running": "running",
@@ -291,7 +298,11 @@
     "pinned": "Pinned",
     "pinActivity": "Pin island music",
     "pinAlways": "Pin, always visible",
-    "pinAlwaysDesc": "Keep the pinned player as a capsule while another activity is shown",
+    "pinAlwaysHint": "Same, and it never disappears: shrinks to a small pill over fullscreen video/apps (games still hide) and stays as a capsule beside notifications and timers.",
+    "pinActivityShort": "Never jumps to another app",
+    "pinAlwaysShort": "Stays over fullscreen apps",
+    "pinActivityHint": "The island sticks to this player: it does not jump to another app that starts playing or give way to a timer while paused.",
+    "pinAlwaysDesc": "Do not hide the music island over fullscreen video/apps (shrinks to a pill; games still hide) and keep the music capsule beside notifications and timers.",
     "pinnedUnavailable": "{{provider}} unavailable",
     "switchPin": "Pin {{app}} instead",
     "dismissTitle": "Temporary dismiss",
@@ -318,7 +329,8 @@
     "noPin": "Nothing pinned",
     "providersHint": "Recognised: Spotify and Apple Music (apps), SoundCloud and YouTube Music (browser integration). Other players are shown as Unknown.",
     "pinGroupIsland": "Island music",
-    "pinFullscreen": "Pin full screen"
+    "pinFullscreen": "Pin full screen",
+    "recenter": "Recenter"
   },
   "pageDock": {
     "title": "Page dock",
@@ -335,7 +347,7 @@
     "backToIsland": "Back to island",
     "escHint": "Esc to return to the island",
     "nothingPlaying": "Nothing is playing",
-    "keysHint": "1–6 or M switch view  ·  Space play/pause  ·  ← → seek  ·  ↑ ↓ volume  ·  L lyrics  ·  S settings  ·  V lighting  ·  T theme  ·  Esc back to island",
+    "keysHint": "1–6 or M switch view  ·  Space play/pause  ·  ← → seek  ·  ↑ ↓ volume  ·  L lyrics  ·  S settings  ·  V lighting  ·  G 3D mode  ·  T theme  ·  Esc back to island",
     "view": "Presentation",
     "prevView": "Previous view",
     "nextView": "Next view",
@@ -361,7 +373,16 @@
     "lightingOffShort": "Off",
     "lightingSoftShort": "Soft",
     "lightingVividShort": "Vivid",
-    "lightingFooter": "Mode, colours and reactivity come from your Lighting Studio settings.",
+    "vizModeRow": "Dedicated 3D visualizer",
+    "vizModeHint": "4-edge screen perimeter shaders or full 3D stage (G)",
+    "vizModes": {
+      "edge_plasma": "4-Edge Aura",
+      "edge_spectrum": "4-Edge Bars",
+      "edge_particles": "4-Edge Sparks",
+      "stage_vortex": "3D Vortex",
+      "studio_sync": "Island Studio"
+    },
+    "lightingFooter": "4-edge modes frame all four borders of your display; Island Studio uses your Lighting Studio preset.",
     "lightingUnavailable": "Lighting Studio settings are not available."
   },
   "smart": {
@@ -382,7 +403,7 @@
     "revealTopEdge": "Reveal at the top edge",
     "revealTopEdgeDesc": "In fullscreen video, rest the pointer on the top edge to show the compact island. Never in games.",
     "positioningTitle": "Positioning",
-    "positioningDesc": "Order tried on a collision: center, compact, left, right, then auto-hide.",
+    "positioningDesc": "Order tried on a collision: centre, compact, left, right. A normal window never hides the island (it compacts at most); it only hides with the \"Auto-hide\" fallback or for fullscreen apps.",
     "collisionFallback": "When the island collides",
     "fb_reposition": "Compact, then move left/right",
     "fb_compact": "Compact only",
@@ -462,7 +483,13 @@
       "clear": "Clear Top Edge",
       "collision": "Toolbar Collision",
       "fullscreen": "Fullscreen Video"
-    }
+    },
+    "recenter": "Recenter",
+    "recenterHint": "Move the island back to the centre now and keep it there for the app in front. Smart Island takes over again when you switch apps.",
+    "reason_manual_center": "Recentered by you",
+    "magneticTitle": "Live Position & Magnetic Recenter",
+    "magneticDesc": "Shows where your desktop island currently sits. Click Recenter to snap it smoothly back to the top center.",
+    "recenteredToast": "Centered ✓"
   },
   "themes": {
     "title": "Whole-Island Theme",

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUpRight, Bell, Eye, EyeOff, Minimize2, Palette, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Bell, Eye, EyeOff, Layers, LocateFixed, Minimize2, Palette, Sparkles } from 'lucide-react';
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import {
   StudioBadge,
@@ -10,6 +10,7 @@ import {
   StudioSection,
 } from '../components/studio/StudioPrimitives';
 import { useI18n } from '../localization';
+import { tauriClient } from '../services/tauriClient';
 import { useAppStore } from '../stores/useAppStore';
 import type { NavSection } from '../types/settings';
 
@@ -47,6 +48,7 @@ export function HomePage() {
   const [previewQuickSettingsNonce, setPreviewQuickSettingsNonce] = useState(0);
   const [previewEntranceNonce, setPreviewEntranceNonce] = useState(0);
   const [previewSmartCompact, setPreviewSmartCompact] = useState(false);
+  const [previewMultiActivity, setPreviewMultiActivity] = useState(false);
 
   if (!islandState || !workspace) return null;
 
@@ -80,6 +82,17 @@ export function HomePage() {
         description={t('studio:home.subtitle')}
         actions={
           <>
+            {runtimeActive && (
+              <StudioButton
+                variant="secondary"
+                data-home-recenter
+                title={t('dynamic-island:smart.recenterHint')}
+                onClick={() => void tauriClient.recenterSmartIsland()}
+              >
+                <LocateFixed className="h-3.5 w-3.5 text-sky-300" />
+                {t('dynamic-island:smart.recenter')}
+              </StudioButton>
+            )}
             <StudioButton
               variant="secondary"
               onClick={() =>
@@ -257,9 +270,16 @@ export function HomePage() {
               lighting={workspace.lighting}
               accentHex={appearance?.accent_color ?? '#38BDF8'}
               darkMode={(appearance?.app_mode ?? 'dark') === 'dark'}
-              mode={previewNotification ? 'notification' : islandState.mode}
+              mode={
+                previewNotification
+                  ? 'notification'
+                  : previewMultiActivity
+                  ? 'compact'
+                  : islandState.mode
+              }
               notificationOverride={previewNotification}
               smartCompact={previewSmartCompact}
+              multiActivity={previewMultiActivity}
               openQuickSettingsNonce={previewQuickSettingsNonce}
               entranceReplay={
                 previewEntranceNonce > 0 ? { nonce: previewEntranceNonce } : undefined
@@ -287,10 +307,11 @@ export function HomePage() {
                       onClick={() => {
                         setPreviewNotification(null);
                         setPreviewSmartCompact(false);
+                        setPreviewMultiActivity(false);
                         void setIslandMode(modeId);
                       }}
                       className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
-                        !previewNotification && islandState.mode === modeId
+                        !previewNotification && !previewMultiActivity && islandState.mode === modeId
                           ? 'border-white bg-white text-[#090909]'
                           : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
                       }`}
@@ -319,6 +340,15 @@ export function HomePage() {
                   >
                     <Bell className="h-3 w-3" />
                     {t('studio:home.triggerNotif')}
+                  </StudioButton>
+                  <StudioButton
+                    size="sm"
+                    variant={previewMultiActivity ? 'primary' : 'secondary'}
+                    title={t('studio:home.multiActivityHint')}
+                    onClick={() => setPreviewMultiActivity((v) => !v)}
+                  >
+                    <Layers className="h-3 w-3" />
+                    {t('studio:home.multiActivity')}
                   </StudioButton>
                   <StudioButton
                     size="sm"

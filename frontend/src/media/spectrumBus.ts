@@ -21,7 +21,46 @@ const listeners = new Set<SpectrumListener>();
 let latestFrame: AudioSpectrumFrame | undefined;
 let unlistenPromise: Promise<UnlistenFn> | null = null;
 
+/**
+ * Browser dev server only (no Tauri backend): a synthetic 120 BPM beat so visualizers can be
+ * designed and checked in a normal browser. Never runs inside the app.
+ */
+let synthTimer: number | null = null;
+function startDevSynth() {
+  const dev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
+  if (synthTimer !== null || !dev || isTauriRuntime()) return;
+  const t0 = performance.now();
+  synthTimer = window.setInterval(() => {
+    const t = (performance.now() - t0) / 1000;
+    const kick = Math.exp(-((t * 2) % 1) * 7);
+    const hat = Math.exp(-((t * 4 + 0.5) % 1) * 14);
+    const swell = 0.5 + 0.5 * Math.sin(t * 0.37);
+    const spectrum = Array.from({ length: 24 }, (_, i) => {
+      const x = i / 23;
+      const wobble = 0.5 + 0.5 * Math.sin(t * 1.3 + i * 0.6) * Math.sin(t * 0.41 + i * 1.7);
+      return Math.min(1, (1 - x) * 0.6 * kick + 0.28 * wobble * (0.5 + swell * 0.5) + x * 0.32 * hat);
+    });
+    const frame: AudioSpectrumFrame = {
+      playing: true,
+      amplitude: 0.3 + 0.4 * kick,
+      peak: 0.85,
+      sub_bass: kick * 0.9,
+      bass: 0.25 + 0.65 * kick,
+      mid: 0.35 + 0.25 * swell,
+      high_mid: 0.3,
+      treble: 0.2 + 0.5 * hat,
+      beat: kick > 0.6 ? kick : 0,
+      transient: hat * 0.6,
+      energy: 0.5,
+      spectrum,
+    };
+    latestFrame = frame;
+    listeners.forEach((fn) => fn(frame));
+  }, 33);
+}
+
 function ensureListening() {
+  startDevSynth();
   if (unlistenPromise || !isTauriRuntime()) return;
   unlistenPromise = listen<AudioSpectrumFrame>('audio:spectrum', (ev) => {
     latestFrame = ev.payload;
@@ -30,6 +69,10 @@ function ensureListening() {
 }
 
 function stopListeningIfIdle() {
+  if (listeners.size === 0 && synthTimer !== null) {
+    window.clearInterval(synthTimer);
+    synthTimer = null;
+  }
   if (listeners.size > 0 || !unlistenPromise) return;
   const pending = unlistenPromise;
   unlistenPromise = null;
@@ -55,15 +98,26 @@ function isSilent(frame: AudioSpectrumFrame | undefined) {
 
 /**
  * React-friendly spectrum, throttled to `maxHz` (default 20) and frozen while the document is
- * hidden. Consecutive silent frames are collapsed into a single update.
+ * hidden or `enabled` is false. Consecutive silent frames are collapsed into a single update.
  */
-export function useThrottledSpectrum(maxHz = 20): AudioSpectrumFrame | undefined {
-  const [frame, setFrame] = useState<AudioSpectrumFrame | undefined>(() => latestFrame);
+export function useThrottledSpectrum(
+  maxHz = 20,
+  enabled = true
+): AudioSpectrumFrame | undefined {
+  const [frame, setFrame] = useState<AudioSpectrumFrame | undefined>(() =>
+    enabled ? latestFrame : undefined
+  );
   const lastCommitRef = useRef(0);
   const timerRef = useRef<number | null>(null);
-  const committedRef = useRef<AudioSpectrumFrame | undefined>(latestFrame);
+  const committedRef = useRef<AudioSpectrumFrame | undefined>(enabled ? latestFrame : undefined);
 
   useEffect(() => {
+    if (!enabled) {
+      committedRef.current = undefined;
+      setFrame(undefined);
+      return;
+    }
+
     const interval = 1000 / Math.max(1, maxHz);
 
     const commit = () => {
@@ -97,7 +151,7 @@ export function useThrottledSpectrum(maxHz = 20): AudioSpectrumFrame | undefined
         timerRef.current = null;
       }
     };
-  }, [maxHz]);
+  }, [maxHz, enabled]);
 
   return frame;
 }
