@@ -771,13 +771,57 @@ export interface AudioOutputDevice {
   is_default: boolean;
 }
 
+export interface AudioMixerSession {
+  session_id: string;
+  pid: number;
+  name: string;
+  exe_path: string | null;
+  icon_uri: string | null;
+  is_system_sounds: boolean;
+  volume_percent: number;
+  muted: boolean;
+  active: boolean;
+}
+
+export interface WifiNetworkInfo {
+  ssid: string;
+  signal_percent: number;
+  secured: boolean;
+  auth_label: string;
+  connected: boolean;
+  has_profile: boolean;
+  profile_name: string;
+}
+
+export interface WifiNetworksResponse {
+  wifi_on: boolean | null;
+  connected_ssid: string | null;
+  networks: WifiNetworkInfo[];
+}
+
+export interface BluetoothDeviceInfo {
+  id: string;
+  address: string;
+  name: string;
+  category: 'audio' | 'peripheral' | 'phone' | 'computer' | 'imaging' | 'other' | string;
+  connected: boolean;
+  paired: boolean;
+}
+
+export interface BluetoothDevicesResponse {
+  bluetooth_on: boolean | null;
+  devices: BluetoothDeviceInfo[];
+}
+
 export interface QuickControlsSnapshot {
   volume_percent: number;
   muted: boolean;
   mic_muted: boolean;
+  mic_volume_percent: number;
   brightness_percent: number;
   brightness_supported: boolean;
   output_devices: AudioOutputDevice[];
+  input_devices: AudioOutputDevice[];
   bluetooth_on: boolean | null;
   wifi_on: boolean | null;
   airplane_mode: boolean;
@@ -802,4 +846,47 @@ export interface PackageIdentityDiagnostics {
   notificationListenerSupported: boolean;
   listenerState: string;
   actionableHint: string | null;
+}
+
+export interface RoundedHitRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+
+export interface DynamicWindowDiagnostics {
+  state: 'hidden' | 'idle' | 'hover' | 'expanded' | 'closing';
+  nativeVisible: boolean;
+  notchMode: boolean;
+  hwndBoundsPhysical: [number, number, number, number] | null;
+  hwndSizeLogical: [number, number, number] | null;
+  windowRegion: {
+    kind: string;
+    box_physical: [number, number, number, number] | null;
+  };
+  exStyleFlags: {
+    layered: boolean;
+    transparent: boolean;
+    topmost: boolean;
+    toolwindow: boolean;
+    noactivate: boolean;
+    raw_ex_style: number;
+  };
+  hitTestResult: 'hidden' | 'closing' | 'interactive' | 'pass_through';
+  passThrough: boolean;
+  cursorPhysical: [number, number] | null;
+  cursorLogical: [number, number] | null;
+  interactiveRects: RoundedHitRect[];
+  animatingGeometry: boolean;
+  monitorIndex: number;
+  recentTransitions: Array<{
+    timestampMs: number;
+    state: string;
+    reason: string;
+    rectPhysical: [number, number, number, number] | null;
+    scale: number;
+    passThrough: boolean;
+  }>;
 }

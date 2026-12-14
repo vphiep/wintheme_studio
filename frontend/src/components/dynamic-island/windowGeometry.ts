@@ -1,0 +1,169 @@
+import type { DynamicIslandMode, RoundedHitRect } from '../../types/liquidGlass';
+
+/** Side padding (CSS DIP) matching `OVERLAY_PAD_X` in `dynamic_window_manager.rs`. */
+export const OVERLAY_SIDE_PAD = 24;
+/** Bottom shadow & spring-overshoot padding (CSS DIP) matching `OVERLAY_PAD_BOTTOM`. */
+export const OVERLAY_BOTTOM_PAD = 26;
+/** Gap between the island and side accessory pills. */
+export const ACCESSORY_GAP = 10;
+/** Extra halo reserved around an accessory pill for its glass shadow. */
+export const ACCESSORY_SHADOW = 8;
+
+export type IslandWindowStateHint = 'idle' | 'hover' | 'expanded' | 'closing';
+
+export interface StableLayoutInputs {
+  dimsWidth: number;
+  dimsHeight: number;
+  compactHoverWidth: number;
+  effectiveMode: DynamicIslandMode;
+  hovered: boolean;
+  hoverExpandedVisual: boolean;
+  smartCompactActive: boolean;
+  inLightingStudio: boolean;
+  showMusicSideHuds: boolean;
+  musicSideHudExtra: number;
+  silhouette: 'dynamic_island' | 'notch';
+  dismissVisible: boolean;
+  accessoryOffset: number;
+  capsuleHeight: number;
+  pillsAllowed: boolean;
+  pillRailWidth: number;
+}
+
+/**
+ * Computes the logical content footprint passed to `DynamicWindowManager`.
+ * Unlike the previous fixed padding design, Idle compact state neither permanently reserves
+ * `compactHoverWidth` nor reserves hidden left dismiss space.
+ */
+export function computeStableLayoutBounds(input: StableLayoutInputs): {
+  width: number;
+  height: number;
+} {
+  const sideHudExtra = input.showMusicSideHuds ? input.musicSideHudExtra : 0;
+  const notchEarExtra = input.silhouette === 'notch' ? 36 : 0;
+  const leftRail = input.dismissVisible
+    ? input.accessoryOffset + input.capsuleHeight + ACCESSORY_SHADOW
+    : 0;
+  const rightRail =
+    input.pillsAllowed && input.pillRailWidth > 0
+      ? input.accessoryOffset + input.pillRailWidth + ACCESSORY_SHADOW
+      : 0;
+  const sideReserve = Math.max(0, Math.max(leftRail, rightRail) - OVERLAY_SIDE_PAD);
+
+  const hoverActive =
+    input.effectiveMode === 'compact' &&
+    !input.smartCompactActive &&
+    !input.inLightingStudio &&
+    (input.hovered || input.hoverExpandedVisual);
+
+  const stableBodyW = hoverActive
+    ? Math.max(input.dimsWidth, input.compactHoverWidth)
+    : input.dimsWidth;
+
+  return {
+    width: stableBodyW + sideHudExtra + notchEarExtra + 2 * sideReserve,
+    height: input.dimsHeight,
+  };
+}
+
+export function computeIslandWindowStateHint(params: {
+  closing: boolean;
+  quickSettingsOpen: boolean;
+  expandedMode: boolean;
+  hovered: boolean;
+  hoverExpandedVisual: boolean;
+}): IslandWindowStateHint {
+  if (params.closing) return 'closing';
+  if (params.quickSettingsOpen || params.expandedMode) return 'expanded';
+  if (params.hovered || params.hoverExpandedVisual) return 'hover';
+  return 'idle';
+}
+
+/**
+ * Determines whether the top `IslandPageDock` bar should be mounted and add `TOP_DOCK_HEIGHT`.
+ * On `iPhone Dynamic Island` (`dynamic_island`), dock page items only show while the user is
+ * actively interacting (hovered, pressed, focused, popover open, or dragging files) and hide
+ * cleanly on mouse leave. Also never renders inside `smartCompactActive` pills.
+ */
+export function shouldShowPageDock(params: {
+  pageDockEnabled: boolean;
+  islandOpenMode: boolean;
+  inLightingStudio: boolean;
+  isCompactMediaPill: boolean;
+  smartCompactActive: boolean;
+  isOverlayShowing: boolean;
+  silhouette: 'dynamic_island' | 'notch';
+  islandInteracting: boolean;
+  openByDefault: boolean;
+}): boolean {
+  if (
+    !params.pageDockEnabled ||
+    !params.islandOpenMode ||
+    params.inLightingStudio ||
+    params.isCompactMediaPill ||
+    params.smartCompactActive ||
+    !params.isOverlayShowing
+  ) {
+    return false;
+  }
+  if (params.silhouette === 'dynamic_island') {
+    return params.islandInteracting;
+  }
+  return params.openByDefault || params.islandInteracting;
+}
+
+/**
+ * Samples live DOM bounding boxes for every interactive element and attaches its rounded corner
+ * radius so `DynamicWindowManager` can perform exact rounded-rect Win32 hit-testing without
+ * trapping clicks in outer shadows, top offsets, or corner triangles.
+ */
+export function measureInteractiveHitShapes(
+  elements: Iterable<Element>,
+  islandAnchor: Element | null,
+  anchorRadius: number,
+  popoverDefaultRadius = 20
+): { regions: RoundedHitRect[]; popoverHeight: number | null; signature: string } {
+  const regions: RoundedHitRect[] = [];
+  let popoverHeight: number | null = null;
+  const parts: string[] = [];
+
+  for (const el of elements) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+
+    const isPopover = el.hasAttribute('data-island-popover');
+    if (isPopover) {
+      popoverHeight = rect.height;
+    }
+
+    let radius = 16;
+    if (el === islandAnchor || el.hasAttribute('data-island-anchor')) {
+      radius = anchorRadius;
+    } else if (isPopover) {
+      radius = popoverDefaultRadius;
+    } else if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const parsed = Number.parseFloat(window.getComputedStyle(el).borderTopLeftRadius);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        radius = parsed;
+      } else {
+        radius = Math.min(rect.width, rect.height) / 2;
+      }
+    }
+
+    const r: RoundedHitRect = {
+      x: Math.round(rect.left * 10) / 10,
+      y: Math.round(rect.top * 10) / 10,
+      width: Math.round(rect.width * 10) / 10,
+      height: Math.round(rect.height * 10) / 10,
+      radius: Math.round(Math.min(radius, rect.width / 2, rect.height / 2) * 10) / 10,
+    };
+    regions.push(r);
+    parts.push(`${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)},${Math.round(r.radius)}`);
+  }
+
+  return {
+    regions,
+    popoverHeight,
+    signature: `${parts.join(';')}|${popoverHeight !== null ? Math.round(popoverHeight) : ''}`,
+  };
+}

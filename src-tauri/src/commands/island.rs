@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use crate::errors::{AppError, AppResult};
 use crate::events::emit_workspace_updated;
@@ -250,23 +250,39 @@ pub async fn list_display_bounds() -> AppResult<Vec<DisplayBounds>> {
 
 #[tauri::command]
 pub async fn set_island_input_focus(app: AppHandle, active: bool) -> AppResult<()> {
-    #[cfg(target_os = "windows")]
-    if let Some(window) =
-        app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
-    {
-        if let Ok(hwnd) = window.hwnd() {
-            crate::platform::win32::Win32Platform::set_overlay_input_focus(
-                hwnd.0 as isize,
-                active,
-            );
-        }
-        if active {
-            let _ = window.set_focus();
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    let _ = (app, active);
-    Ok(())
+    crate::windows::dynamic_window_manager::DynamicWindowManager::set_input_focus(&app, active)
+}
+
+#[tauri::command]
+pub async fn set_island_hit_regions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    state_hint: String,
+    notch: bool,
+    animating: bool,
+    popover_height: Option<f64>,
+    regions: Vec<crate::windows::dynamic_window_manager::RoundedHitRect>,
+) -> AppResult<()> {
+    let snap = state.island.snapshot()?;
+    crate::windows::dynamic_window_manager::DynamicWindowManager::update_hit_regions(
+        &app,
+        &snap.config,
+        snap.mode,
+        &state_hint,
+        notch,
+        animating,
+        popover_height,
+        regions,
+    )
+}
+
+#[tauri::command]
+pub async fn get_island_window_diagnostics(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<crate::windows::dynamic_window_manager::DynamicWindowDiagnostics> {
+    let snap = state.island.snapshot()?;
+    Ok(crate::windows::dynamic_window_manager::DynamicWindowManager::diagnostics(&app, &snap.config))
 }
 
 /// Opens (or reveals in Explorer) a file dropped on the island's file shelf.

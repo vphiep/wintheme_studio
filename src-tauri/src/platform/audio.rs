@@ -9,9 +9,11 @@ pub struct AudioPlatform;
 
 impl AudioPlatform {
     #[cfg(target_os = "windows")]
-    pub fn get_master_audio() -> AppResult<(u8, bool)> {
+    fn get_endpoint_audio(
+        flow: windows::Win32::Media::Audio::EDataFlow,
+    ) -> AppResult<(u8, bool)> {
         use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-        use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::Media::Audio::{eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
         use windows::Win32::System::Com::{
             CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
         };
@@ -24,7 +26,7 @@ impl AudioPlatform {
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                         .map_err(|e| AppError::WindowsApi(format!("Audio enumerator failed: {e}")))?;
                 let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .GetDefaultAudioEndpoint(flow, eConsole)
                     .map_err(|e| AppError::WindowsApi(format!("Default audio endpoint failed: {e}")))?;
                 let vol: IAudioEndpointVolume = device
                     .Activate(CLSCTX_ALL, None)
@@ -45,15 +47,13 @@ impl AudioPlatform {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    pub fn get_master_audio() -> AppResult<(u8, bool)> {
-        Ok((64, false))
-    }
-
     #[cfg(target_os = "windows")]
-    pub fn set_master_volume(percent: u8) -> AppResult<u8> {
+    fn set_endpoint_volume(
+        flow: windows::Win32::Media::Audio::EDataFlow,
+        percent: u8,
+    ) -> AppResult<u8> {
         use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-        use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+        use windows::Win32::Media::Audio::{eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
         use windows::Win32::System::Com::{
             CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
         };
@@ -69,7 +69,7 @@ impl AudioPlatform {
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                         .map_err(|e| AppError::WindowsApi(format!("Audio enumerator failed: {e}")))?;
                 let device = enumerator
-                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .GetDefaultAudioEndpoint(flow, eConsole)
                     .map_err(|e| AppError::WindowsApi(format!("Default audio endpoint failed: {e}")))?;
                 let vol: IAudioEndpointVolume = device
                     .Activate(CLSCTX_ALL, None)
@@ -85,8 +85,45 @@ impl AudioPlatform {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    pub fn get_master_audio() -> AppResult<(u8, bool)> {
+        Self::get_endpoint_audio(windows::Win32::Media::Audio::eRender)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn get_master_audio() -> AppResult<(u8, bool)> {
+        Ok((64, false))
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn set_master_volume(percent: u8) -> AppResult<u8> {
+        Self::set_endpoint_volume(windows::Win32::Media::Audio::eRender, percent)
+    }
+
     #[cfg(not(target_os = "windows"))]
     pub fn set_master_volume(percent: u8) -> AppResult<u8> {
+        Ok(percent.min(100))
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn get_mic_volume() -> Option<u8> {
+        Self::get_endpoint_audio(windows::Win32::Media::Audio::eCapture)
+            .ok()
+            .map(|(vol, _)| vol)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn get_mic_volume() -> Option<u8> {
+        Some(100)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn set_mic_volume(percent: u8) -> AppResult<u8> {
+        Self::set_endpoint_volume(windows::Win32::Media::Audio::eCapture, percent)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn set_mic_volume(percent: u8) -> AppResult<u8> {
         Ok(percent.min(100))
     }
 

@@ -7,7 +7,10 @@ import type {
   ThemeMode,
 } from '../types/settings';
 import type {
+  AudioMixerSession,
+  BluetoothDevicesResponse,
   BrowserMediaContext,
+  WifiNetworksResponse,
   DisplayBounds,
   DynamicIslandConfig,
   DynamicIslandMode,
@@ -28,6 +31,8 @@ import type {
   QuickControlsSnapshot,
   QueueInsertTarget,
   QueueSection,
+  RoundedHitRect,
+  DynamicWindowDiagnostics,
   ScreenTimeReport,
   SmartIslandStatus,
   SpotifyAuthStatus,
@@ -489,6 +494,17 @@ export const tauriClient = {
   setIslandLayoutBounds: (width: number, height: number) =>
     call<void>('set_island_layout_bounds', { width, height }, () => undefined),
 
+  setIslandHitRegions: (payload: {
+    stateHint: 'idle' | 'hover' | 'expanded' | 'closing';
+    notch: boolean;
+    animating: boolean;
+    popoverHeight: number | null;
+    regions: RoundedHitRect[];
+  }) => call<void>('set_island_hit_regions', payload, () => undefined),
+
+  getIslandWindowDiagnostics: () =>
+    call<DynamicWindowDiagnostics | null>('get_island_window_diagnostics', undefined, () => null),
+
   revealIslandWindow: () =>
     call<void>('reveal_island_window', undefined, () => undefined),
 
@@ -760,10 +776,14 @@ export const tauriClient = {
       volume_percent: previewIslandState.telemetry.volume_percent,
       muted: previewIslandState.telemetry.muted,
       mic_muted: !previewIslandState.telemetry.mic_active,
+      mic_volume_percent: 100,
       brightness_percent: previewIslandState.telemetry.brightness_percent ?? 80,
       brightness_supported: previewIslandState.telemetry.brightness_supported ?? true,
       output_devices: [
         { id: 'default', name: 'Speakers (Realtek Audio)', is_default: true },
+      ],
+      input_devices: [
+        { id: 'default-mic', name: 'Microphone Array', is_default: true },
       ],
       bluetooth_on: null,
       wifi_on: null,
@@ -776,6 +796,46 @@ export const tauriClient = {
 
   setDefaultAudioOutputDevice: (deviceId: string) =>
     call<void>('set_default_audio_output_device', { deviceId }, () => undefined),
+
+  setDefaultAudioInputDevice: (deviceId: string) =>
+    call<void>('set_default_audio_input_device', { deviceId }, () => undefined),
+
+  setMicVolume: (percent: number) =>
+    call<number>('set_mic_volume', { percent }, () => percent),
+
+  getAudioMixerSessions: () =>
+    call<AudioMixerSession[]>('get_audio_mixer_sessions', undefined, () => []),
+
+  setAudioSessionVolume: (payload: {
+    sessionId: string;
+    volumePercent?: number;
+    muted?: boolean;
+  }) => call<void>('set_audio_session_volume', payload, () => undefined),
+
+  listWifiNetworks: (triggerScan = false) =>
+    call<WifiNetworksResponse>('list_wifi_networks', { triggerScan }, () => ({
+      wifi_on: true,
+      connected_ssid: null,
+      networks: [],
+    })),
+
+  connectWifiNetwork: (payload: {
+    ssid: string;
+    password?: string;
+    authLabel?: string;
+  }) => call<void>('connect_wifi_network', payload, () => undefined),
+
+  disconnectWifiNetwork: () =>
+    call<void>('disconnect_wifi_network', undefined, () => undefined),
+
+  listBluetoothDevices: (scan = false) =>
+    call<BluetoothDevicesResponse>('list_bluetooth_devices', { scan }, () => ({
+      bluetooth_on: true,
+      devices: [],
+    })),
+
+  connectBluetoothDevice: (address: string, connect: boolean) =>
+    call<boolean>('connect_bluetooth_device', { address, connect }, () => connect),
 
   toggleBluetoothRadio: () => call<boolean | null>('toggle_bluetooth_radio', undefined, () => null),
 

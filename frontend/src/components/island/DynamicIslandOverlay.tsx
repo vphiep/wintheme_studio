@@ -227,8 +227,8 @@ export function DynamicIslandOverlay() {
       commit(Math.max(rw, cur.w), Math.max(rh, cur.h));
     }
 
-    // Delay shrinking the OS window until Framer Motion's spring animation settles (~380 ms),
-    // preventing mid-animation clipping and 1-frame SetWindowPos resize/reposition jumps.
+    // Delay shrinking the OS window until Framer Motion's spring animation settles (~260 ms),
+    // preventing mid-animation clipping while hit-test shapes shrink immediately on collapse.
     if (shrinksW || shrinksH) {
       if (shrinkBoundsTimerRef.current !== null) {
         window.clearTimeout(shrinkBoundsTimerRef.current);
@@ -237,7 +237,7 @@ export function DynamicIslandOverlay() {
         shrinkBoundsTimerRef.current = null;
         const target = targetBoundsRef.current;
         commit(target.w, target.h);
-      }, 380);
+      }, 260);
     }
   }, []);
 
@@ -573,7 +573,7 @@ export function DynamicIslandOverlay() {
                 ? { duration: 0.08, ease: 'linear' }
                 : { type: 'spring', stiffness: 320, damping: 28, mass: 0.9 }
             }
-            className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[40px] pb-[36px]"
+            className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[24px] pb-[26px]"
           >
             <motion.div className="pointer-events-none" animate={smartMotion} initial={false}>
               <DynamicIsland

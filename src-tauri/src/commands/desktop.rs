@@ -375,6 +375,141 @@ pub async fn set_default_audio_output_device(device_id: String) -> AppResult<()>
 }
 
 #[tauri::command]
+pub async fn set_default_audio_input_device(device_id: String) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::quick_controls::set_default_audio_input_device(&device_id)
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Mic switch task failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
+pub async fn set_mic_volume(percent: u8) -> AppResult<u8> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::audio::AudioPlatform::set_mic_volume(percent)
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Mic volume task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn get_audio_mixer_sessions(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<crate::platform::quick_controls::AudioMixerSession>> {
+    let mut sessions = tauri::async_runtime::spawn_blocking(
+        crate::platform::quick_controls::get_audio_mixer_sessions,
+    )
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Mixer query failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)?;
+
+    let targets: Vec<String> = sessions
+        .iter()
+        .filter_map(|s| s.exe_path.clone())
+        .collect();
+    if !targets.is_empty() {
+        let resolved = state.app_identity.resolve_targets(&targets);
+        for session in &mut sessions {
+            if let Some(exe) = session.exe_path.as_deref() {
+                if let Some(info) = resolved
+                    .iter()
+                    .find(|app| app.executable_path.as_deref() == Some(exe))
+                {
+                    if session.name.eq_ignore_ascii_case(
+                        std::path::Path::new(exe)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(""),
+                    ) && !info.name.is_empty()
+                    {
+                        session.name = info.name.clone();
+                    }
+                    session.icon_uri = info.icon.as_ref().map(|ic| ic.uri.clone());
+                }
+            }
+        }
+    }
+    Ok(sessions)
+}
+
+#[tauri::command]
+pub async fn set_audio_session_volume(
+    session_id: String,
+    volume_percent: Option<u8>,
+    muted: Option<bool>,
+) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::quick_controls::set_audio_session_volume(&session_id, volume_percent, muted)
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Session volume task failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
+pub async fn list_wifi_networks(
+    trigger_scan: Option<bool>,
+) -> AppResult<crate::platform::quick_controls::WifiNetworksResponse> {
+    let scan = trigger_scan.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::quick_controls::list_wifi_networks(scan)
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Wi-Fi list failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
+pub async fn connect_wifi_network(
+    ssid: String,
+    password: Option<String>,
+    auth_label: Option<String>,
+) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::quick_controls::connect_wifi_network(
+            &ssid,
+            password.as_deref(),
+            auth_label.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Wi-Fi connect failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
+pub async fn disconnect_wifi_network() -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(crate::platform::quick_controls::disconnect_wifi_network)
+        .await
+        .map_err(|e| crate::errors::AppError::Internal(format!("Wi-Fi disconnect failed: {e}")))?
+        .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
+pub async fn list_bluetooth_devices(
+    scan: Option<bool>,
+) -> AppResult<crate::platform::quick_controls::BluetoothDevicesResponse> {
+    let inquiry = scan.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::quick_controls::list_bluetooth_devices(inquiry)
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Bluetooth list failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
+pub async fn connect_bluetooth_device(address: String, connect: bool) -> AppResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::quick_controls::connect_bluetooth_device(&address, connect)
+    })
+    .await
+    .map_err(|e| crate::errors::AppError::Internal(format!("Bluetooth connect failed: {e}")))?
+    .map_err(crate::errors::AppError::WindowsApi)
+}
+
+#[tauri::command]
 pub async fn toggle_bluetooth_radio() -> AppResult<Option<bool>> {
     tauri::async_runtime::spawn_blocking(crate::platform::quick_controls::toggle_bluetooth)
         .await

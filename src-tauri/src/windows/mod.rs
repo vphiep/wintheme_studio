@@ -1,3 +1,4 @@
+pub mod dynamic_window_manager;
 pub mod hotkey_manager;
 pub mod island_window;
 pub mod lifecycle;

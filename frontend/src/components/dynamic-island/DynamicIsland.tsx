@@ -74,12 +74,13 @@ import { isQueueSupportedPath } from '../../media/queueHelpers';
 import { useNextUpTrack, useQueueStore } from '../../stores/useQueueStore';
 import { UpNextHoverChip } from '../queue/UpNextHoverChip';
 
-/** Gap between the island (or its notch ears) and the accessories on either side. */
-const ACCESSORY_GAP = 10;
-/** Room for an accessory's glass shadow. */
-const ACCESSORY_SHADOW = 8;
-/** Side padding the overlay window already has around the island (`px-[40px]`, island_window.rs). */
-const OVERLAY_SIDE_PAD = 40;
+import {
+  ACCESSORY_GAP,
+  computeIslandWindowStateHint,
+  computeStableLayoutBounds,
+  measureInteractiveHitShapes,
+  shouldShowPageDock,
+} from './windowGeometry';
 import { useNotchTimers } from './notch/notchStores';
 import { IslandPageDock, normalizePageDock, TOP_DOCK_HEIGHT } from './notch/IslandPageDock';
 import type { IslandVisibilityState } from './visibility/IslandVisibilityController';
@@ -291,6 +292,11 @@ function DynamicIslandView({
   onSmartFootprintChange,
 }: DynamicIslandProps) {
   const { reducedMotion } = useMotionEngine();
+  const [entranceStage, setEntranceStage] = useState<EntranceStage>('COMPLETE');
+  const handleGlassEntranceStage = (stage: EntranceStage) => {
+    setEntranceStage(stage);
+    onEntranceStage?.(stage);
+  };
   const { formatTime, locale, t } = useI18n();
   const { classification, setClassificationOverride } = useMediaClassification(state.media);
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
@@ -756,8 +762,19 @@ function DynamicIslandView({
     state.media.has_session &&
     classification.type === 'music' &&
     musicViewMode === 'compact_pill';
-  const topDockActive =
-    pageDock.enabled && islandOpenMode && !inLightingStudio && !isCompactMediaPill;
+  const islandInteracting =
+    hovered || pressed || quickSettingsOpen || focusWithin || fileDragActive;
+  const topDockActive = shouldShowPageDock({
+    pageDockEnabled: pageDock.enabled,
+    islandOpenMode,
+    inLightingStudio,
+    isCompactMediaPill,
+    smartCompactActive,
+    isOverlayShowing,
+    silhouette,
+    islandInteracting,
+    openByDefault: pageDock.open_by_default,
+  });
   const topDockExtra = topDockActive ? TOP_DOCK_HEIGHT : 0;
 
   const { natural: naturalDims, resting: restingDims, compactHoverWidth } = useMemo(() => {
@@ -936,7 +953,6 @@ function DynamicIslandView({
   const accessoryRowH = Math.min(dims.height, 52);
   const accessoryCenterY = accessoryRowH / 2;
   const capsuleH = Math.min(36, Math.max(30, accessoryRowH - 8));
-  const dismissEnabled = Boolean(onTemporaryDismiss) && dismissSettings?.enabled !== false;
   const pillRailRef = useRef<HTMLDivElement | null>(null);
   const [pillRailW, setPillRailW] = useState(0);
   const pillsVisibleRef = useRef(showSecondaryPills || showRecenterBeacon);
@@ -953,38 +969,44 @@ function DynamicIslandView({
     return () => ro.disconnect();
   }, []);
 
-  const layoutBounds = useMemo(() => {
-    const sideHudExtra = showMusicSideHuds ? MUSIC_SIDE_HUD_EXTRA : 0;
-    const notchEarExtra = silhouette === 'notch' ? 36 : 0;
-    // Room each rail needs beyond the ears; the overlay's own side padding already covers part.
-    const leftRail = dismissEnabled ? accessoryOffset + capsuleH + ACCESSORY_SHADOW : 0;
-    const rightRail = pillsAllowed && pillRailW > 0 ? accessoryOffset + pillRailW + ACCESSORY_SHADOW : 0;
-    const sideReserve = Math.max(0, Math.max(leftRail, rightRail) - OVERLAY_SIDE_PAD);
-    // Keep compact hover headroom reserved in the window width so hovering/unhovering never
-    // triggers an OS SetWindowPos resize/move (eliminates horizontal hover jitter).
-    const stableBodyW =
-      effectiveMode === 'compact' && !smartCompactActive && !inLightingStudio
-        ? Math.max(dims.width, compactHoverWidth)
-        : dims.width;
-    return {
-      width: stableBodyW + sideHudExtra + notchEarExtra + 2 * sideReserve,
-      height: dims.height,
-    };
-  }, [
-    dims.width,
-    dims.height,
-    compactHoverWidth,
-    effectiveMode,
-    smartCompactActive,
-    inLightingStudio,
-    showMusicSideHuds,
-    pillsAllowed,
-    pillRailW,
-    capsuleH,
-    accessoryOffset,
-    dismissEnabled,
-    silhouette,
-  ]);
+  const layoutBounds = useMemo(
+    () =>
+      computeStableLayoutBounds({
+        dimsWidth: dims.width,
+        dimsHeight: dims.height,
+        compactHoverWidth,
+        effectiveMode,
+        hovered,
+        hoverExpandedVisual,
+        smartCompactActive,
+        inLightingStudio,
+        showMusicSideHuds,
+        musicSideHudExtra: MUSIC_SIDE_HUD_EXTRA,
+        silhouette,
+        dismissVisible: dismissButtonVisible,
+        accessoryOffset,
+        capsuleHeight: capsuleH,
+        pillsAllowed,
+        pillRailWidth: pillRailW,
+      }),
+    [
+      dims.width,
+      dims.height,
+      compactHoverWidth,
+      effectiveMode,
+      hovered,
+      hoverExpandedVisual,
+      smartCompactActive,
+      inLightingStudio,
+      showMusicSideHuds,
+      pillsAllowed,
+      pillRailW,
+      capsuleH,
+      accessoryOffset,
+      dismissButtonVisible,
+      silhouette,
+    ]
+  );
 
   useEffect(() => {
     onLayoutBoundsChangeRef.current?.(layoutBounds.width, layoutBounds.height);
@@ -1153,6 +1175,104 @@ function DynamicIslandView({
         return false;
       }
     });
+
+  // Synchronize interactive shape hit-regions, window state, notch mode, and measured popover
+  // height with `DynamicWindowManager` so Win32 hit-testing & `SetWindowRgn` stay exact without
+  // trapping clicks in invisible padding, outer shadows, corners, or top margins.
+  const lastHitSyncSigRef = useRef('');
+  useEffect(() => {
+    if (!isDesktopOverlay || !isTauriRuntime()) return;
+
+    const closing =
+      visibilityState === 'DISMISSING' ||
+      visibilityState === 'TEMPORARILY_HIDDEN' ||
+      Boolean(exitRequest);
+    const expandedMode =
+      inLightingStudio ||
+      effectiveMode === 'media' ||
+      effectiveMode === 'expanded' ||
+      effectiveMode === 'interactive' ||
+      effectiveMode === 'notification' ||
+      effectiveMode === 'system_status';
+    const stateHint = computeIslandWindowStateHint({
+      closing,
+      quickSettingsOpen,
+      expandedMode,
+      hovered,
+      hoverExpandedVisual,
+    });
+    const notch = silhouette === 'notch';
+    const animUntilMs = performance.now() + 340;
+    let rafId = 0;
+
+    const syncNow = (animating: boolean) => {
+      const elements = getInteractiveHitElements();
+      const { regions, popoverHeight, signature } = measureInteractiveHitShapes(
+        elements,
+        islandAnchorRef.current,
+        dims.radius
+      );
+      const fullSig = `${stateHint}|${notch ? 1 : 0}|${animating ? 1 : 0}|${signature}`;
+      if (fullSig === lastHitSyncSigRef.current) return;
+      lastHitSyncSigRef.current = fullSig;
+      void tauriClient.setIslandHitRegions({
+        stateHint,
+        notch,
+        animating,
+        popoverHeight,
+        regions,
+      });
+    };
+
+    const entranceActive = entranceStage !== 'COMPLETE';
+    syncNow(true);
+
+    const tick = () => {
+      const now = performance.now();
+      const stillAnimating = entranceStage !== 'COMPLETE' || now < animUntilMs;
+      syncNow(stillAnimating);
+      if (stillAnimating) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    if (entranceActive || performance.now() < animUntilMs) {
+      rafId = window.requestAnimationFrame(tick);
+    }
+
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => syncNow(performance.now() < animUntilMs))
+        : null;
+    if (ro) {
+      for (const el of getInteractiveHitElements()) {
+        ro.observe(el);
+      }
+    }
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [
+    isDesktopOverlay,
+    visibilityState,
+    exitRequest,
+    inLightingStudio,
+    effectiveMode,
+    quickSettingsOpen,
+    hovered,
+    hoverExpandedVisual,
+    silhouette,
+    dims.width,
+    dims.height,
+    dims.radius,
+    compactHoverWidth,
+    pillRailW,
+    showMusicSideHuds,
+    dismissButtonVisible,
+    entranceStage,
+    smartPosition,
+  ]);
 
   const isPointerOverIsland = async (): Promise<boolean> => {
     if (isDesktopOverlay && isTauriRuntime()) {
@@ -1593,7 +1713,7 @@ function DynamicIslandView({
           entranceReplay={entranceReplay}
           exitRequest={exitRequest}
           onExitComplete={onExitComplete}
-          onEntranceStage={onEntranceStage}
+          onEntranceStage={handleGlassEntranceStage}
           playEntranceOnMount={isDesktopOverlay}
           topOffsetPx={
             silhouette === 'notch'

@@ -610,8 +610,26 @@
     "liveCaptions": "Live captions",
     "nightLight": "Night light",
     "wifi": "Wi-Fi",
-    "soundSettings": "Sound",
+    "soundSettings": "Sound output",
     "volumeMixer": "Volume mixer",
-    "displaySettings": "Display settings"
+    "micChooser": "Mic input",
+    "displaySettings": "Display settings",
+    "back": "Back",
+    "connect": "Connect",
+    "disconnect": "Disconnect",
+    "connected": "Connected",
+    "saved": "Saved",
+    "paired": "Paired",
+    "connecting": "Connecting...",
+    "passwordPlaceholder": "Wi-Fi password...",
+    "join": "Join",
+    "noWifiFound": "No Wi-Fi networks found. Turn on Wi-Fi or refresh.",
+    "noBluetoothFound": "No paired Bluetooth devices found.",
+    "noAudioSessions": "No apps are playing audio right now.",
+    "noInputDevice": "No mic found",
+    "pairNewDevice": "Pair new device",
+    "openWindowsSettings": "Windows Settings",
+    "master": "Master",
+    "micLevel": "Mic level"
   }
 }

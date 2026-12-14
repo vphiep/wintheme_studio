@@ -12,6 +12,30 @@ static OVERLAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static OLD_OVERLAY_WNDPROC: AtomicIsize = AtomicIsize::new(0);
 static OVERLAY_INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static OVERLAY_INTENTIONALLY_HIDDEN: AtomicBool = AtomicBool::new(false);
+static OVERLAY_CLICK_THROUGH: AtomicBool = AtomicBool::new(true);
+
+#[derive(Debug, Clone, Copy)]
+pub enum OverlayNativeEvent {
+    DpiChanged { hwnd: isize },
+    DisplayChanged { hwnd: isize },
+    PowerResume { hwnd: isize },
+}
+
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+pub struct OverlayExStyleInfo {
+    pub layered: bool,
+    pub transparent: bool,
+    pub topmost: bool,
+    pub toolwindow: bool,
+    pub noactivate: bool,
+    pub raw_ex_style: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, serde::Serialize)]
+pub struct OverlayRegionInfo {
+    pub kind: &'static str,
+    pub box_physical: Option<(i32, i32, i32, i32)>,
+}
 
 pub struct Win32Platform;
 
@@ -125,24 +149,67 @@ impl Win32Platform {
     pub fn apply_window_backdrop(_hwnd_raw: isize) {}
 
     #[cfg(target_os = "windows")]
+    const fn overlay_strip_style_mask() -> u32 {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+            WS_THICKFRAME,
+        };
+        WS_CAPTION.0
+            | WS_SYSMENU.0
+            | WS_THICKFRAME.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_BORDER.0
+            | WS_DLGFRAME.0
+    }
+
+    #[cfg(target_os = "windows")]
+    fn sanitize_overlay_style(raw_style: isize) -> isize {
+        use windows::Win32::UI::WindowsAndMessaging::WS_POPUP;
+        let cleaned = (raw_style as u32) & !Self::overlay_strip_style_mask();
+        (cleaned | WS_POPUP.0) as isize
+    }
+
+    #[cfg(target_os = "windows")]
     unsafe extern "system" fn overlay_wnd_proc(
         hwnd: windows::Win32::Foundation::HWND,
         msg: u32,
         wparam: windows::Win32::Foundation::WPARAM,
         lparam: windows::Win32::Foundation::LPARAM,
     ) -> windows::Win32::Foundation::LRESULT {
-        use windows::Win32::Foundation::LRESULT;
+        use windows::Win32::Foundation::{LPARAM, LRESULT};
         use windows::Win32::UI::WindowsAndMessaging::{
-            CallWindowProcW, DefWindowProcW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_TOPMOST,
-            SC_MAXIMIZE, SC_MINIMIZE, SIZE_MINIMIZED, STYLESTRUCT, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_NCDESTROY, WM_SIZE,
-            WM_STYLECHANGING, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            CallWindowProcW, DefWindowProcW, PostMessageW, SetWindowLongPtrW, SetWindowPos,
+            ShowWindow, GWL_EXSTYLE, GWL_STYLE, HTTRANSPARENT, HWND_TOPMOST,
+            PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, SC_MAXIMIZE, SC_MINIMIZE,
+            SIZE_MINIMIZED, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+            WM_NCACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCPAINT, WM_POWERBROADCAST, WM_SIZE,
+            WM_STYLECHANGING, WM_SYNCPAINT, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         };
 
         const WM_RESTORE_OVERLAY_ZORDER: u32 = 0x8000 + 0x57; // WM_APP + 0x57
+        const WM_SYNC_OVERLAY_HIT_TEST: u32 = 0x8000 + 0x58; // WM_APP + 0x58
 
         match msg {
+            // Suppress classic non-client painting so Windows never paints a white caption bar.
+            WM_NCPAINT | WM_SYNCPAINT => return LRESULT(0),
+            // When opening Studio from tray or changing active app windows, DefWindowProcW on
+            // WM_NCACTIVATE directly paints the caption/[X] onto GetWindowDC unless lParam == -1.
+            WM_NCACTIVATE => {
+                let old = OLD_OVERLAY_WNDPROC.load(Ordering::SeqCst);
+                if old != 0 {
+                    let prev_fn: unsafe extern "system" fn(
+                        windows::Win32::Foundation::HWND,
+                        u32,
+                        windows::Win32::Foundation::WPARAM,
+                        windows::Win32::Foundation::LPARAM,
+                    ) -> LRESULT = std::mem::transmute(old as usize);
+                    return CallWindowProcW(Some(prev_fn), hwnd, msg, wparam, LPARAM(-1));
+                }
+                return LRESULT(1);
+            }
             // Never let Explorer Show Desktop (Win+D) or Win+M minimize the island overlay.
             WM_SYSCOMMAND => {
                 let cmd = (wparam.0 as u32) & 0xFFF0;
@@ -154,7 +221,7 @@ impl Win32Platform {
                 if wparam.0 == SIZE_MINIMIZED as usize
                     && !OVERLAY_INTENTIONALLY_HIDDEN.load(Ordering::SeqCst)
                 {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    let _ = PostMessageW(
                         Some(hwnd),
                         WM_RESTORE_OVERLAY_ZORDER,
                         windows::Win32::Foundation::WPARAM(0),
@@ -177,15 +244,95 @@ impl Win32Platform {
                 }
                 return LRESULT(0);
             }
-            // Prevent tao/WebView2 from stripping WS_EX_TOOLWINDOW or restoring WS_EX_APPWINDOW.
+            WM_SYNC_OVERLAY_HIT_TEST => {
+                let pass_through = wparam.0 != 0 && !OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed);
+                OVERLAY_CLICK_THROUGH.store(pass_through, Ordering::SeqCst);
+                let ex = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                );
+                let ct_bits = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+                let mut next = (ex & !(WS_EX_APPWINDOW.0 as isize))
+                    | (WS_EX_TOOLWINDOW.0 as isize)
+                    | (WS_EX_TOPMOST.0 as isize);
+                if OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed) {
+                    next &= !(WS_EX_NOACTIVATE.0 as isize);
+                } else {
+                    next |= WS_EX_NOACTIVATE.0 as isize;
+                }
+                if pass_through {
+                    next |= ct_bits;
+                } else {
+                    next &= !ct_bits;
+                }
+                if next != ex {
+                    let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        None,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+                return LRESULT(0);
+            }
+            WM_NCHITTEST => {
+                if OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed)
+                    && !OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed)
+                {
+                    return LRESULT(HTTRANSPARENT as isize);
+                }
+            }
+            WM_DPICHANGED => {
+                let hwnd_raw = hwnd.0 as isize;
+                crate::windows::dynamic_window_manager::on_native_window_event(
+                    OverlayNativeEvent::DpiChanged { hwnd: hwnd_raw },
+                );
+                return LRESULT(0);
+            }
+            WM_DISPLAYCHANGE => {
+                let hwnd_raw = hwnd.0 as isize;
+                crate::windows::dynamic_window_manager::on_native_window_event(
+                    OverlayNativeEvent::DisplayChanged { hwnd: hwnd_raw },
+                );
+            }
+            WM_POWERBROADCAST => {
+                let ev = wparam.0 as u32;
+                if ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND {
+                    let hwnd_raw = hwnd.0 as isize;
+                    crate::windows::dynamic_window_manager::on_native_window_event(
+                        OverlayNativeEvent::PowerResume { hwnd: hwnd_raw },
+                    );
+                }
+            }
+            // Enforce overlay style invariants against tao/WebView2 updates.
+            // Compare as `i32` so 32-bit zero-extended and 64-bit sign-extended GWL_* match.
             WM_STYLECHANGING => {
-                if wparam.0 == GWL_EXSTYLE.0 as usize && lparam.0 != 0 {
+                let kind = wparam.0 as i32;
+                if kind == GWL_STYLE.0 && lparam.0 != 0 {
                     let styles = &mut *(lparam.0 as *mut STYLESTRUCT);
+                    styles.styleNew = Self::sanitize_overlay_style(styles.styleNew as isize) as u32;
+                } else if kind == GWL_EXSTYLE.0 && lparam.0 != 0 {
+                    let styles = &mut *(lparam.0 as *mut STYLESTRUCT);
+                    let input_active = OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed);
+                    let click_through =
+                        !input_active && OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed);
+                    let ct_bits = WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0;
                     let mut next = (styles.styleNew & !WS_EX_APPWINDOW.0)
                         | WS_EX_TOOLWINDOW.0
                         | WS_EX_TOPMOST.0;
-                    if !OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed) {
+                    if input_active {
+                        next &= !WS_EX_NOACTIVATE.0;
+                    } else {
                         next |= WS_EX_NOACTIVATE.0;
+                    }
+                    if click_through {
+                        next |= ct_bits;
+                    } else {
+                        next &= !ct_bits;
                     }
                     styles.styleNew = next;
                 }
@@ -234,12 +381,13 @@ impl Win32Platform {
             DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
             DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         };
+        use windows::Win32::Graphics::Gdi::SetWindowRgn;
         use windows::Win32::System::Threading::GetCurrentThreadId;
         use windows::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, GetWindowThreadProcessId, SetWindowLongPtrW, SetWindowPos,
             GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+            SWP_NOMOVE, SWP_NOSIZE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         };
 
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
@@ -247,19 +395,29 @@ impl Win32Platform {
         let no_border = DWMWA_COLOR_NONE;
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            let next_style = style & !((WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize);
+            let next_style = Self::sanitize_overlay_style(style);
             if next_style != style {
                 let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
             }
+            // Clear any GDI region so DwmEnableBlurBehindWindow + WebView2 remain unclipped.
+            let _ = SetWindowRgn(hwnd, None, false);
 
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let ct_bits = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+            let input_active = OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed);
+            let click_through = !input_active && OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed);
             let mut next_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
                 | (WS_EX_TOOLWINDOW.0 as isize)
                 | (WS_EX_TOPMOST.0 as isize);
-            if OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed) {
+            if input_active {
                 next_ex &= !(WS_EX_NOACTIVATE.0 as isize);
             } else {
                 next_ex |= WS_EX_NOACTIVATE.0 as isize;
+            }
+            if click_through {
+                next_ex |= ct_bits;
+            } else {
+                next_ex &= !ct_bits;
             }
             if next_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
@@ -308,9 +466,10 @@ impl Win32Platform {
     pub fn ensure_overlay_topmost(hwnd_raw: isize) {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-            SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, GWLP_WNDPROC,
+            GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_POPUP,
         };
 
         if hwnd_raw == 0 || OVERLAY_INTENTIONALLY_HIDDEN.load(Ordering::SeqCst) {
@@ -318,10 +477,16 @@ impl Win32Platform {
         }
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let proc_ptr = Self::overlay_wnd_proc as *const () as isize;
+            let cur_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
             let styles_bad = (ex & WS_EX_TOOLWINDOW.0) == 0
                 || (ex & WS_EX_TOPMOST.0) == 0
-                || (ex & WS_EX_APPWINDOW.0) != 0;
+                || (ex & WS_EX_APPWINDOW.0) != 0
+                || (style & Self::overlay_strip_style_mask()) != 0
+                || (style & WS_POPUP.0) == 0
+                || (cur_proc != 0 && cur_proc != proc_ptr);
             if styles_bad {
                 Self::configure_overlay_hwnd(hwnd_raw);
             }
@@ -422,16 +587,176 @@ impl Win32Platform {
     #[cfg(target_os = "windows")]
     pub fn apply_rounded_overlay_region(
         hwnd_raw: isize,
-        _width_px: i32,
-        _height_px: i32,
-        _radius_px: i32,
+        width_px: i32,
+        height_px: i32,
+        radius_px: i32,
     ) {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::Graphics::Gdi::SetWindowRgn;
+        if width_px <= 0 || height_px <= 0 {
+            Self::apply_overlay_region_boxes(hwnd_raw, &[]);
+        } else {
+            Self::apply_overlay_region_boxes(
+                hwnd_raw,
+                &[(0, 0, width_px, height_px, radius_px.max(0))],
+            );
+        }
+    }
 
+    /// Keeps the DWM-transparent WebView2 HWND unclipped (`HRGN = None`).
+    ///
+    /// Assigning a non-null GDI `HRGN` via `SetWindowRgn` on a `DwmEnableBlurBehindWindow`
+    /// WebView2 overlay breaks DWM non-client suppression (painting a classic `WS_CAPTION`
+    /// titlebar) and asynchronously clips the Chromium swapchain. Per-pixel hit pass-through
+    /// is enforced dynamically via `WS_EX_TRANSPARENT | WS_EX_LAYERED` + `WM_NCHITTEST`.
+    #[cfg(target_os = "windows")]
+    pub fn apply_overlay_region_boxes(
+        hwnd_raw: isize,
+        _boxes: &[(i32, i32, i32, i32, i32)],
+    ) -> bool {
+        hwnd_raw != 0
+    }
+
+    /// Reads the live OS region type & bounding box of the overlay HWND via `GetWindowRgn` + `GetRgnBox`.
+    #[cfg(target_os = "windows")]
+    pub fn read_overlay_region_info(hwnd_raw: isize) -> OverlayRegionInfo {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Graphics::Gdi::{
+            CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, COMPLEXREGION, GDI_REGION_TYPE,
+            NULLREGION, SIMPLEREGION,
+        };
+
+        if hwnd_raw == 0 {
+            return OverlayRegionInfo {
+                kind: "none",
+                box_physical: None,
+            };
+        }
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         unsafe {
-            let _ = SetWindowRgn(hwnd, None, true);
+            let hrgn = CreateRectRgn(0, 0, 0, 0);
+            if hrgn.0.is_null() {
+                return OverlayRegionInfo {
+                    kind: "none",
+                    box_physical: None,
+                };
+            }
+            let rgn_type = GetWindowRgn(hwnd, hrgn);
+            let mut rect = RECT::default();
+            let got_box = GetRgnBox(hrgn, &mut rect) != GDI_REGION_TYPE(0);
+            let _ = DeleteObject(hrgn.into());
+            let kind = match rgn_type {
+                t if t == SIMPLEREGION => "simple",
+                t if t == NULLREGION => "null",
+                t if t == COMPLEXREGION => "complex",
+                _ => "none",
+            };
+            let box_physical = if got_box && kind != "none" && kind != "null" {
+                Some((rect.left, rect.top, rect.right, rect.bottom))
+            } else {
+                None
+            };
+            OverlayRegionInfo { kind, box_physical }
+        }
+    }
+
+    /// Requests a click-through (`WS_EX_TRANSPARENT | WS_EX_LAYERED`) style sync on the HWND UI thread.
+    #[cfg(target_os = "windows")]
+    pub fn post_overlay_click_through(hwnd_raw: isize, pass_through: bool) {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+        const WM_SYNC_OVERLAY_HIT_TEST: u32 = 0x8000 + 0x58;
+        let effective = pass_through && !OVERLAY_INPUT_ACTIVE.load(Ordering::Relaxed);
+        OVERLAY_CLICK_THROUGH.store(effective, Ordering::SeqCst);
+        if hwnd_raw == 0 {
+            return;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_SYNC_OVERLAY_HIT_TEST,
+                WPARAM(usize::from(effective)),
+                LPARAM(0),
+            );
+        }
+    }
+
+    /// Reads current Win32 extended styles on the overlay HWND.
+    #[cfg(target_os = "windows")]
+    pub fn read_overlay_ex_styles(hwnd_raw: isize) -> OverlayExStyleInfo {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        };
+
+        if hwnd_raw == 0 {
+            return OverlayExStyleInfo::default();
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        let raw = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as usize;
+        let bits = raw as u32;
+        OverlayExStyleInfo {
+            layered: (bits & WS_EX_LAYERED.0) != 0,
+            transparent: (bits & WS_EX_TRANSPARENT.0) != 0,
+            topmost: (bits & WS_EX_TOPMOST.0) != 0,
+            toolwindow: (bits & WS_EX_TOOLWINDOW.0) != 0,
+            noactivate: (bits & WS_EX_NOACTIVATE.0) != 0,
+            raw_ex_style: raw,
+        }
+    }
+
+    /// Reads the live Win32 window bounding rectangle `(left, top, right, bottom)` in physical px.
+    #[cfg(target_os = "windows")]
+    pub fn get_window_physical_rect(hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+        if hwnd_raw == 0 {
+            return None;
+        }
+        let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect).ok() }
+            .map(|_| (rect.left, rect.top, rect.right, rect.bottom))
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn get_cursor_physical_pos() -> Option<(i32, i32)> {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+        let mut pt = POINT::default();
+        unsafe { GetCursorPos(&mut pt).ok() }.map(|_| (pt.x, pt.y))
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn is_left_mouse_button_down() -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+
+        unsafe { (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0 }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn is_hwnd_visible(hwnd_raw: isize) -> bool {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+        if hwnd_raw == 0 {
+            return false;
+        }
+        unsafe { IsWindowVisible(HWND(hwnd_raw as *mut std::ffi::c_void)).as_bool() }
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn hide_overlay_hwnd_now(hwnd_raw: isize) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+
+        if hwnd_raw != 0 {
+            unsafe {
+                let _ = ShowWindow(HWND(hwnd_raw as *mut std::ffi::c_void), SW_HIDE);
+            }
         }
     }
 
@@ -443,6 +768,53 @@ impl Win32Platform {
         _radius_px: i32,
     ) {
     }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn apply_overlay_region_boxes(
+        _hwnd_raw: isize,
+        _boxes: &[(i32, i32, i32, i32, i32)],
+    ) -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn read_overlay_region_info(_hwnd_raw: isize) -> OverlayRegionInfo {
+        OverlayRegionInfo {
+            kind: "none",
+            box_physical: None,
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn post_overlay_click_through(_hwnd_raw: isize, _pass_through: bool) {}
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn read_overlay_ex_styles(_hwnd_raw: isize) -> OverlayExStyleInfo {
+        OverlayExStyleInfo::default()
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn get_window_physical_rect(_hwnd_raw: isize) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn get_cursor_physical_pos() -> Option<(i32, i32)> {
+        None
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn is_left_mouse_button_down() -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn is_hwnd_visible(_hwnd_raw: isize) -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn hide_overlay_hwnd_now(_hwnd_raw: isize) {}
 
     #[cfg(not(target_os = "windows"))]
     pub fn configure_overlay_hwnd(_hwnd_raw: isize) {}
@@ -474,16 +846,26 @@ impl Win32Platform {
         let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let ct_bits = (windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0
+                | windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED.0) as isize;
             let next_ex = if active {
+                OVERLAY_CLICK_THROUGH.store(false, Ordering::SeqCst);
                 ((ex & !(WS_EX_APPWINDOW.0 as isize))
                     | (WS_EX_TOOLWINDOW.0 as isize)
                     | (WS_EX_TOPMOST.0 as isize))
                     & !(WS_EX_NOACTIVATE.0 as isize)
+                    & !ct_bits
             } else {
-                (ex & !(WS_EX_APPWINDOW.0 as isize))
+                let mut v = (ex & !(WS_EX_APPWINDOW.0 as isize))
                     | (WS_EX_TOOLWINDOW.0 as isize)
                     | (WS_EX_TOPMOST.0 as isize)
-                    | (WS_EX_NOACTIVATE.0 as isize)
+                    | (WS_EX_NOACTIVATE.0 as isize);
+                if OVERLAY_CLICK_THROUGH.load(Ordering::Relaxed) {
+                    v |= ct_bits;
+                } else {
+                    v &= !ct_bits;
+                }
+                v
             };
             if next_ex != ex {
                 let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex);
@@ -1072,5 +1454,34 @@ mod tests {
         assert!(Win32Platform::is_shell_or_overlay_process("searchhost.exe", "Windows.UI.Core.CoreWindow"));
         assert!(Win32Platform::is_shell_or_overlay_process("wallpaper64.exe", "WPClass"));
         assert!(!Win32Platform::is_shell_or_overlay_process("chrome.exe", "Chrome_WidgetWin_1"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn sanitize_overlay_style_strips_caption_sysmenu_and_sets_popup() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_BORDER, WS_CAPTION, WS_CLIPSIBLINGS, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+            WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+        };
+        let dirty = (WS_CAPTION.0
+            | WS_SYSMENU.0
+            | WS_THICKFRAME.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_BORDER.0
+            | WS_DLGFRAME.0
+            | WS_CLIPSIBLINGS.0
+            | WS_VISIBLE.0) as isize;
+        let sanitized = Win32Platform::sanitize_overlay_style(dirty) as u32;
+        assert_eq!(sanitized & WS_CAPTION.0, 0);
+        assert_eq!(sanitized & WS_SYSMENU.0, 0);
+        assert_eq!(sanitized & WS_THICKFRAME.0, 0);
+        assert_eq!(sanitized & WS_MINIMIZEBOX.0, 0);
+        assert_eq!(sanitized & WS_MAXIMIZEBOX.0, 0);
+        assert_eq!(sanitized & WS_BORDER.0, 0);
+        assert_eq!(sanitized & WS_DLGFRAME.0, 0);
+        assert_ne!(sanitized & WS_POPUP.0, 0);
+        assert_ne!(sanitized & WS_CLIPSIBLINGS.0, 0);
+        assert_ne!(sanitized & WS_VISIBLE.0, 0);
     }
 }

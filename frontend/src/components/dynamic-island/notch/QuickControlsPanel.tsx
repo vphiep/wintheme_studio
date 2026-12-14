@@ -1,19 +1,18 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type WheelEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bluetooth,
   Captions,
-  Check,
   ChevronRight,
   Leaf,
-  List,
   Lock,
   Mic,
   MicOff,
   Moon,
-  Music2,
   PersonStanding,
   Plane,
   Settings,
+  SlidersHorizontal,
   Speaker,
   Sun,
   Volume2,
@@ -23,6 +22,13 @@ import {
 import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
 import type { QuickControlsSnapshot } from '../../../types/liquidGlass';
+import {
+  BluetoothSubView,
+  DeviceChooserSubView,
+  VolumeMixerSubView,
+  WifiSubView,
+  type QuickControlsSubView,
+} from './QuickControlsSubViews';
 
 const LAVENDER = '#C4B5FD';
 
@@ -46,7 +52,6 @@ export function QuickControlsPanel({
   onToggleMute,
   onToggleMic,
   onToggleThemeMode,
-  onOpenMedia,
   onActivity,
 }: {
   localVol: number;
@@ -64,14 +69,17 @@ export function QuickControlsPanel({
 }) {
   const { t } = useI18n();
   const [page, setPage] = useState<0 | 1>(0);
-  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [subView, setSubView] = useState<QuickControlsSubView>('grid');
+  const lastWheelAtRef = useRef(0);
   const [snap, setSnap] = useState<QuickControlsSnapshot>(() => ({
     volume_percent: localVol,
     muted: localMuted,
     mic_muted: !localMic,
+    mic_volume_percent: 100,
     brightness_percent: localBrightness,
     brightness_supported: true,
     output_devices: [],
+    input_devices: [],
     bluetooth_on: null,
     wifi_on: null,
     airplane_mode: false,
@@ -94,8 +102,10 @@ export function QuickControlsPanel({
     void refreshSnap();
   }, []);
 
-  const defaultDevice =
+  const defaultOutput =
     snap.output_devices.find((d) => d.is_default) ?? snap.output_devices[0];
+  const defaultInput =
+    snap.input_devices.find((d) => d.is_default) ?? snap.input_devices[0];
   const displayVol = localMuted ? 0 : localVol;
 
   const handleToggleBluetooth = async () => {
@@ -105,10 +115,10 @@ export function QuickControlsPanel({
       if (res !== null) {
         setSnap((s) => ({ ...s, bluetooth_on: res }));
       } else {
-        await tauriClient.openWindowsSettingsPage('bluetooth');
+        setSubView('bluetooth');
       }
     } catch {
-      await tauriClient.openWindowsSettingsPage('bluetooth');
+      setSubView('bluetooth');
     }
   };
 
@@ -119,10 +129,10 @@ export function QuickControlsPanel({
       if (res !== null) {
         setSnap((s) => ({ ...s, wifi_on: res }));
       } else {
-        await tauriClient.openWindowsSettingsPage('wifi');
+        setSubView('wifi');
       }
     } catch {
-      await tauriClient.openWindowsSettingsPage('wifi');
+      setSubView('wifi');
     }
   };
 
@@ -160,9 +170,8 @@ export function QuickControlsPanel({
     }
   };
 
-  const handleSelectDevice = async (deviceId: string) => {
+  const handleSelectOutputDevice = async (deviceId: string) => {
     onActivity();
-    setDevicesOpen(false);
     try {
       await tauriClient.setDefaultAudioOutputDevice(deviceId);
       await refreshSnap();
@@ -171,7 +180,114 @@ export function QuickControlsPanel({
     }
   };
 
+  const handleSelectInputDevice = async (deviceId: string) => {
+    onActivity();
+    try {
+      await tauriClient.setDefaultAudioInputDevice(deviceId);
+      await refreshSnap();
+    } catch {
+      await tauriClient.openWindowsSettingsPage('sound');
+    }
+  };
+
+  const handleMicVolumeChange = (pct: number) => {
+    onActivity();
+    setSnap((s) => ({ ...s, mic_volume_percent: pct }));
+    void tauriClient.setMicVolume(pct);
+  };
+
+  const handleTilesWheel = (e: WheelEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (Math.abs(primaryDelta) < 4) return;
+    const now = performance.now();
+    if (now - lastWheelAtRef.current < 220) return;
+    lastWheelAtRef.current = now;
+    onActivity();
+    setPage((prev) => (primaryDelta > 0 ? 1 : prev === 1 ? 0 : 0));
+  };
+
+  if (subView === 'wifi') {
+    return (
+      <WifiSubView
+        wifiOn={snap.wifi_on}
+        onToggleRadio={handleToggleWifi}
+        onBack={() => {
+          void refreshSnap();
+          setSubView('grid');
+        }}
+        onActivity={onActivity}
+      />
+    );
+  }
+
+  if (subView === 'bluetooth') {
+    return (
+      <BluetoothSubView
+        bluetoothOn={snap.bluetooth_on}
+        onToggleRadio={handleToggleBluetooth}
+        onBack={() => {
+          void refreshSnap();
+          setSubView('grid');
+        }}
+        onActivity={onActivity}
+      />
+    );
+  }
+
+  if (subView === 'mixer') {
+    return (
+      <VolumeMixerSubView
+        localVol={localVol}
+        localMuted={localMuted}
+        onVolumeChange={onVolumeChange}
+        onToggleMute={onToggleMute}
+        onBack={() => setSubView('grid')}
+        onActivity={onActivity}
+      />
+    );
+  }
+
+  if (subView === 'mic') {
+    return (
+      <DeviceChooserSubView
+        kind="input"
+        devices={snap.input_devices}
+        micMuted={!localMic}
+        micVolume={snap.mic_volume_percent}
+        onToggleMic={onToggleMic}
+        onMicVolumeChange={handleMicVolumeChange}
+        onSelect={handleSelectInputDevice}
+        onBack={() => setSubView('grid')}
+        onActivity={onActivity}
+      />
+    );
+  }
+
+  if (subView === 'outputs') {
+    return (
+      <DeviceChooserSubView
+        kind="output"
+        devices={snap.output_devices}
+        onSelect={handleSelectOutputDevice}
+        onBack={() => setSubView('grid')}
+        onActivity={onActivity}
+      />
+    );
+  }
+
   const page1Tiles: QuickTileDef[] = [
+    {
+      id: 'wifi',
+      label: t('dynamic-island:quickControls.wifi'),
+      icon: <Wifi className="h-[15px] w-[15px]" />,
+      active: Boolean(snap.wifi_on),
+      onPress: () => void handleToggleWifi(),
+      onDetail: () => {
+        onActivity();
+        setSubView('wifi');
+      },
+    },
     {
       id: 'bluetooth',
       label: t('dynamic-island:quickControls.bluetooth'),
@@ -180,8 +296,80 @@ export function QuickControlsPanel({
       onPress: () => void handleToggleBluetooth(),
       onDetail: () => {
         onActivity();
-        void tauriClient.openWindowsSettingsPage('bluetooth');
+        setSubView('bluetooth');
       },
+    },
+    {
+      id: 'volume_mixer',
+      label: t('dynamic-island:quickControls.volumeMixer'),
+      icon: <SlidersHorizontal className="h-[15px] w-[15px]" />,
+      active: false,
+      onPress: () => {
+        onActivity();
+        setSubView('mixer');
+      },
+    },
+    {
+      id: 'night_light',
+      label: t('dynamic-island:quickControls.nightLight'),
+      icon: <Moon className="h-[15px] w-[15px]" />,
+      active: Boolean(snap.night_light),
+      onPress: () => void handleToggleNightLight(),
+    },
+    {
+      id: 'energy_saver',
+      label: t('dynamic-island:quickControls.energySaver'),
+      icon: <Leaf className="h-[15px] w-[15px]" />,
+      active: snap.energy_saver,
+      onPress: () => void handleToggleEnergySaver(),
+    },
+    {
+      id: 'theme',
+      label: darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode'),
+      icon: darkMode ? <Moon className="h-[15px] w-[15px]" /> : <Sun className="h-[15px] w-[15px]" />,
+      active: darkMode,
+      onPress: () => {
+        onActivity();
+        onToggleThemeMode?.();
+      },
+    },
+  ];
+
+  const page2Tiles: QuickTileDef[] = [
+    {
+      id: 'sound',
+      label: t('dynamic-island:quickControls.soundSettings'),
+      icon: <Speaker className="h-[15px] w-[15px]" />,
+      active: false,
+      onPress: () => {
+        onActivity();
+        setSubView('outputs');
+      },
+      onDetail: () => {
+        onActivity();
+        void tauriClient.openWindowsSettingsPage('sound');
+      },
+    },
+    {
+      id: 'mic',
+      label: t('dynamic-island:quickControls.micChooser'),
+      icon: localMic ? <Mic className="h-[15px] w-[15px]" /> : <MicOff className="h-[15px] w-[15px]" />,
+      active: localMic,
+      onPress: () => {
+        onActivity();
+        onToggleMic();
+      },
+      onDetail: () => {
+        onActivity();
+        setSubView('mic');
+      },
+    },
+    {
+      id: 'live_captions',
+      label: t('dynamic-island:quickControls.liveCaptions'),
+      icon: <Captions className="h-[15px] w-[15px]" />,
+      active: snap.live_captions,
+      onPress: () => void handleToggleLiveCaptions(),
     },
     {
       id: 'airplane',
@@ -202,77 +390,6 @@ export function QuickControlsPanel({
         onActivity();
         void tauriClient.openWindowsSettingsPage('accessibility');
       },
-      onDetail: () => {
-        onActivity();
-        void tauriClient.openWindowsSettingsPage('accessibility');
-      },
-    },
-    {
-      id: 'energy_saver',
-      label: t('dynamic-island:quickControls.energySaver'),
-      icon: <Leaf className="h-[15px] w-[15px]" />,
-      active: snap.energy_saver,
-      onPress: () => void handleToggleEnergySaver(),
-    },
-    {
-      id: 'live_captions',
-      label: t('dynamic-island:quickControls.liveCaptions'),
-      icon: <Captions className="h-[15px] w-[15px]" />,
-      active: snap.live_captions,
-      onPress: () => void handleToggleLiveCaptions(),
-    },
-    {
-      id: 'night_light',
-      label: t('dynamic-island:quickControls.nightLight'),
-      icon: <Moon className="h-[15px] w-[15px]" />,
-      active: Boolean(snap.night_light),
-      onPress: () => void handleToggleNightLight(),
-    },
-  ];
-
-  const page2Tiles: QuickTileDef[] = [
-    {
-      id: 'wifi',
-      label: t('dynamic-island:quickControls.wifi'),
-      icon: <Wifi className="h-[15px] w-[15px]" />,
-      active: Boolean(snap.wifi_on),
-      onPress: () => void handleToggleWifi(),
-      onDetail: () => {
-        onActivity();
-        void tauriClient.openWindowsSettingsPage('wifi');
-      },
-    },
-    {
-      id: 'mic',
-      label: localMic
-        ? t('dynamic-island:expanded.micActive')
-        : t('dynamic-island:expanded.micMuted'),
-      icon: localMic ? <Mic className="h-[15px] w-[15px]" /> : <MicOff className="h-[15px] w-[15px]" />,
-      active: localMic,
-      onPress: () => {
-        onActivity();
-        onToggleMic();
-      },
-    },
-    {
-      id: 'theme',
-      label: darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode'),
-      icon: darkMode ? <Moon className="h-[15px] w-[15px]" /> : <Sun className="h-[15px] w-[15px]" />,
-      active: darkMode,
-      onPress: () => {
-        onActivity();
-        onToggleThemeMode?.();
-      },
-    },
-    {
-      id: 'sound',
-      label: t('dynamic-island:quickControls.soundSettings'),
-      icon: <Volume2 className="h-[15px] w-[15px]" />,
-      active: false,
-      onPress: () => {
-        onActivity();
-        void tauriClient.openWindowsSettingsPage('sound');
-      },
     },
     {
       id: 'lock',
@@ -284,35 +401,24 @@ export function QuickControlsPanel({
         void tauriClient.lockWorkstation();
       },
     },
-    {
-      id: 'media',
-      label: t('dynamic-island:expanded.mediaShort'),
-      icon: <Music2 className="h-[15px] w-[15px]" />,
-      active: false,
-      onPress: () => {
-        onActivity();
-        onOpenMedia();
-      },
-    },
   ];
 
   const tiles = page === 0 ? page1Tiles : page2Tiles;
 
   return (
     <div
-      className="flex h-full w-full items-stretch gap-3 px-4 pb-3 pt-1"
+      className="flex h-full w-full items-stretch gap-2.5 px-3.5 pb-2.5 pt-1"
       onClick={(e) => {
         e.stopPropagation();
-        setDevicesOpen(false);
         onActivity();
       }}
     >
-      {/* Left Column: Volume Card (with output device selector) + Brightness Card */}
-      <div className="flex w-[42%] min-w-0 flex-col justify-between gap-2">
+      {/* Left Column: Volume + Output/Mixer, Brightness, and Mic Chooser */}
+      <div className="flex w-[42%] min-w-0 flex-col justify-between gap-1.5">
         {/* Volume Card */}
-        <div className="relative flex flex-1 flex-col justify-between rounded-2xl border border-white/[0.06] bg-white/[0.07] px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+        <div className="flex flex-1 flex-col justify-between rounded-2xl border border-white/[0.06] bg-white/[0.07] px-2.5 py-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={(e) => {
@@ -321,33 +427,33 @@ export function QuickControlsPanel({
                   onToggleMute();
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-white transition hover:bg-white/[0.18]"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-white transition hover:bg-white/[0.18]"
                 aria-label={t('dynamic-island:notch.muted')}
               >
                 {localMuted || localVol === 0 ? (
-                  <VolumeX className="h-3.5 w-3.5 text-rose-300" />
+                  <VolumeX className="h-3 w-3 text-rose-300" />
                 ) : (
-                  <Volume2 className="h-3.5 w-3.5" />
+                  <Volume2 className="h-3 w-3" />
                 )}
               </button>
-              <span className="text-[12.5px] font-semibold text-white">
+              <span className="text-[11.5px] font-semibold text-white">
                 {t('dynamic-island:notch.volume')}
               </span>
             </div>
-            <span className="font-tabular text-[11px] font-medium text-white/60">
+            <span className="font-tabular text-[10.5px] font-medium text-white/60">
               {localVol}%
             </span>
           </div>
 
           {/* Lavender Volume Slider */}
-          <div className="relative flex items-center py-1" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
             <div className="relative h-[4px] w-full rounded-full bg-white/15">
               <div
                 className="h-full rounded-full"
                 style={{ width: `${displayVol}%`, backgroundColor: LAVENDER }}
               />
               <div
-                className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
                 style={{ left: `${displayVol}%` }}
               />
             </div>
@@ -365,23 +471,23 @@ export function QuickControlsPanel({
             />
           </div>
 
-          {/* Audio Output Selector + Mixer button */}
-          <div className="flex items-center gap-1.5">
+          {/* Output Chooser + In-Island Mixer Trigger */}
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onActivity();
-                setDevicesOpen((v) => !v);
+                setSubView('outputs');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-full bg-white/[0.08] px-2.5 py-1 text-[10.5px] text-white/80 transition hover:bg-white/[0.14]"
+              className="flex min-w-0 flex-1 items-center justify-between gap-1 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] text-white/85 transition hover:bg-white/[0.15]"
             >
-              <Speaker className="h-3 w-3 shrink-0 text-white/55" />
+              <Speaker className="h-2.5 w-2.5 shrink-0 text-white/55" />
               <span className="min-w-0 flex-1 truncate text-left">
-                {defaultDevice?.name ?? t('dynamic-island:utilities.noOutputDevice')}
+                {defaultOutput?.name ?? t('dynamic-island:utilities.noOutputDevice')}
               </span>
-              <ChevronRight className="h-3 w-3 shrink-0 text-white/55" />
+              <ChevronRight className="h-2.5 w-2.5 shrink-0 text-white/55" />
             </button>
 
             <button
@@ -389,52 +495,85 @@ export function QuickControlsPanel({
               onClick={(e) => {
                 e.stopPropagation();
                 onActivity();
-                void tauriClient.openWindowsSettingsPage('audio_mixer');
+                setSubView('mixer');
               }}
               onPointerDown={(e) => e.stopPropagation()}
               title={t('dynamic-island:quickControls.volumeMixer')}
               aria-label={t('dynamic-island:quickControls.volumeMixer')}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/75 transition hover:bg-white/[0.16] hover:text-white"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.09] text-white/80 transition hover:bg-white/[0.18] hover:text-white"
             >
-              <List className="h-3 w-3" />
+              <SlidersHorizontal className="h-2.5 w-2.5" />
             </button>
           </div>
+        </div>
 
-          {devicesOpen && snap.output_devices.length > 0 && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              className="absolute bottom-9 left-2 right-2 z-30 max-h-[118px] overflow-y-auto rounded-xl border border-white/15 bg-slate-950/95 p-1 shadow-xl backdrop-blur-xl"
-            >
-              {snap.output_devices.map((dev) => (
-                <button
-                  key={dev.id}
-                  type="button"
-                  onClick={() => void handleSelectDevice(dev.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[10.5px] text-white/90 transition hover:bg-white/10"
-                >
-                  <span className="truncate">{dev.name}</span>
-                  {dev.is_default && <Check className="h-3 w-3 shrink-0 text-violet-300" />}
-                </button>
-              ))}
-            </div>
-          )}
+        {/* Mic Input Selector Bar */}
+        <div className="flex items-center gap-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.07] px-2.5 py-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivity();
+              onToggleMic();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={t('dynamic-island:quickControls.micChooser')}
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${
+              localMic
+                ? 'bg-violet-300 text-slate-950'
+                : 'bg-white/[0.1] text-rose-300 hover:bg-white/[0.18]'
+            }`}
+          >
+            {localMic ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onActivity();
+              setSubView('mic');
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="flex min-w-0 flex-1 items-center justify-between gap-1 text-left text-[10.5px] text-white/85 transition hover:text-white"
+          >
+            <span className="truncate">
+              {defaultInput?.name ?? t('dynamic-island:quickControls.micChooser')}
+            </span>
+            <ChevronRight className="h-3 w-3 shrink-0 text-white/50" />
+          </button>
         </div>
 
         {/* Brightness Card */}
-        <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.07] px-3 py-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-white">
-                <Sun className="h-3.5 w-3.5" />
+        <div className="flex flex-col justify-between gap-1 rounded-2xl border border-white/[0.06] bg-white/[0.07] px-2.5 py-1.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-white">
+                <Sun className="h-3 w-3" />
               </div>
-              <span className="text-[12.5px] font-semibold text-white">
+              <span className="text-[11.5px] font-semibold text-white">
                 {t('dynamic-island:notch.brightness')}
               </span>
             </div>
-            <span className="font-tabular text-[11px] font-medium text-white/60">
-              {snap.brightness_supported ? `${localBrightness}%` : '--'}
-            </span>
+            <div className="flex items-center gap-1">
+              <span className="font-tabular text-[10.5px] font-medium text-white/60">
+                {snap.brightness_supported ? `${localBrightness}%` : '--'}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onActivity();
+                  void tauriClient.openWindowsSettingsPage('display');
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                title={t('dynamic-island:quickControls.displaySettings')}
+                aria-label={t('dynamic-island:quickControls.displaySettings')}
+                className="rounded p-0.5 text-white/45 transition hover:text-white"
+              >
+                <Settings className="h-2.5 w-2.5" />
+              </button>
+            </div>
           </div>
 
           <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
@@ -444,7 +583,7 @@ export function QuickControlsPanel({
                 style={{ width: `${localBrightness}%`, backgroundColor: LAVENDER }}
               />
               <div
-                className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
                 style={{ left: `${localBrightness}%` }}
               />
             </div>
@@ -462,99 +601,100 @@ export function QuickControlsPanel({
               className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
             />
           </div>
-
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivity();
-                void tauriClient.openWindowsSettingsPage('display');
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              title={t('dynamic-island:quickControls.displaySettings')}
-              aria-label={t('dynamic-island:quickControls.displaySettings')}
-              className="rounded p-0.5 text-white/45 transition hover:text-white"
-            >
-              <Settings className="h-3 w-3" />
-            </button>
-          </div>
         </div>
       </div>
 
-      {/* Right Column: 3x2 Quick Action Grid + Vertical Page Dots */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <div className="grid h-full flex-1 grid-cols-3 grid-rows-2 gap-x-2 gap-y-2">
-          {tiles.map((tile) => (
-            <div key={tile.id} className="flex min-w-0 flex-col items-center justify-between gap-1">
-              <div
-                className={`flex w-full flex-1 overflow-hidden rounded-2xl border transition ${
-                  tile.active
-                    ? 'border-transparent text-slate-950'
-                    : 'border-white/[0.06] bg-white/[0.08] text-white hover:bg-white/[0.13]'
-                }`}
-                style={tile.active ? { backgroundColor: LAVENDER } : undefined}
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    tile.onPress();
-                  }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="flex h-full flex-1 items-center justify-center transition hover:opacity-90"
-                  aria-pressed={tile.active}
-                  aria-label={tile.label}
-                >
-                  {tile.icon}
-                </button>
-                {tile.onDetail && (
-                  <>
-                    <div
-                      className={`my-2.5 w-[1px] ${
-                        tile.active ? 'bg-slate-900/20' : 'bg-white/12'
-                      }`}
-                    />
+      {/* Right Column: 3x2 Interactive Quick Action Grid + Wheel-Scrollable Page Dots */}
+      <div
+        className="flex min-w-0 flex-1 items-center gap-1.5"
+        onWheel={handleTilesWheel}
+      >
+        <div className="relative h-full flex-1 overflow-hidden">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={page}
+              initial={{ opacity: 0, y: page === 1 ? 10 : -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: page === 1 ? -10 : 10 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="grid h-full w-full grid-cols-3 grid-rows-2 gap-x-2 gap-y-1.5"
+            >
+              {tiles.map((tile) => (
+                <div key={tile.id} className="flex min-w-0 flex-col items-center justify-between gap-0.5">
+                  <div
+                    className={`flex w-full flex-1 overflow-hidden rounded-2xl border transition ${
+                      tile.active
+                        ? 'border-transparent text-slate-950'
+                        : 'border-white/[0.06] bg-white/[0.08] text-white hover:bg-white/[0.13]'
+                    }`}
+                    style={tile.active ? { backgroundColor: LAVENDER } : undefined}
+                  >
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        tile.onDetail?.();
+                        tile.onPress();
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
-                      aria-label={`${tile.label} settings`}
-                      className="flex h-full w-6 shrink-0 items-center justify-center transition hover:opacity-80"
+                      className="flex h-full flex-1 items-center justify-center transition hover:opacity-90"
+                      aria-pressed={tile.active}
+                      aria-label={tile.label}
                     >
-                      <ChevronRight className="h-3 w-3" />
+                      {tile.icon}
                     </button>
-                  </>
-                )}
-              </div>
-              <span className="max-w-full truncate text-[10px] font-medium text-white/85">
-                {tile.label}
-              </span>
-            </div>
-          ))}
+                    {tile.onDetail && (
+                      <>
+                        <div
+                          className={`my-2 w-[1px] ${
+                            tile.active ? 'bg-slate-900/20' : 'bg-white/12'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            tile.onDetail?.();
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          aria-label={`${tile.label} options`}
+                          className="flex h-full w-6 shrink-0 items-center justify-center transition hover:bg-black/10"
+                        >
+                          <ChevronRight className="h-3 w-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <span className="max-w-full truncate text-[9.5px] font-medium text-white/85">
+                    {tile.label}
+                  </span>
+                </div>
+              ))}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
-        {/* Vertical Page Dots */}
+        {/* Vertical Page Dots (Clickable + Wheel-scrollable) */}
         <div className="flex shrink-0 flex-col items-center justify-center gap-1.5 pl-0.5">
-          {[0, 1].map((idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivity();
-                setPage(idx as 0 | 1);
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={`Page ${idx + 1}`}
-              className={`h-1.5 w-1.5 rounded-full transition ${
-                page === idx ? 'bg-white scale-110' : 'bg-white/35 hover:bg-white/60'
-              }`}
-            />
-          ))}
+          {[0, 1].map((idx) => {
+            const active = page === idx;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onActivity();
+                  setPage(idx as 0 | 1);
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                aria-label={`Page ${idx + 1}`}
+                aria-current={active ? 'page' : undefined}
+                className={`w-1.5 rounded-full transition-all ${
+                  active ? 'h-4 bg-white' : 'h-1.5 bg-white/35 hover:bg-white/65'
+                }`}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
