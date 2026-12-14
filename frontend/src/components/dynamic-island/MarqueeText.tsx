@@ -52,8 +52,13 @@ export function MarqueeText({
     const copy = copyRef.current;
     if (!outer || !copy) return;
     const measure = () => {
+      const clientW = outer.clientWidth;
+      if (clientW <= 0) {
+        setDistance(0);
+        return;
+      }
       const textWidth = copy.scrollWidth;
-      const overflow = textWidth - outer.clientWidth;
+      const overflow = textWidth - clientW;
       setDistance(overflow > 1 ? Math.ceil(textWidth + GAP_PX) : 0);
     };
     measure();
@@ -96,7 +101,7 @@ export function MarqueeText({
     as,
     {
       ref: outerRef,
-      className: `${baseClass} overflow-hidden whitespace-nowrap`,
+      className: `${baseClass} block min-w-0 overflow-hidden whitespace-nowrap`,
       style: {
         ...style,
         ...(scrolling ? { textAlign: 'left' as const, maskImage: mask, WebkitMaskImage: mask } : null),

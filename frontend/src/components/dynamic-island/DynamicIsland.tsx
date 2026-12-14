@@ -818,9 +818,9 @@ function DynamicIslandView({
         }
         return hoverExpandedVisual
           ? {
-              width: idleW + 32,
-              height: idleH + 4,
-              radius: Math.round((idleH + 4) / 2),
+              width: Math.max(idleW + 84, 356),
+              height: Math.max(idleH + 2, 44),
+              radius: Math.round(Math.max(idleH + 2, 44) / 2),
             }
           : {
               width: idleW,

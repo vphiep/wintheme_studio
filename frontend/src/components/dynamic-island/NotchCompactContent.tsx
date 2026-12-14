@@ -1,38 +1,12 @@
-import {
-  BatteryCharging,
-  BatteryFull,
-  BatteryLow,
-  BatteryMedium,
-  Cloud,
-  CloudDrizzle,
-  CloudFog,
-  CloudLightning,
-  CloudRain,
-  CloudSnow,
-  CloudSun,
-  Cpu,
-  LayoutGrid,
-  Sliders,
-  Sun,
-} from 'lucide-react';
+import { CloudSun, Cpu, LayoutGrid, Sliders, Sun } from 'lucide-react';
 import { NetworkIcon } from './NetworkIcon';
 import { useLiveTelemetry } from './useLiveTelemetry';
 import { useNotchWeatherCity } from './notch/useNotchTodos';
 import { useWeather, weatherKind } from './notch/useWeather';
+import { BatteryBadge, MiniGauge, WEATHER_ICONS } from './compactTelemetryWidgets';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import { useI18n } from '../../localization';
 import type { DynamicIslandState } from '../../types/liquidGlass';
-
-const WEATHER_ICONS = {
-  clear: Sun,
-  partlyCloudy: CloudSun,
-  cloudy: Cloud,
-  fog: CloudFog,
-  drizzle: CloudDrizzle,
-  rain: CloudRain,
-  snow: CloudSnow,
-  storm: CloudLightning,
-} as const;
 
 interface NotchCompactContentProps {
   state: DynamicIslandState;
@@ -149,50 +123,6 @@ export function NotchCompactContent({
   );
 }
 
-
-const loadColor = (pct: number) => (pct >= 85 ? '#F87171' : pct >= 65 ? '#FBBF24' : '#4ADE80');
-
-/** 12 px ring gauge + percentage. */
-function MiniGauge({ pct, label }: { pct: number; label: string }) {
-  const value = Math.max(0, Math.min(100, Math.round(pct)));
-  const r = 5;
-  const c = 2 * Math.PI * r;
-  return (
-    <span className="flex items-center gap-[3px]" title={`${label} ${value}%`}>
-      <span className="relative flex h-[14px] w-[14px] items-center justify-center">
-        <svg viewBox="0 0 14 14" className="absolute inset-0 h-full w-full -rotate-90" aria-hidden>
-          <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2" />
-          <circle
-            cx="7"
-            cy="7"
-            r={r}
-            fill="none"
-            stroke={loadColor(value)}
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeDasharray={`${((c * value) / 100).toFixed(2)} ${c.toFixed(2)}`}
-            style={{ transition: 'stroke-dasharray 600ms ease' }}
-          />
-        </svg>
-      </span>
-      <span className="text-[10.5px] font-semibold opacity-60">{label}</span>
-      <span className="min-w-[26px] text-[11px] font-semibold opacity-95">{value}%</span>
-    </span>
-  );
-}
-
-function BatteryBadge({ pct, charging }: { pct: number; charging: boolean }) {
-  const Icon = charging ? BatteryCharging : pct <= 20 ? BatteryLow : pct <= 60 ? BatteryMedium : BatteryFull;
-  return (
-    <span data-entrance-slot="battery" className="flex items-center gap-1">
-      <Icon
-        className="h-3.5 w-3.5"
-        style={{ color: charging ? '#4ADE80' : pct <= 20 ? '#F87171' : 'currentColor', opacity: charging || pct <= 20 ? 1 : 0.85 }}
-      />
-      <span className="text-[11px] font-semibold opacity-95">{pct}%</span>
-    </span>
-  );
-}
 
 function NotchIdleStats({
   state,

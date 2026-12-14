@@ -1,7 +1,6 @@
 import { Film, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { useAmbientColor } from '../../design-system/ambient-color';
 import type { ReactNode } from 'react';
-import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import { useI18n } from '../../localization';
 import type { MediaContentType } from '../../media/MediaTypeClassifier';
 import type { AudioSpectrumFrame, DynamicIslandState } from '../../types/liquidGlass';
@@ -10,6 +9,16 @@ import { NetworkIcon } from './NetworkIcon';
 import { MarqueeText } from './MarqueeText';
 import { UpNextHoverChip } from '../queue/UpNextHoverChip';
 import { useNextUpTrack } from '../../stores/useQueueStore';
+
+import { useNotchWeatherCity } from './notch/useNotchTodos';
+import { useWeather, weatherKind } from './notch/useWeather';
+import { useLiveTelemetry } from './useLiveTelemetry';
+import {
+  BatteryBadge,
+  MiniGauge,
+  WEATHER_ICONS,
+  weatherIconColorClass,
+} from './compactTelemetryWidgets';
 
 interface DynamicIslandCompactProps {
   state: DynamicIslandState;
@@ -35,10 +44,10 @@ export function DynamicIslandCompact({
   state,
   silhouette = 'dynamic_island',
   contentType,
-  spectrum,
-  accentHex,
+  spectrum: _spectrum,
+  accentHex: _accentHex,
   clockText,
-  vizEnabled,
+  vizEnabled: _vizEnabled,
   hovered = false,
   lightingPrimary = '#38BDF8',
   onMediaAction,
@@ -230,115 +239,92 @@ export function DynamicIslandCompact({
       </div>
     );
   }
-  const hasRealAudio =
-    vizEnabled &&
-    state.media.is_playing &&
-    Boolean(spectrum?.playing || (spectrum?.amplitude ?? 0) > 0.01);
+  return (
+    <IdleIslandContent
+      state={state}
+      clockText={clockText}
+      hovered={hovered}
+    />
+  );
+}
 
-  const bands = hasRealAudio
-    ? [
-        spectrum?.spectrum[1] ?? 0.22,
-        spectrum?.spectrum[4] ?? 0.28,
-        spectrum?.spectrum[8] ?? 0.32,
-        spectrum?.spectrum[13] ?? 0.25,
-        spectrum?.spectrum[18] ?? 0.18,
-      ]
-    : [0.22, 0.32, 0.24, 0.36, 0.22];
+function IdleIslandContent({
+  state,
+  clockText,
+  hovered,
+}: {
+  state: DynamicIslandState;
+  clockText: string;
+  hovered: boolean;
+}) {
+  const { locale, formatDate } = useI18n();
+  const { city } = useNotchWeatherCity(locale === 'vi-VN' ? 'Hồ Chí Minh' : 'London');
+  const weather = useWeather(city, locale.startsWith('vi') ? 'vi' : 'en');
+  const telemetry = useLiveTelemetry(state.telemetry);
 
-  const showWaveform =
-    state.media.has_session &&
-    contentType === 'music' &&
-    state.media.is_playing &&
-    vizEnabled;
+  const weatherReady = weather.status === 'ok';
+  const kind = weatherReady ? weatherKind(weather.data.code) : 'partlyCloudy';
+  const WeatherIcon = WEATHER_ICONS[kind];
+  const tempText = weatherReady ? `${weather.data.temperature}°` : null;
+  const idleWidth = state.config.idle_width ?? 264;
+  const showDate = hovered || idleWidth >= 300;
+  const showRam = hovered || idleWidth >= 336;
+  const showCpu = hovered || idleWidth >= 236;
+  const dateText = formatDate(new Date(), {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'numeric',
+  });
 
   return (
-    <div className="flex h-full cursor-pointer items-center justify-between gap-2.5 px-3.5">
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        {state.media.artwork_data_url && state.media.has_session ? (
-          <img
-            src={state.media.artwork_data_url}
-            alt=""
-            className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-white/25 shadow-sm"
-          />
-        ) : (
-          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/25">
-            <span
-              className="h-2 w-2 rounded-full"
-              style={{
-                backgroundColor:
-                  contentType === 'livestream' && state.media.has_session
-                    ? '#F43F5E'
-                    : state.media.is_playing
-                    ? '#67E8F9'
-                    : accentHex,
-              }}
-            />
-          </div>
-        )}
-
-        <span data-entrance-slot={state.media.has_session ? 'media' : 'clock'} className="min-w-0 flex-1">
-          <MarqueeText
-            as="span"
-            style={TYPOGRAPHY_TOKENS['body-small']}
-            className="min-w-0 flex-1 font-medium font-tabular"
-          >
-            {state.media.has_session ? state.media.title : clockText}
-          </MarqueeText>
-        </span>
-      </div>
-
-      {/* Media-type aware right indicator */}
-      {state.media.has_session && contentType === 'livestream' ? (
-        <div className="flex items-center gap-1 rounded-full bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-rose-300 ring-1 ring-rose-400/40">
+    <div className="flex h-full w-full cursor-pointer items-center justify-between gap-2.5 px-3.5 font-tabular">
+      <div className="flex min-w-0 items-center gap-2">
+        {weatherReady && (
           <span
-            className={`h-1.5 w-1.5 rounded-full bg-rose-400 ${
-              state.media.is_playing ? 'animate-pulse' : ''
-            }`}
-          />
-          {t('media:liveStream')}
-        </div>
-      ) : state.media.has_session && contentType === 'video' ? (
-        <div className="flex items-center gap-1 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] opacity-90">
-          <Film className="h-3 w-3 text-sky-300" />
-          {state.media.is_playing ? (
-            <Play className="h-2.5 w-2.5 fill-current" />
-          ) : (
-            <Pause className="h-2.5 w-2.5" />
-          )}
-        </div>
-      ) : showWaveform ? (
-        <div className="flex h-3.5 items-center gap-[2.5px]">
-          {bands.map((val, idx) => (
-            <span
-              key={idx}
-              className="w-[2.5px] rounded-full bg-cyan-200/90"
-              style={{
-                height: '12px',
-                transform: `scaleY(${Math.max(0.24, Math.min(1, val))})`,
-                transformOrigin: 'center',
-                transition: 'transform 70ms linear',
-              }}
+            data-entrance-slot="weather"
+            title={`${city} · ${tempText}`}
+            className="inline-flex shrink-0 items-center gap-1"
+          >
+            <WeatherIcon
+              className={`h-3.5 w-3.5 ${weatherIconColorClass(kind, weatherReady)}`}
             />
-          ))}
-        </div>
-      ) : state.media.has_session ? (
-        <div className="flex h-5 w-5 items-center justify-center rounded-full bg-white/10 opacity-85">
-          {state.media.is_playing ? (
-            <Play className="h-2.5 w-2.5 translate-x-[0.5px] fill-current" />
-          ) : (
-            <Pause className="h-2.5 w-2.5" />
-          )}
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 opacity-80">
-          <NetworkIcon telemetry={state.telemetry} />
-          {state.telemetry.battery_percent !== undefined && (
-            <span data-entrance-slot="battery" style={TYPOGRAPHY_TOKENS.caption} className="font-tabular">
-              {state.telemetry.battery_percent}%
+            <span className="text-[11.5px] font-semibold leading-none opacity-90">
+              {tempText}
+            </span>
+          </span>
+        )}
+        {weatherReady && <span className="h-3 w-px shrink-0 bg-current opacity-15" />}
+        <div
+          data-entrance-slot="clock"
+          className="flex min-w-0 items-baseline gap-1.5 whitespace-nowrap"
+        >
+          <span className="text-[12.5px] font-bold leading-none tracking-tight">
+            {clockText}
+          </span>
+          {showDate && (
+            <span className="truncate text-[10.5px] font-medium leading-none opacity-55">
+              {dateText}
             </span>
           )}
         </div>
-      )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {telemetry.mic_in_use && (
+          <span
+            aria-hidden
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_6px_#F59E0B]"
+          />
+        )}
+        {showCpu && (
+          <MiniGauge pct={telemetry.cpu_usage_percent} label="CPU" hideLabel={!hovered} />
+        )}
+        {showRam && <MiniGauge pct={telemetry.memory_usage_percent} label="RAM" />}
+        {telemetry.battery_percent !== undefined && telemetry.battery_percent !== null && (
+          <BatteryBadge pct={telemetry.battery_percent} charging={telemetry.on_ac_power} />
+        )}
+        <NetworkIcon telemetry={telemetry} className="h-3.5 w-3.5" onlineClassName="opacity-85" />
+      </div>
     </div>
   );
 }

@@ -130,7 +130,7 @@ export function useWeather(city: string, language: string): WeatherState {
 }
 
 /** WMO weather code → i18n key suffix under `dynamic-island:weather.*`. */
-export function weatherKind(code: number):
+export type WeatherKind =
   | 'clear'
   | 'partlyCloudy'
   | 'cloudy'
@@ -138,7 +138,9 @@ export function weatherKind(code: number):
   | 'drizzle'
   | 'rain'
   | 'snow'
-  | 'storm' {
+  | 'storm';
+
+export function weatherKind(code: number): WeatherKind {
   if (code === 0) return 'clear';
   if (code <= 2) return 'partlyCloudy';
   if (code === 3) return 'cloudy';
