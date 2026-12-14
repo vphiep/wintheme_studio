@@ -1,5 +1,10 @@
+pub mod app_icon_service;
+pub mod app_identity_service;
 pub mod app_state_manager;
 pub mod external_queue;
 pub mod island_service;
+pub mod notification_manager;
 pub mod queue_service;
+pub mod screen_time;
+pub mod search;
 pub mod smart_island;

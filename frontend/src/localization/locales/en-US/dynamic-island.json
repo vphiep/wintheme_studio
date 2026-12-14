@@ -57,9 +57,11 @@
       "media": "Media",
       "queue": "Queue",
       "apps": "Apps",
+      "notifications": "Alerts",
       "lighting": "Lighting",
       "quick": "Quick",
       "system": "System",
+      "screenTime": "Screen Time",
       "shelf": "Shelf",
       "calendar": "Calendar"
     },
@@ -77,6 +79,35 @@
     "snooze10": "Snooze 10 min",
     "done": "Done",
     "reminderMeta": "Reminder"
+  },
+  "notificationCenter": {
+    "title": "Notification Center",
+    "unreadOnly": "Unread",
+    "markAllRead": "Mark all read",
+    "clearAll": "Clear all",
+    "clearGroup": "Clear app notifications",
+    "dismiss": "Dismiss",
+    "empty": "No notifications yet.",
+    "previewHidden": "Preview hidden by privacy settings",
+    "hidePreviews": "Hide Previews",
+    "enableAccess": "Grant Access",
+    "startListener": "Start Listener",
+    "stopListener": "Stop",
+    "openWindowsPrivacy": "Windows Privacy",
+    "onboardingPackageTitle": "Windows Package Identity Required for Native Notifications",
+    "onboardingDeniedTitle": "Windows Notification Access Denied",
+    "onboardingConnectedTitle": "Listening to Windows Notifications",
+    "onboardingConnectedDesc": "Native Windows notifications are normalized and synced into Notification Center and Dynamic Island.",
+    "onboardingPromptTitle": "Enable Windows Notification Listener",
+    "onboardingPromptDesc": "WinTheme Studio receives notification titles and bodies locally to group them and display them on Dynamic Island. Never uploaded externally.",
+    "status": {
+      "listening": "Connected",
+      "packageIdentityRequired": "Unpackaged Mode",
+      "permissionRequired": "Permission Needed",
+      "permissionDenied": "Access Denied",
+      "stopped": "Stopped",
+      "error": "Error"
+    }
   },
   "notch": {
     "volume": "Volume",
@@ -279,14 +310,34 @@
   },
   "apps": {
     "title": "Quick Apps",
-    "addApp": "Add App",
+    "addApp": "Search & Add",
     "done": "Done",
     "back": "Back",
-    "searchPlaceholder": "Search installed apps or paste .exe / .lnk path...",
+    "searchPlaceholder": "Search apps, files, folders, Settings, or .exe / .lnk...",
     "addCustom": "Pin \"{{target}}\"",
-    "noMatches": "No matching apps found",
-    "empty": "No pinned apps yet. Click Add App to pin shortcuts.",
-    "unpin": "Unpin app"
+    "noMatches": "No matching apps, files, or settings found",
+    "empty": "No pinned apps yet. Click Search & Add to pin shortcuts.",
+    "unpin": "Unpin app",
+    "searching": "Searching Windows...",
+    "filterAll": "All",
+    "filterApps": "Apps",
+    "filterSettings": "Settings",
+    "filterFolders": "Folders",
+    "filterFiles": "Files",
+    "groupApplication": "Applications",
+    "groupSetting": "Windows Settings",
+    "groupFolder": "Folders",
+    "groupFile": "Files",
+    "open": "Open",
+    "reveal": "Reveal in Explorer",
+    "pin": "Pin",
+    "indexFolders": "Indexed Folders",
+    "addFolderPlaceholder": "Paste folder path to index (e.g. D:\\Projects)",
+    "addFolder": "Add",
+    "refreshIndex": "Reindex",
+    "windowsSearchOn": "Windows Search Active",
+    "windowsSearchOff": "Local Index Mode",
+    "removeFolder": "Remove indexed folder"
   },
   "interaction": {
     "hideTemporarily": "Hide for {{seconds}} s",
@@ -525,5 +576,42 @@
         "description": "Low-glare charcoal matte surface stripped of ambient wash for distraction-free focus."
       }
     }
+  },
+  "calendar": {
+    "today": "Today",
+    "emptyDay": "Nothing on this day",
+    "reminderPlaceholder": "Add a reminder, e.g. Meet...",
+    "addReminder": "Add reminder",
+    "removeReminder": "Delete reminder",
+    "jumpToToday": "Jump to today",
+    "prevMonth": "Previous month",
+    "nextMonth": "Next month"
+  },
+  "systemMonitor": {
+    "searchPlaceholder": "Find an app",
+    "memory": "Memory",
+    "openTaskManager": "Open Task Manager",
+    "noProcesses": "Sampling running applications...",
+    "endTask": "End {{name}}"
+  },
+  "screenTime": {
+    "today": "Today",
+    "sevenDays": "7 days",
+    "clear": "Clear usage data",
+    "last7DaysLabel": "Last 7 days",
+    "background": "background",
+    "empty": "Screen time builds automatically as you use Windows applications."
+  },
+  "quickControls": {
+    "bluetooth": "Bluetooth",
+    "airplane": "Airplane mode",
+    "accessibility": "Accessibility",
+    "energySaver": "Energy saver",
+    "liveCaptions": "Live captions",
+    "nightLight": "Night light",
+    "wifi": "Wi-Fi",
+    "soundSettings": "Sound",
+    "volumeMixer": "Volume mixer",
+    "displaySettings": "Display settings"
   }
 }

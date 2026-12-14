@@ -378,6 +378,7 @@ export function IslandInteractionPanel({
             themeId={config.theme_id}
             tone="dark"
             accentHex="#38BDF8"
+            placement="preview"
           />
         </div>
       </StudioSection>

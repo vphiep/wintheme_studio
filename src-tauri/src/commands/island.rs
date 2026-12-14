@@ -123,8 +123,8 @@ pub async fn push_island_notification(
     severity: String,
 ) -> AppResult<DynamicIslandState> {
     state
-        .island
-        .push_notification(&app, title, body, app_name, severity)
+        .notifications
+        .push_internal(&app, title, body, app_name, severity)
 }
 
 #[tauri::command]
@@ -133,6 +133,9 @@ pub async fn dismiss_island_notification(
     state: State<'_, AppState>,
     notification_id: Option<String>,
 ) -> AppResult<DynamicIslandState> {
+    if let Some(ref id) = notification_id {
+        state.notifications.sync_banner_dismissed(&app, id);
+    }
     state.island.dismiss_notification(&app, notification_id)
 }
 

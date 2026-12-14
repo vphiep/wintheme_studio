@@ -7,6 +7,7 @@ export type NotchHubPage =
   | 'media'
   | 'queue'
   | 'apps'
+  | 'notifications'
   | 'widgets'
   | 'utilities'
   | 'todolist'
@@ -16,22 +17,23 @@ export type NotchHubPage =
   | 'calendar'
   | 'lighting'
   | 'quick'
-  | 'system';
+  | 'system'
+  | 'screen_time';
 
 export const NOTCH_HUB_PAGES: NotchHubPage[] = [
   'media',
-  'queue',
   'apps',
+  'calendar',
+  'todolist',
   'widgets',
   'utilities',
-  'todolist',
-  'clipboard',
-  'audio_studio',
   'shelf',
-  'calendar',
-  'lighting',
-  'quick',
   'system',
+  'screen_time',
+  'clipboard',
+  'notifications',
+  'audio_studio',
+  'quick',
 ];
 
 interface NotchHeaderBarProps {

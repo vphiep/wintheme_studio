@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  IgnorableNamespaces="uap uap3 uap10 rescap desktop6">
+
+  <!-- Sparse Package manifest granting WinTheme Studio external-location Windows Package Identity.
+       scripts/SparsePackage.ps1 stamps Identity/@Publisher (must match the signing certificate Subject DN)
+       and monotonic Version into a staging directory before packing with MakeAppx.exe.
+       Never commit .pfx files, private keys, or certificate passwords to source control. -->
+  <Identity
+    Name="studio.wintheme.app"
+    Publisher="CN=WinThemeStudioDev"
+    Version="0.2.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>WinTheme Studio</DisplayName>
+    <PublisherDisplayName>WinTheme Studio</PublisherDisplayName>
+    <Logo>icons\128x128.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+    <!-- Preserve physical LocalAppData\WinThemeStudio SQLite DB, WebView2 data, cache, and HKCU registry without Desktop Bridge virtualization -->
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="WinThemeStudio"
+      Executable="wintheme-studio.exe"
+      uap10:TrustLevel="mediumIL"
+      uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="WinTheme Studio"
+        Description="Liquid Glass customization suite and Dynamic Island for Windows 11"
+        BackgroundColor="#070A10"
+        Square150x150Logo="icons\128x128.png"
+        Square44x44Logo="icons\32x32.png" />
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <uap3:Capability Name="userNotificationListener" />
+  </Capabilities>
+</Package>

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ApplicationInfo } from '../../../types/liquidGlass';
+import { mergeResolvedIconsIntoPinned } from './appIconDisplay.ts';
 
 export type PinnedAppIconKey =
   | 'folder'
@@ -20,6 +22,8 @@ export interface PinnedAppItem {
   target: string;
   iconKey: PinnedAppIconKey;
   accent: string;
+  appId?: string;
+  iconUri?: string;
 }
 
 const STORAGE_KEY = 'wintheme.notch.pinnedApps.v1';
@@ -104,21 +108,34 @@ export function usePinnedApps() {
     };
   }, []);
 
-  const pinApp = useCallback((target: string, label?: string) => {
-    const cleanTarget = target.trim().replace(/^["']|["']$/g, '');
-    if (!cleanTarget) return;
-    const cleanLabel = (label?.trim() || cleanAppLabelFromPath(cleanTarget)).slice(0, 32);
+  const pinApp = useCallback(
+    (target: string, label?: string, meta?: { appId?: string; iconUri?: string }) => {
+      const cleanTarget = target.trim().replace(/^["']|["']$/g, '');
+      if (!cleanTarget) return;
+      const cleanLabel = (label?.trim() || cleanAppLabelFromPath(cleanTarget)).slice(0, 32);
+      const current = readApps();
+      if (current.some((a) => a.target.toLowerCase() === cleanTarget.toLowerCase())) return;
+      const { iconKey, accent } = inferAppMeta(cleanLabel, cleanTarget);
+      const next: PinnedAppItem = {
+        id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: cleanLabel,
+        target: cleanTarget,
+        iconKey,
+        accent,
+        appId: meta?.appId,
+        iconUri: meta?.iconUri,
+      };
+      writeApps([...current, next].slice(0, MAX_PINNED_APPS));
+    },
+    [],
+  );
+
+  const updateAppIcons = useCallback((resolved: readonly ApplicationInfo[]) => {
     const current = readApps();
-    if (current.some((a) => a.target.toLowerCase() === cleanTarget.toLowerCase())) return;
-    const { iconKey, accent } = inferAppMeta(cleanLabel, cleanTarget);
-    const next: PinnedAppItem = {
-      id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      label: cleanLabel,
-      target: cleanTarget,
-      iconKey,
-      accent,
-    };
-    writeApps([...current, next].slice(0, MAX_PINNED_APPS));
+    const { items, changed } = mergeResolvedIconsIntoPinned(current, resolved);
+    if (changed) {
+      writeApps(items);
+    }
   }, []);
 
   const unpinApp = useCallback((id: string) => {
@@ -129,5 +146,5 @@ export function usePinnedApps() {
     writeApps(DEFAULT_PINNED_APPS);
   }, []);
 
-  return { apps, pinApp, unpinApp, resetApps };
+  return { apps, pinApp, unpinApp, resetApps, updateAppIcons };
 }

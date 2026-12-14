@@ -5,7 +5,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipBuild,
-    [switch]$NoRun
+    [switch]$NoRun,
+    [switch]$RegisterIdentity
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +43,13 @@ if (-not (Test-Path $releaseExe)) {
 if ($NoRun) {
     Write-Step 'Build Release hoan tat (-NoRun: khong chay app).'
     return
+}
+
+if ($RegisterIdentity) {
+    Write-Step 'Dang ky Sparse Package Identity (Dev) cho thu muc release...'
+    & (Join-Path $PSScriptRoot 'SparsePackage.ps1') -Action dev-cert -TrustDevCert
+    & (Join-Path $PSScriptRoot 'SparsePackage.ps1') -Action pack -SigningMode dev
+    & (Join-Path $PSScriptRoot 'SparsePackage.ps1') -Action register -ExternalLocation (Split-Path -Parent $releaseExe) -Repair
 }
 
 Write-Step 'Chay WinTheme Studio (Release)...'

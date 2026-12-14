@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AppPreferences,
   CurrentAppearanceSnapshot,
@@ -11,15 +12,26 @@ import type {
   DynamicIslandConfig,
   DynamicIslandMode,
   DynamicIslandState,
+  IndexedRootConfig,
   InstalledAppShortcut,
+  PackageIdentityDiagnostics,
+  SearchIndexStats,
+  SearchQueryRequest,
+  SearchQueryResponse,
   LightingStudioConfig,
   LiquidGlassWorkspace,
   MediaSessionInfo,
+  NotificationCenterSnapshot,
+  NotificationListenerSnapshot,
+  NotificationPreferences,
   PlaybackQueueSnapshot,
+  QuickControlsSnapshot,
   QueueInsertTarget,
   QueueSection,
+  ScreenTimeReport,
   SmartIslandStatus,
   SpotifyAuthStatus,
+  SystemMonitorSnapshot,
   SystemTelemetry,
 } from '../types/liquidGlass';
 
@@ -245,6 +257,24 @@ const emptyQueueSnapshot = (): PlaybackQueueSnapshot => ({
 });
 
 export const tauriClient = {
+  getPackageIdentityDiagnostics: () =>
+    call<PackageIdentityDiagnostics>('get_package_identity_diagnostics', undefined, () => ({
+      windowsBuild: 26200,
+      supportsSparseMsix: true,
+      hasPackageIdentity: false,
+      packageFamilyName: null,
+      packageFullName: null,
+      executablePath: null,
+      localDataDir: '',
+      databasePath: '',
+      databaseExists: false,
+      databaseBytes: 0,
+      isVirtualizedAppdata: false,
+      notificationListenerSupported: false,
+      listenerState: 'package_identity_required',
+      actionableHint: 'Preview mode: Windows Package Identity unavailable.',
+    })),
+
   getSystemDiagnostics: () =>
     call<SystemDiagnostics>('get_system_diagnostics', undefined, () => ({
       windows: {
@@ -585,12 +615,64 @@ export const tauriClient = {
 
   discoverInstalledApps: () =>
     call<InstalledAppShortcut[]>('discover_installed_apps', undefined, () => [
-      { name: 'File Explorer', target: 'explorer.exe' },
-      { name: 'Windows Terminal', target: 'wt.exe' },
-      { name: 'Notepad', target: 'notepad.exe' },
-      { name: 'Windows Settings', target: 'ms-settings:' },
-      { name: 'Task Manager', target: 'taskmgr.exe' },
+      { id: 'builtin:explorer.exe', name: 'File Explorer', target: 'explorer.exe', source: 'builtin' },
+      { id: 'builtin:wt.exe', name: 'Windows Terminal', target: 'wt.exe', source: 'builtin' },
+      { id: 'builtin:notepad.exe', name: 'Notepad', target: 'notepad.exe', source: 'builtin' },
+      { id: 'builtin:ms-settings:', name: 'Windows Settings', target: 'ms-settings:', source: 'builtin' },
+      { id: 'builtin:taskmgr.exe', name: 'Task Manager', target: 'taskmgr.exe', source: 'builtin' },
     ]),
+
+  resolveAppIdentities: (targets: string[]) =>
+    call<InstalledAppShortcut[]>('resolve_app_identities', { targets }, () => []),
+
+  searchWorkspace: (request: SearchQueryRequest) =>
+    call<SearchQueryResponse>('search_workspace', { request }, () => ({
+      requestId: request.requestId,
+      query: request.query,
+      elapsedMs: 1,
+      cancelled: false,
+      results: [],
+      indexStats: {
+        indexedFiles: 0,
+        indexedFolders: 0,
+        indexedApps: 0,
+        indexing: false,
+        windowsSearchAvailable: false,
+        roots: [],
+      },
+    })),
+
+  executeSearchAction: (resultId: string, actionId: string) =>
+    call<void>('execute_search_action', { resultId, actionId }, () => undefined),
+
+  getSearchIndexStats: () =>
+    call<SearchIndexStats>('get_search_index_stats', undefined, () => ({
+      indexedFiles: 0,
+      indexedFolders: 0,
+      indexedApps: 0,
+      indexing: false,
+      windowsSearchAvailable: false,
+      roots: [],
+    })),
+
+  addSearchIndexedRoot: (path: string) =>
+    call<IndexedRootConfig[]>('add_search_indexed_root', { path }, () => []),
+
+  setSearchIndexedRootEnabled: (path: string, enabled: boolean) =>
+    call<IndexedRootConfig[]>('set_search_indexed_root_enabled', { path, enabled }, () => []),
+
+  removeSearchIndexedRoot: (path: string) =>
+    call<IndexedRootConfig[]>('remove_search_indexed_root', { path }, () => []),
+
+  refreshSearchIndex: () =>
+    call<SearchIndexStats>('refresh_search_index', undefined, () => ({
+      indexedFiles: 0,
+      indexedFolders: 0,
+      indexedApps: 0,
+      indexing: false,
+      windowsSearchAvailable: false,
+      roots: [],
+    })),
 
   setMicMute: (muted: boolean) =>
     call<SystemTelemetry>('set_mic_mute', { muted }, () => {
@@ -645,6 +727,68 @@ export const tauriClient = {
       output: 'Speakers (Realtek Audio)',
       input: 'Microphone Array (Realtek Audio)',
     })),
+
+  getSystemMonitorSnapshot: () =>
+    call<SystemMonitorSnapshot>('get_system_monitor_snapshot', undefined, () => ({
+      cpu_percent: previewIslandState.telemetry.cpu_usage_percent,
+      ram_percent: previewIslandState.telemetry.memory_usage_percent,
+      gpu_percent: null,
+      gpu_temp_c: null,
+      disk_bytes_per_sec: 0,
+      net_bytes_per_sec: 0,
+      processes: [],
+    })),
+
+  terminateProcessGroup: (pids: number[], key: string) =>
+    call<number>('terminate_process_group', { pids, key }, () => 0),
+
+  openTaskManager: () => call<void>('open_task_manager', undefined, () => undefined),
+
+  getScreenTimeReport: () =>
+    call<ScreenTimeReport>('get_screen_time_report', undefined, () => ({
+      today_key: new Date().toISOString().slice(0, 10),
+      today_total_foreground_secs: 0,
+      week_total_foreground_secs: 0,
+      days: [],
+      week_apps: [],
+    })),
+
+  clearScreenTimeData: () => call<void>('clear_screen_time_data', undefined, () => undefined),
+
+  getQuickControlsSnapshot: () =>
+    call<QuickControlsSnapshot>('get_quick_controls_snapshot', undefined, () => ({
+      volume_percent: previewIslandState.telemetry.volume_percent,
+      muted: previewIslandState.telemetry.muted,
+      mic_muted: !previewIslandState.telemetry.mic_active,
+      brightness_percent: previewIslandState.telemetry.brightness_percent ?? 80,
+      brightness_supported: previewIslandState.telemetry.brightness_supported ?? true,
+      output_devices: [
+        { id: 'default', name: 'Speakers (Realtek Audio)', is_default: true },
+      ],
+      bluetooth_on: null,
+      wifi_on: null,
+      airplane_mode: false,
+      energy_saver: false,
+      live_captions: false,
+      night_light: null,
+      dark_mode: true,
+    })),
+
+  setDefaultAudioOutputDevice: (deviceId: string) =>
+    call<void>('set_default_audio_output_device', { deviceId }, () => undefined),
+
+  toggleBluetoothRadio: () => call<boolean | null>('toggle_bluetooth_radio', undefined, () => null),
+
+  toggleWifiRadio: () => call<boolean | null>('toggle_wifi_radio', undefined, () => null),
+
+  toggleNightLight: () => call<boolean | null>('toggle_night_light', undefined, () => null),
+
+  toggleLiveCaptions: () => call<boolean>('toggle_live_captions', undefined, () => false),
+
+  toggleEnergySaver: () => call<boolean>('toggle_energy_saver', undefined, () => false),
+
+  openWindowsSettingsPage: (page: string) =>
+    call<void>('open_windows_settings_page', { page }, () => undefined),
 
   setTrayLanguage: (locale: string) =>
     call<void>('set_tray_language', { locale }, () => undefined),
@@ -751,4 +895,122 @@ export const tauriClient = {
 
   refreshExternalQueue: () =>
     call<PlaybackQueueSnapshot>('refresh_external_queue', undefined, emptyQueueSnapshot),
+
+  getNotificationCenterSnapshot: () =>
+    call<NotificationCenterSnapshot>('get_notification_center_snapshot', undefined, () => ({
+      notifications: [],
+      unreadCount: 0,
+      listener: {
+        state: 'package_identity_required',
+        hasPackageIdentity: false,
+        permissionGranted: false,
+        receivedCount: 0,
+        activeWindowsCount: 0,
+        preferences: {
+          privacyHidePreviews: false,
+          retentionMaxRecords: 200,
+          retentionMaxDays: 14,
+          excludedAppIds: [],
+        },
+      },
+    })),
+
+  getNotificationListenerStatus: () =>
+    call<NotificationListenerSnapshot>('get_notification_listener_status', undefined, () => ({
+      state: 'package_identity_required',
+      hasPackageIdentity: false,
+      permissionGranted: false,
+      receivedCount: 0,
+      activeWindowsCount: 0,
+      preferences: {
+        privacyHidePreviews: false,
+        retentionMaxRecords: 200,
+        retentionMaxDays: 14,
+        excludedAppIds: [],
+      },
+    })),
+
+  requestNotificationAccess: () =>
+    call<NotificationListenerSnapshot>('request_notification_access', undefined, () => ({
+      state: 'package_identity_required',
+      hasPackageIdentity: false,
+      permissionGranted: false,
+      receivedCount: 0,
+      activeWindowsCount: 0,
+      preferences: {
+        privacyHidePreviews: false,
+        retentionMaxRecords: 200,
+        retentionMaxDays: 14,
+        excludedAppIds: [],
+      },
+    })),
+
+  startNotificationListener: () =>
+    call<NotificationListenerSnapshot>('start_notification_listener', undefined, () => ({
+      state: 'package_identity_required',
+      hasPackageIdentity: false,
+      permissionGranted: false,
+      receivedCount: 0,
+      activeWindowsCount: 0,
+      preferences: {
+        privacyHidePreviews: false,
+        retentionMaxRecords: 200,
+        retentionMaxDays: 14,
+        excludedAppIds: [],
+      },
+    })),
+
+  stopNotificationListener: () =>
+    call<NotificationListenerSnapshot>('stop_notification_listener', undefined, () => ({
+      state: 'stopped',
+      hasPackageIdentity: false,
+      permissionGranted: false,
+      receivedCount: 0,
+      activeWindowsCount: 0,
+      preferences: {
+        privacyHidePreviews: false,
+        retentionMaxRecords: 200,
+        retentionMaxDays: 14,
+        excludedAppIds: [],
+      },
+    })),
+
+  markNotificationRead: (id: string, read = true) =>
+    call<void>('mark_notification_read', { id, read }, () => undefined),
+
+  markAllNotificationsRead: () =>
+    call<void>('mark_all_notifications_read', undefined, () => undefined),
+
+  dismissNotificationRecord: (id: string, removeFromWindows = true) =>
+    call<void>('dismiss_notification_record', { id, removeFromWindows }, () => undefined),
+
+  clearNotificationGroup: (groupKey: string) =>
+    call<void>('clear_notification_group', { groupKey }, () => undefined),
+
+  clearAllNotifications: () =>
+    call<void>('clear_all_notifications', undefined, () => undefined),
+
+  openNotificationSource: (id: string) =>
+    call<void>('open_notification_source', { id }, () => undefined),
+
+  updateNotificationPreferences: (preferences: NotificationPreferences) =>
+    call<NotificationPreferences>('update_notification_preferences', { preferences }, () => preferences),
+
+  onNotificationCenterChanged: async (
+    handler: (snapshot: NotificationCenterSnapshot) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => undefined;
+    return listen<NotificationCenterSnapshot>('notifications:center-updated', (ev) => {
+      handler(ev.payload);
+    });
+  },
+
+  onNotificationListenerStatusChanged: async (
+    handler: (snapshot: NotificationListenerSnapshot) => void,
+  ): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => undefined;
+    return listen<NotificationListenerSnapshot>('notifications:listener-status', (ev) => {
+      handler(ev.payload);
+    });
+  },
 };

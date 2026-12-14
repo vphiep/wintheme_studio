@@ -599,7 +599,17 @@ impl IslandService {
             app_name,
             severity,
             timestamp: Utc::now().to_rfc3339(),
+            application_id: None,
+            icon_uri: None,
         };
+        self.push_notification_record(app, notification)
+    }
+
+    pub fn push_notification_record(
+        &self,
+        app: &AppHandle,
+        notification: IslandNotification,
+    ) -> AppResult<DynamicIslandState> {
         let next = {
             let mut guard = self.lock_state()?;
             let mut sup = self
@@ -716,6 +726,8 @@ mod tests {
             app_name: "WinTheme".to_string(),
             severity: "info".to_string(),
             timestamp: "2026-12-06T12:00:00Z".to_string(),
+            application_id: None,
+            icon_uri: None,
         }
     }
 

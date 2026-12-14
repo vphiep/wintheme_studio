@@ -511,12 +511,20 @@ impl Win32Platform {
             "explorer.exe" | "wt.exe" | "cmd.exe" | "notepad.exe" | "calc.exe" | "taskmgr.exe"
         );
         let lower = target.to_ascii_lowercase();
-        let is_settings_uri = lower.starts_with("ms-settings:") || lower == "ms-screenclip:";
+        let is_settings_uri = lower.starts_with("ms-settings:")
+            || lower == "ms-screenclip:"
+            || lower == "microsoft.windows.camera:";
+        let is_apps_folder = target
+            .get(..17)
+            .filter(|p| p.eq_ignore_ascii_case("shell:appsfolder\\"))
+            .and_then(|_| target.get(17..))
+            .map(crate::platform::app_discovery::is_safe_aumid)
+            .unwrap_or(false);
         let is_start_lnk = lower.ends_with(".lnk") && Path::new(target).is_file();
         let is_local_exe =
             lower.ends_with(".exe") && Path::new(target).is_absolute() && Path::new(target).is_file();
 
-        if !allowed_builtin && !is_settings_uri && !is_start_lnk && !is_local_exe {
+        if !allowed_builtin && !is_settings_uri && !is_apps_folder && !is_start_lnk && !is_local_exe {
             return Err(AppError::SecurityViolation(format!(
                 "Target not permitted by launcher policy: {target}"
             )));

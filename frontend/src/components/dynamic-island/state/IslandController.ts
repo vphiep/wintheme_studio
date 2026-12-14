@@ -388,8 +388,17 @@ function deriveBackendMode(s: IslandControllerSnapshot): DynamicIslandMode {
   return 'compact';
 }
 
+/** Derives natural priority for a Media activity from its pinned/playback payload. */
+function naturalMediaPriority(act: IslandActivity): number {
+  const mp = act.payload as MediaActivityPayload | undefined;
+  if (mp?.pinnedSession) return ACTIVITY_PRIORITY.MEDIA_PINNED;
+  return mp?.media?.is_playing
+    ? ACTIVITY_PRIORITY.MEDIA_PLAYING
+    : ACTIVITY_PRIORITY.MEDIA_PAUSED;
+}
+
 /**
- * Pure deterministic reducer for the Dynamic Island Controller.
+ * Pure reducer transitions for Dynamic Island state. Can be executed directly without DOM.
  * All presentation, interaction, activity lifecycle, priority, and overlay transitions
  * flow through this single reducer.
  */
@@ -757,6 +766,12 @@ export function reduceIslandController(
       }
 
       if (event.view === 'media' && reg.activities['media:active'] && !isTerminalActivityStatus(reg.activities['media:active'].status)) {
+        // Switching back to the Media page must dismiss the Custom hub overlay (USER_PANEL priority 80)
+        // and elevate media:active above passive background tasks (e.g. timer/clipboard) so the
+        // player reliably takes focus even when playback is paused.
+        if (reg.activities['custom:hub'] && !isTerminalActivityStatus(reg.activities['custom:hub'].status)) {
+          reg = transitionActivityStatus(reg, 'custom:hub', 'DISMISSED', now);
+        }
         const mediaAct = reg.activities['media:active'];
         reg = {
           ...reg,
@@ -764,12 +779,28 @@ export function reduceIslandController(
             ...reg.activities,
             'media:active': {
               ...mediaAct,
+              priority: Math.max(mediaAct.priority, ACTIVITY_PRIORITY.MEDIA_PINNED),
               preferredPresentation: 'EXPANDED',
               updatedAtMs: now,
             },
           },
         };
       } else {
+        const mediaAct = reg.activities['media:active'];
+        if (mediaAct && !isTerminalActivityStatus(mediaAct.status) && mediaAct.preferredPresentation === 'EXPANDED') {
+          reg = {
+            ...reg,
+            activities: {
+              ...reg.activities,
+              'media:active': {
+                ...mediaAct,
+                priority: naturalMediaPriority(mediaAct),
+                preferredPresentation: 'COMPACT',
+                updatedAtMs: now,
+              },
+            },
+          };
+        }
         const registered = registerOrUpdateActivity(
           reg,
           {
@@ -960,7 +991,7 @@ export function reduceIslandController(
           reg = transitionActivityStatus(reg, transientId, 'DISMISSED', now);
         }
       }
-      // Reset media preferredPresentation back to COMPACT when collapsed
+      // Reset media preferredPresentation & natural priority back to COMPACT when collapsed
       const mediaAct = reg.activities['media:active'];
       if (mediaAct && !isTerminalActivityStatus(mediaAct.status)) {
         reg = {
@@ -969,6 +1000,7 @@ export function reduceIslandController(
             ...reg.activities,
             'media:active': {
               ...mediaAct,
+              priority: naturalMediaPriority(mediaAct),
               preferredPresentation: 'COMPACT',
             },
           },
@@ -1297,6 +1329,9 @@ export function reduceIslandController(
         );
         if (prevPreferred === 'EXPANDED') {
           input.preferredPresentation = 'EXPANDED';
+          if (state.activeExpandedView === 'media' && prevMedia) {
+            input.priority = Math.max(input.priority ?? 0, prevMedia.priority);
+          }
         }
         reg = registerOrUpdateActivity(reg, input, now).registry;
       } else if (reg.activities['media:active'] && !isTerminalActivityStatus(reg.activities['media:active'].status)) {
@@ -1348,7 +1383,8 @@ export function reduceIslandController(
 
       for (const n of incomingNotifs) {
         const urgency = urgencyFromSeverity(n.severity);
-        const groupKey = `${(n.app_name || 'system').trim().toLowerCase()}:${urgency}`;
+        const appIdentity = (n.application_id || n.app_name || 'system').trim().toLowerCase();
+        const groupKey = `${appIdentity}:${urgency}`;
         const actId = `notif-backend:${groupKey}`;
         const existing = reg.activities[actId];
         const existingItemIncluded =

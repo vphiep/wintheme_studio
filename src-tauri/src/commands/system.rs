@@ -2,6 +2,9 @@ use tauri::{AppHandle, State};
 
 use crate::errors::AppResult;
 use crate::models::settings::{AppPreferences, SystemDiagnostics};
+use crate::platform::package_identity::{
+    probe_package_identity_diagnostics, PackageIdentityDiagnostics,
+};
 use crate::platform::win32::Win32Platform;
 use crate::services::app_state_manager::ApplicationStateManager;
 use crate::AppState;
@@ -11,6 +14,16 @@ pub async fn get_system_diagnostics() -> AppResult<SystemDiagnostics> {
     Ok(SystemDiagnostics {
         windows: Win32Platform::probe_windows_version(),
     })
+}
+
+#[tauri::command]
+pub async fn get_package_identity_diagnostics(
+    state: State<'_, AppState>,
+) -> AppResult<PackageIdentityDiagnostics> {
+    Ok(probe_package_identity_diagnostics(
+        &state.paths.data_dir,
+        &state.paths.db_path,
+    ))
 }
 
 #[tauri::command]

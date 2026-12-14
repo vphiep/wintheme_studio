@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AppWindow,
@@ -8,23 +8,41 @@ import {
   Code2,
   FileText,
   Folder,
+  FolderCog,
+  FolderOpen,
   Gamepad2,
   Globe,
   MessageSquare,
   Music2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Settings,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
-import type { InstalledAppShortcut } from '../../../types/liquidGlass';
+import type {
+  SearchIndexStats,
+  SearchResult,
+  SearchResultType,
+} from '../../../types/liquidGlass';
+import { AppIcon } from './AppIcon';
+import { collectTargetsMissingIcons } from './appIconDisplay';
 import type { NotchHubPage } from './NotchIconNavBar';
 import {
+  groupSearchResults,
+  isFreshSearchResponse,
+  moveSelectionIndex,
+  resolvePrimarySearchActionId,
+  type SearchFilterCategory,
+} from './searchHelpers';
+import {
   cleanAppLabelFromPath,
+  inferAppMeta,
   type PinnedAppIconKey,
   type PinnedAppItem,
   usePinnedApps,
@@ -63,44 +81,114 @@ export function NotchAppsView({
   onActivity,
 }: NotchAppsViewProps) {
   const { t } = useI18n();
-  const { apps, pinApp, unpinApp, resetApps } = usePinnedApps();
+  const { apps, pinApp, unpinApp, resetApps, updateAppIcons } = usePinnedApps();
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
-  const [installed, setInstalled] = useState<InstalledAppShortcut[]>([]);
-  const [loadingInstalled, setLoadingInstalled] = useState(false);
+  const [filterCategory, setFilterCategory] = useState<SearchFilterCategory>('all');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [showIndexSettings, setShowIndexSettings] = useState(false);
+  const [indexStats, setIndexStats] = useState<SearchIndexStats | null>(null);
+  const [newRootInput, setNewRootInput] = useState('');
   const [launchedId, setLaunchedId] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const attemptedTargetsRef = useRef<Set<string>>(new Set());
+  const requestSeqRef = useRef(0);
+  const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   useEffect(() => {
-    if (!adding || installed.length > 0) return;
+    const missing = collectTargetsMissingIcons(apps).filter(
+      (target) => !attemptedTargetsRef.current.has(target.toLowerCase()),
+    );
+    if (missing.length === 0) return;
+    for (const target of missing) {
+      attemptedTargetsRef.current.add(target.toLowerCase());
+    }
     let cancelled = false;
-    setLoadingInstalled(true);
     void tauriClient
-      .discoverInstalledApps()
-      .then((list) => {
-        if (!cancelled) setInstalled(list);
+      .resolveAppIdentities(missing)
+      .then((resolved) => {
+        if (!cancelled && resolved.length > 0) {
+          updateAppIcons(resolved);
+        }
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setLoadingInstalled(false);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [adding, installed.length]);
+  }, [apps, updateAppIcons]);
+
+  useEffect(() => {
+    if (!adding) return;
+    const reqId = ++requestSeqRef.current;
+    const delayMs = query.trim().length > 0 ? 110 : 0;
+    let cancelled = false;
+    setSearching(true);
+    setSearchError(null);
+
+    const timer = window.setTimeout(() => {
+      const types: SearchResultType[] | undefined =
+        filterCategory === 'all' ? undefined : [filterCategory];
+      void tauriClient
+        .searchWorkspace({ requestId: reqId, query, limit: 60, types })
+        .then((resp) => {
+          if (cancelled || !isFreshSearchResponse(resp, requestSeqRef.current)) return;
+          setSearchResults(resp.results);
+          setIndexStats(resp.indexStats);
+          setSelectedIndex(resp.results.length > 0 ? 0 : -1);
+          // Patch any newly discovered app icons onto existing pinned items
+          const appStubs = resp.results
+            .filter((r) => r.type === 'application' && r.metadata?.target)
+            .map((r) => ({
+              id: r.metadata?.applicationId ?? r.id,
+              name: r.title,
+              target: r.metadata!.target!,
+              executablePath: r.metadata?.executablePath,
+              shortcutPath: r.metadata?.shortcutPath,
+              source: 'start_menu' as const,
+              icon: r.icon && r.icon.cacheKey && r.icon.uri
+                ? { cacheKey: r.icon.cacheKey, uri: r.icon.uri }
+                : undefined,
+            }));
+          if (appStubs.length > 0) {
+            updateAppIcons(appStubs);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled && reqId === requestSeqRef.current) {
+            setSearchError(err instanceof Error ? err.message : String(err));
+          }
+        })
+        .finally(() => {
+          if (!cancelled && reqId === requestSeqRef.current) {
+            setSearching(false);
+          }
+        });
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [adding, query, filterCategory, updateAppIcons]);
 
   const pinnedTargets = useMemo(
     () => new Set(apps.map((a) => a.target.toLowerCase())),
     [apps]
   );
 
-  const filteredInstalled = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return installed.slice(0, 36);
-    return installed
-      .filter((i) => i.name.toLowerCase().includes(q) || i.target.toLowerCase().includes(q))
-      .slice(0, 36);
-  }, [installed, query]);
+  const { groups: resultGroups, flatOrdered } = useMemo(
+    () => groupSearchResults(searchResults),
+    [searchResults],
+  );
+
+  useEffect(() => {
+    const active = flatOrdered[selectedIndex];
+    if (!active) return;
+    itemRefs.current.get(active.id)?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex, flatOrdered]);
 
   const trimmedQuery = query.trim().replace(/^["']|["']$/g, '');
   const looksLikeCustomTarget =
@@ -114,6 +202,35 @@ export function NotchAppsView({
     void tauriClient.launchAppShortcut(app.target).catch((err: unknown) => {
       setLaunchError(err instanceof Error ? err.message : String(err));
     });
+  };
+
+  const handleExecuteResult = useCallback(
+    (item: SearchResult, actionId?: string) => {
+      onActivity();
+      setLaunchError(null);
+      const action = actionId ?? resolvePrimarySearchActionId(item);
+      void tauriClient.executeSearchAction(item.id, action).catch((err: unknown) => {
+        setLaunchError(err instanceof Error ? err.message : String(err));
+      });
+    },
+    [onActivity],
+  );
+
+  const handleAddRoot = () => {
+    const cleaned = newRootInput.trim().replace(/^["']|["']$/g, '');
+    if (!cleaned) return;
+    onActivity();
+    void tauriClient
+      .addSearchIndexedRoot(cleaned)
+      .then((roots) => {
+        setNewRootInput('');
+        setIndexStats((prev) => (prev ? { ...prev, roots } : prev));
+        return tauriClient.getSearchIndexStats();
+      })
+      .then((stats) => setIndexStats(stats))
+      .catch((err: unknown) => {
+        setSearchError(err instanceof Error ? err.message : String(err));
+      });
   };
 
   return (
@@ -189,78 +306,364 @@ export function NotchAppsView({
 
       {/* Main Content */}
       {adding ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 px-2">
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px]">
-            <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                onActivity();
-                setQuery(e.target.value);
-              }}
-              placeholder={t('dynamic-island:apps.searchPlaceholder')}
-              className="w-full bg-transparent text-xs outline-none placeholder:text-white/40"
-              autoFocus
-            />
-          </div>
-
-          {looksLikeCustomTarget && !pinnedTargets.has(trimmedQuery.toLowerCase()) && (
+        <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2">
+          <div className="flex items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px]">
+              <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  onActivity();
+                  setQuery(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setSelectedIndex((cur) => moveSelectionIndex(cur, flatOrdered.length, 'down'));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setSelectedIndex((cur) => moveSelectionIndex(cur, flatOrdered.length, 'up'));
+                  } else if (e.key === 'Enter' && flatOrdered[selectedIndex]) {
+                    e.preventDefault();
+                    handleExecuteResult(flatOrdered[selectedIndex]);
+                  } else if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    if (query.length > 0) {
+                      setQuery('');
+                    } else {
+                      setAdding(false);
+                    }
+                  }
+                }}
+                placeholder={t('dynamic-island:apps.searchPlaceholder')}
+                className="w-full bg-transparent text-xs outline-none placeholder:text-white/40"
+                autoFocus
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onActivity();
+                    setQuery('');
+                  }}
+                  className="rounded-full p-0.5 opacity-60 hover:bg-white/15 hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
                 onActivity();
-                pinApp(trimmedQuery, cleanAppLabelFromPath(trimmedQuery));
-                setQuery('');
+                setShowIndexSettings((v) => !v);
+                if (!indexStats) {
+                  void tauriClient.getSearchIndexStats().then(setIndexStats).catch(() => undefined);
+                }
               }}
-              className="flex items-center justify-between rounded-xl border border-sky-400/40 bg-sky-400/15 px-3 py-1.5 text-left text-[11px] font-medium transition hover:bg-sky-400/25"
+              title={t('dynamic-island:apps.indexFolders')}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition ${
+                showIndexSettings
+                  ? 'border-sky-400/50 bg-sky-400/20 text-sky-300'
+                  : 'border-white/12 bg-white/8 opacity-75 hover:bg-white/15 hover:opacity-100'
+              }`}
             >
-              <span className="truncate">
-                {t('dynamic-island:apps.addCustom', { target: cleanAppLabelFromPath(trimmedQuery) })}
-              </span>
-              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <FolderCog className="h-3.5 w-3.5" />
             </button>
+          </div>
+
+          {/* Category filter pills */}
+          {!showIndexSettings && (
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              {(
+                [
+                  ['all', t('dynamic-island:apps.filterAll')],
+                  ['application', t('dynamic-island:apps.filterApps')],
+                  ['setting', t('dynamic-island:apps.filterSettings')],
+                  ['folder', t('dynamic-island:apps.filterFolders')],
+                  ['file', t('dynamic-island:apps.filterFiles')],
+                ] as Array<[SearchFilterCategory, string]>
+              ).map(([cat, label]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    onActivity();
+                    setFilterCategory(cat);
+                  }}
+                  className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-medium transition ${
+                    filterCategory === cat
+                      ? 'bg-white/20 text-white'
+                      : 'bg-white/5 text-white/60 hover:bg-white/12 hover:text-white/90'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
 
-          <div className="grid min-h-0 w-full min-w-0 flex-1 grid-cols-2 gap-1.5 overflow-y-auto overflow-x-hidden pr-0.5">
-            {loadingInstalled ? (
-              <p className="col-span-2 py-4 text-center text-[11px] opacity-60">
-                {t('dynamic-island:weather.loading')}
-              </p>
-            ) : filteredInstalled.length === 0 ? (
-              <p className="col-span-2 py-4 text-center text-[11px] opacity-60">
-                {t('dynamic-island:apps.noMatches')}
-              </p>
-            ) : (
-              filteredInstalled.map((item) => {
-                const isPinned = pinnedTargets.has(item.target.toLowerCase());
-                return (
+          {showIndexSettings ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-white/[0.05] p-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">{t('dynamic-island:apps.indexFolders')}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] opacity-60">
+                    {indexStats?.windowsSearchAvailable
+                      ? t('dynamic-island:apps.windowsSearchOn')
+                      : t('dynamic-island:apps.windowsSearchOff')}
+                  </span>
                   <button
-                    key={item.target}
                     type="button"
-                    disabled={isPinned}
                     onClick={() => {
                       onActivity();
-                      pinApp(item.target, item.name);
+                      void tauriClient.refreshSearchIndex().then(setIndexStats).catch(() => undefined);
                     }}
-                    title={item.target}
-                    className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11px] transition ${
-                      isPinned
-                        ? 'border-emerald-400/30 bg-emerald-400/10 opacity-75'
-                        : 'border-white/10 bg-white/8 hover:bg-white/16'
-                    }`}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
                   >
-                    <span className="truncate font-medium">{item.name}</span>
-                    {isPinned ? (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                    ) : (
-                      <Plus className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                    )}
+                    <RefreshCw className="h-3 w-3" />
+                    <span>{t('dynamic-island:apps.refreshIndex')}</span>
                   </button>
-                );
-              })
-            )}
-          </div>
+                </div>
+              </div>
+              <div className="flex gap-1">
+                <input
+                  type="text"
+                  value={newRootInput}
+                  onChange={(e) => setNewRootInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddRoot();
+                  }}
+                  placeholder={t('dynamic-island:apps.addFolderPlaceholder')}
+                  className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/25 px-2 py-1 text-[10.5px] outline-none placeholder:text-white/35"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddRoot}
+                  className="rounded-lg bg-sky-500/25 px-2.5 py-1 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/35"
+                >
+                  {t('dynamic-island:apps.addFolder')}
+                </button>
+              </div>
+              <div className="flex flex-col gap-1 overflow-y-auto">
+                {(indexStats?.roots ?? []).map((root) => (
+                  <div
+                    key={root.path}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-2 py-1"
+                  >
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={root.enabled}
+                        onChange={(e) => {
+                          onActivity();
+                          void tauriClient
+                            .setSearchIndexedRootEnabled(root.path, e.target.checked)
+                            .then((roots) =>
+                              setIndexStats((prev) => (prev ? { ...prev, roots } : prev)),
+                            )
+                            .catch(() => undefined);
+                        }}
+                      />
+                      <span className="truncate font-medium">{root.label}</span>
+                      <span className="truncate text-[10px] opacity-45">{root.path}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onActivity();
+                        void tauriClient
+                          .removeSearchIndexedRoot(root.path)
+                          .then((roots) =>
+                            setIndexStats((prev) => (prev ? { ...prev, roots } : prev)),
+                          )
+                          .catch(() => undefined);
+                      }}
+                      title={t('dynamic-island:apps.removeFolder')}
+                      className="rounded p-1 opacity-60 hover:bg-rose-500/25 hover:text-rose-200 hover:opacity-100"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              {looksLikeCustomTarget && !pinnedTargets.has(trimmedQuery.toLowerCase()) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onActivity();
+                    pinApp(trimmedQuery, cleanAppLabelFromPath(trimmedQuery));
+                    setQuery('');
+                  }}
+                  className="flex items-center justify-between rounded-xl border border-sky-400/40 bg-sky-400/15 px-3 py-1.5 text-left text-[11px] font-medium transition hover:bg-sky-400/25"
+                >
+                  <span className="truncate">
+                    {t('dynamic-island:apps.addCustom', { target: cleanAppLabelFromPath(trimmedQuery) })}
+                  </span>
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                </button>
+              )}
+
+              {searchError && (
+                <p className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-[10.5px] text-rose-200">
+                  {searchError}
+                </p>
+              )}
+
+              <div
+                data-apps-search-list
+                className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pr-0.5"
+              >
+                {searching && searchResults.length === 0 ? (
+                  <p className="py-4 text-center text-[11px] opacity-60">
+                    {t('dynamic-island:apps.searching')}
+                  </p>
+                ) : resultGroups.length === 0 ? (
+                  <p className="py-4 text-center text-[11px] opacity-60">
+                    {t('dynamic-island:apps.noMatches')}
+                  </p>
+                ) : (
+                  (() => {
+                    let runningIdx = -1;
+                    return resultGroups.map((group) => {
+                      const groupLabel =
+                        group.type === 'application'
+                          ? t('dynamic-island:apps.groupApplication')
+                          : group.type === 'setting'
+                            ? t('dynamic-island:apps.groupSetting')
+                            : group.type === 'folder'
+                              ? t('dynamic-island:apps.groupFolder')
+                              : t('dynamic-island:apps.groupFile');
+
+                      return (
+                        <div key={group.type} className="flex flex-col gap-1">
+                          <div className="px-1.5 pt-1 text-[9.5px] font-semibold uppercase tracking-wider opacity-45">
+                            {groupLabel}
+                          </div>
+                          {group.items.map((item) => {
+                            runningIdx += 1;
+                            const isSelected = runningIdx === selectedIndex;
+                            const target = item.metadata?.target ?? '';
+                            const isApp = item.type === 'application';
+                            const isPinned = isApp && target !== '' && pinnedTargets.has(target.toLowerCase());
+                            const fallbackMeta = inferAppMeta(item.title, target || item.title);
+                            const FallbackIcon =
+                              item.type === 'setting'
+                                ? Settings
+                                : item.type === 'folder'
+                                  ? Folder
+                                  : item.type === 'file'
+                                    ? FileText
+                                    : ICON_MAP[fallbackMeta.iconKey] ?? AppWindow;
+                            const revealAction = item.actions.find(
+                              (a) => a.id === 'reveal' || a.id === 'open_location',
+                            );
+
+                            return (
+                              <div
+                                key={item.id}
+                                ref={(el) => {
+                                  if (el) itemRefs.current.set(item.id, el);
+                                  else itemRefs.current.delete(item.id);
+                                }}
+                                onMouseEnter={() => {
+                                  const idx = flatOrdered.findIndex((r) => r.id === item.id);
+                                  if (idx >= 0) setSelectedIndex(idx);
+                                }}
+                                onClick={() => handleExecuteResult(item)}
+                                title={item.description ?? item.subtitle ?? item.title}
+                                role="button"
+                                tabIndex={0}
+                                className={`flex w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                  isSelected
+                                    ? 'border-white/30 bg-white/18'
+                                    : 'border-white/10 bg-white/[0.07] hover:bg-white/14'
+                                }`}
+                              >
+                                <span className="flex min-w-0 flex-1 items-center gap-2">
+                                  {isApp ? (
+                                    <AppIcon
+                                      name={item.title}
+                                      iconUri={item.icon?.uri}
+                                      size={18}
+                                      className="rounded"
+                                      fallback={
+                                        <FallbackIcon
+                                          className="h-4 w-4 opacity-80"
+                                          style={{ color: fallbackMeta.accent }}
+                                        />
+                                      }
+                                    />
+                                  ) : (
+                                    <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded bg-white/10">
+                                      <FallbackIcon className="h-3.5 w-3.5 opacity-85" />
+                                    </span>
+                                  )}
+                                  <span className="min-w-0 flex-1 truncate font-medium">
+                                    {item.title}
+                                  </span>
+                                  {item.subtitle && (
+                                    <span className="max-w-[115px] shrink-0 truncate text-[10px] opacity-45">
+                                      {item.subtitle}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="flex shrink-0 items-center gap-1">
+                                  {revealAction && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleExecuteResult(item, revealAction.id);
+                                      }}
+                                      title={t('dynamic-island:apps.reveal')}
+                                      className="rounded-lg p-1 opacity-60 transition hover:bg-white/18 hover:opacity-100"
+                                    >
+                                      <FolderOpen className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {isApp && target && (
+                                    <button
+                                      type="button"
+                                      disabled={isPinned}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onActivity();
+                                        pinApp(target, item.title, {
+                                          appId: item.metadata?.applicationId ?? item.id,
+                                          iconUri: item.icon?.uri,
+                                        });
+                                      }}
+                                      title={t('dynamic-island:apps.pin')}
+                                      className={`rounded-lg p-1 transition ${
+                                        isPinned
+                                          ? 'text-emerald-400 opacity-90'
+                                          : 'opacity-70 hover:bg-white/18 hover:opacity-100'
+                                      }`}
+                                    >
+                                      {isPinned ? (
+                                        <Check className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <Plus className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
+                                  )}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    });
+                  })()
+                )}
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center">
@@ -293,7 +696,17 @@ export function NotchAppsView({
                           color: justLaunched ? '#4ADE80' : app.accent,
                         }}
                       >
-                        {justLaunched ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                        {justLaunched ? (
+                          <Check className="h-4 w-4" />
+                        ) : (
+                          <AppIcon
+                            name={app.label}
+                            iconUri={app.iconUri}
+                            size={20}
+                            className="rounded-md"
+                            fallback={<Icon className="h-4 w-4" />}
+                          />
+                        )}
                       </span>
                       <span className="w-full truncate text-center text-[10px] font-medium opacity-90">
                         {app.label}

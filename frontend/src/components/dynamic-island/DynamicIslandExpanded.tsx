@@ -10,13 +10,11 @@ import {
   Layers,
   Mic,
   MicOff,
-  Moon,
   Music2,
   Pin,
   PinOff,
   Sliders,
   Sparkles,
-  Sun,
   Volume2,
   VolumeX,
   X,
@@ -34,6 +32,9 @@ import type {
   DynamicIslandState,
 } from '../../types/liquidGlass';
 import { CalendarPanel } from './notch/CalendarPanel';
+import { QuickControlsPanel } from './notch/QuickControlsPanel';
+import { ScreenTimePanel } from './notch/ScreenTimePanel';
+import { SystemMonitorPanel } from './notch/SystemMonitorPanel';
 import { type NotchHubPage } from './notch/NotchChrome';
 import { NotchAppsView } from './notch/NotchAppsView';
 import { NotchAudioStudioView } from './notch/NotchAudioStudioView';
@@ -41,6 +42,8 @@ import { NotchClipboardView } from './notch/NotchClipboardView';
 import { NotchTodoView } from './notch/NotchTodoView';
 import { NotchUtilitiesView } from './notch/NotchUtilitiesView';
 import { NotchWidgetsView } from './notch/NotchWidgetsView';
+import { AppIcon } from './notch/AppIcon';
+import { NotificationCenterView } from './notch/NotificationCenterView';
 import { ShelfPanel } from './notch/ShelfPanel';
 import { PlaybackQueuePanel } from '../queue/PlaybackQueuePanel';
 import { MarqueeText } from './MarqueeText';
@@ -49,6 +52,7 @@ export type HubTab =
   | 'media'
   | 'queue'
   | 'apps'
+  | 'notifications'
   | 'utilities'
   | 'widgets'
   | 'clipboard'
@@ -58,6 +62,7 @@ export type HubTab =
   | 'quick'
   | 'shelf'
   | 'calendar'
+  | 'screen_time'
   | 'system';
 
 interface DynamicIslandExpandedProps {
@@ -242,7 +247,13 @@ export function DynamicIslandExpanded({
       >
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/15">
-            <Bell className="h-4.5 w-4.5" style={{ color: severityTone }} />
+            <AppIcon
+              name={notif?.app_name ?? t('dynamic-island:notifications.reminderMeta')}
+              iconUri={notif?.icon_uri}
+              size={22}
+              className="rounded-lg"
+              fallback={<Bell className="h-4.5 w-4.5" style={{ color: severityTone }} />}
+            />
             {queueCount > 0 && (
               <span className="absolute -right-1 -top-1 rounded-full bg-white/90 px-1 text-[9px] font-bold text-slate-900 shadow">
                 +{queueCount}
@@ -321,6 +332,41 @@ export function DynamicIslandExpanded({
         onSelectPage={handleSelectNotchPage}
         onOpenQuickSettings={onToggleQuickSettings}
         onCollapse={() => onModeChange('compact')}
+        onActivity={onActivity}
+      />
+    );
+  }
+
+  if (hubTab === 'notifications') {
+    return <NotificationCenterView variant="island" onActivity={onActivity} />;
+  }
+
+  if (hubTab === 'calendar') {
+    return <CalendarPanel accentHex={accentHex} onActivity={onActivity} />;
+  }
+
+  if (hubTab === 'system') {
+    return <SystemMonitorPanel initialTelemetry={state.telemetry} onActivity={onActivity} />;
+  }
+
+  if (hubTab === 'screen_time') {
+    return <ScreenTimePanel onActivity={onActivity} />;
+  }
+
+  if (hubTab === 'quick') {
+    return (
+      <QuickControlsPanel
+        localVol={localVol}
+        localMuted={localMuted}
+        localMic={localMic}
+        localBrightness={localBrightness}
+        darkMode={darkMode}
+        onVolumeChange={onVolumeChange}
+        onBrightnessChange={onBrightnessChange}
+        onToggleMute={onToggleMute}
+        onToggleMic={onToggleMic}
+        onToggleThemeMode={onToggleThemeMode}
+        onOpenMedia={() => onModeChange('media')}
         onActivity={onActivity}
       />
     );
@@ -600,131 +646,7 @@ export function DynamicIslandExpanded({
         </div>
       )}
 
-      {hubTab === 'quick' && (
-        <div className="space-y-2.5 py-1">
-          <div className="grid grid-cols-3 gap-2 text-[11px]">
-            <button
-              onClick={() => {
-                onActivity();
-                onToggleMic();
-              }}
-              className={`flex flex-col items-start gap-1 rounded-2xl border p-2.5 transition ${
-                localMic
-                  ? 'border-amber-400/40 bg-amber-400/15'
-                  : 'border-white/15 bg-white/10 hover:bg-white/15'
-              }`}
-            >
-              {localMic ? <Mic className="h-4 w-4 text-amber-300" /> : <MicOff className="h-4 w-4" />}
-              <span className="font-medium">
-                {localMic
-                  ? t('dynamic-island:expanded.micActive')
-                  : t('dynamic-island:expanded.micMuted')}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                onActivity();
-                onToggleThemeMode?.();
-              }}
-              className="flex flex-col items-start gap-1 rounded-2xl border border-white/15 bg-white/10 p-2.5 transition hover:bg-white/15"
-            >
-              {darkMode ? (
-                <Moon className="h-4 w-4" style={{ color: accentHex }} />
-              ) : (
-                <Sun className="h-4 w-4 text-amber-300" />
-              )}
-              <span className="font-medium">
-                {darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode')}
-              </span>
-            </button>
-
-            <button
-              onClick={() => {
-                onActivity();
-                onModeChange('media');
-              }}
-              className="flex flex-col items-start gap-1 rounded-2xl border border-white/15 bg-white/10 p-2.5 transition hover:bg-white/15"
-            >
-              <Music2 className="h-4 w-4" style={{ color: accentHex }} />
-              <span className="font-medium">{t('dynamic-island:expanded.mediaShort')}</span>
-            </button>
-          </div>
-
-          <div className="space-y-2 rounded-2xl border border-white/12 bg-white/8 px-3 py-2">
-            <div className="flex items-center gap-2.5">
-              <button
-                onClick={() => {
-                  onActivity();
-                  onToggleMute();
-                }}
-                className="shrink-0 hover:opacity-80"
-              >
-                {localMuted || localVol === 0 ? (
-                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5" style={{ color: accentHex }} />
-                )}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={localVol}
-                onChange={(e) => onVolumeChange(Number(e.target.value))}
-                className="h-1.5 flex-1 accent-sky-300"
-              />
-              <span className="w-8 text-right font-tabular text-[11px]">{localVol}%</span>
-            </div>
-
-            {onBrightnessChange && (
-              <div className="flex items-center gap-2.5">
-                <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                <input
-                  type="range"
-                  min={10}
-                  max={100}
-                  value={localBrightness}
-                  onChange={(e) => onBrightnessChange(Number(e.target.value))}
-                  className="h-1.5 flex-1 accent-amber-300"
-                />
-                <span className="w-8 text-right font-tabular text-[11px]">{localBrightness}%</span>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {hubTab === 'shelf' && <ShelfPanel onActivity={onActivity} />}
-
-      {hubTab === 'calendar' && <CalendarPanel accentHex={accentHex} onActivity={onActivity} />}
-
-      {hubTab === 'system' && (
-        <div className="grid grid-cols-3 gap-2 py-2 text-[11px] font-tabular">
-          <div className="rounded-2xl border border-white/12 bg-white/8 p-3">
-            <p className="text-[10px] opacity-65">CPU</p>
-            <p className="mt-1 text-base font-bold">
-              {state.telemetry.cpu_usage_percent.toFixed(0)}%
-            </p>
-          </div>
-          <div className="rounded-2xl border border-white/12 bg-white/8 p-3">
-            <p className="text-[10px] opacity-65">RAM</p>
-            <p className="mt-1 text-base font-bold">
-              {state.telemetry.memory_usage_percent.toFixed(0)}%
-            </p>
-          </div>
-          <div className="rounded-2xl border border-white/12 bg-white/8 p-3">
-            <p className="text-[10px] opacity-65">
-              {state.telemetry.on_ac_power
-                ? t('dynamic-island:expanded.powerAc')
-                : t('dynamic-island:expanded.powerBattery')}
-            </p>
-            <p className="mt-1 text-base font-bold">
-              {state.telemetry.battery_percent ?? 100}%
-            </p>
-          </div>
-        </div>
-      )}
 
     </div>
   );

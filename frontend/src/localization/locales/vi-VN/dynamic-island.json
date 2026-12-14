@@ -57,9 +57,11 @@
       "media": "Media",
       "queue": "Hàng đợi",
       "apps": "Ứng dụng",
+      "notifications": "Thông báo",
       "lighting": "Ánh sáng",
       "quick": "Nhanh",
       "system": "Hệ thống",
+      "screenTime": "Thời gian dùng",
       "shelf": "Kệ file",
       "calendar": "Lịch"
     },
@@ -77,6 +79,35 @@
     "snooze10": "Hoãn 10 phút",
     "done": "Xong",
     "reminderMeta": "Nhắc nhở"
+  },
+  "notificationCenter": {
+    "title": "Trung tâm Thông báo",
+    "unreadOnly": "Chưa đọc",
+    "markAllRead": "Đánh dấu đã đọc hết",
+    "clearAll": "Xóa tất cả",
+    "clearGroup": "Xóa thông báo của ứng dụng này",
+    "dismiss": "Bỏ qua",
+    "empty": "Chưa có thông báo nào.",
+    "previewHidden": "Nội dung được ẩn theo thiết lập riêng tư",
+    "hidePreviews": "Ẩn nội dung",
+    "enableAccess": "Cấp quyền",
+    "startListener": "Bật lắng nghe",
+    "stopListener": "Dừng",
+    "openWindowsPrivacy": "Quyền Windows",
+    "onboardingPackageTitle": "Cần Package Identity để đọc thông báo từ app Windows khác",
+    "onboardingDeniedTitle": "Quyền đọc thông báo Windows đang bị từ chối",
+    "onboardingConnectedTitle": "Đang lắng nghe Thông báo Windows",
+    "onboardingConnectedDesc": "Thông báo Windows được chuẩn hóa cục bộ và đồng bộ vào Trung tâm Thông báo & Dynamic Island.",
+    "onboardingPromptTitle": "Kích hoạt Trình lắng nghe Thông báo Windows",
+    "onboardingPromptDesc": "WinTheme Studio chỉ đọc tiêu đề/nội dung thông báo cục bộ để gom nhóm và hiển thị lên Dynamic Island, không gửi dữ liệu ra ngoài.",
+    "status": {
+      "listening": "Đang kết nối",
+      "packageIdentityRequired": "Thiếu Package Identity",
+      "permissionRequired": "Cần cấp quyền",
+      "permissionDenied": "Bị từ chối",
+      "stopped": "Đã dừng",
+      "error": "Lỗi"
+    }
   },
   "notch": {
     "volume": "Âm lượng",
@@ -279,14 +310,34 @@
   },
   "apps": {
     "title": "Ứng dụng nhanh",
-    "addApp": "Thêm app",
+    "addApp": "Tìm & Thêm",
     "done": "Xong",
     "back": "Quay lại",
-    "searchPlaceholder": "Tìm app đã cài hoặc dán đường dẫn .exe / .lnk...",
+    "searchPlaceholder": "Tìm ứng dụng, file, thư mục, Cài đặt Windows...",
     "addCustom": "Ghim \"{{target}}\"",
-    "noMatches": "Không tìm thấy ứng dụng phù hợp",
-    "empty": "Chưa có app nào được ghim. Nhấn Thêm app để ghim shortcut.",
-    "unpin": "Bỏ ghim"
+    "noMatches": "Không tìm thấy kết quả phù hợp",
+    "empty": "Chưa có app nào được ghim. Nhấn Tìm & Thêm để ghim shortcut.",
+    "unpin": "Bỏ ghim",
+    "searching": "Đang tìm trên Windows...",
+    "filterAll": "Tất cả",
+    "filterApps": "Ứng dụng",
+    "filterSettings": "Cài đặt",
+    "filterFolders": "Thư mục",
+    "filterFiles": "Tệp tin",
+    "groupApplication": "Ứng dụng",
+    "groupSetting": "Cài đặt Windows",
+    "groupFolder": "Thư mục",
+    "groupFile": "Tệp tin",
+    "open": "Mở",
+    "reveal": "Mở vị trí file",
+    "pin": "Ghim",
+    "indexFolders": "Thư mục lập chỉ mục",
+    "addFolderPlaceholder": "Dán đường dẫn thư mục (VD: D:\\Projects)",
+    "addFolder": "Thêm",
+    "refreshIndex": "Quét lại",
+    "windowsSearchOn": "Windows Search Bật",
+    "windowsSearchOff": "Chỉ mục cục bộ",
+    "removeFolder": "Xóa thư mục khỏi chỉ mục"
   },
   "interaction": {
     "hideTemporarily": "Ẩn trong {{seconds}} giây",
@@ -525,5 +576,42 @@
         "description": "Mặt than chì mịn tối giản, loại bỏ hoàn toàn viền loé khi làm việc ban đêm."
       }
     }
+  },
+  "calendar": {
+    "today": "Today",
+    "emptyDay": "Nothing on this day",
+    "reminderPlaceholder": "Add a reminder, e.g. Meet...",
+    "addReminder": "Thêm nhắc nhở",
+    "removeReminder": "Xóa nhắc nhở",
+    "jumpToToday": "Về hôm nay",
+    "prevMonth": "Tháng trước",
+    "nextMonth": "Tháng sau"
+  },
+  "systemMonitor": {
+    "searchPlaceholder": "Tìm ứng dụng",
+    "memory": "Bộ nhớ",
+    "openTaskManager": "Mở Task Manager",
+    "noProcesses": "Đang lấy danh sách ứng dụng...",
+    "endTask": "Đóng {{name}}"
+  },
+  "screenTime": {
+    "today": "Hôm nay",
+    "sevenDays": "7 ngày",
+    "clear": "Xóa dữ liệu thời gian dùng",
+    "last7DaysLabel": "7 ngày gần nhất",
+    "background": "chạy nền",
+    "empty": "Thời gian sử dụng ứng dụng sẽ tự động được ghi lại khi bạn làm việc."
+  },
+  "quickControls": {
+    "bluetooth": "Bluetooth",
+    "airplane": "Chế độ máy bay",
+    "accessibility": "Trợ năng",
+    "energySaver": "Tiết kiệm pin",
+    "liveCaptions": "Phụ đề trực tiếp",
+    "nightLight": "Ánh sáng đêm",
+    "wifi": "Wi-Fi",
+    "soundSettings": "Âm thanh",
+    "volumeMixer": "Trình trộn âm lượng",
+    "displaySettings": "Cài đặt màn hình"
   }
 }

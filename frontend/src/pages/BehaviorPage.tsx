@@ -6,6 +6,7 @@ import { useI18n } from '../localization';
 import { tauriClient } from '../services/tauriClient';
 import { useAppStore } from '../stores/useAppStore';
 import { IslandInteractionPanel } from '../components/dynamic-island/IslandInteractionPanel';
+import { NotificationCenterView } from '../components/dynamic-island/notch/NotificationCenterView';
 import { SmartIslandPanel } from '../components/dynamic-island/smart/SmartIslandPanel';
 import type { IslandHorizontalAnchor } from '../types/liquidGlass';
 import {
@@ -457,6 +458,14 @@ export function BehaviorPage() {
           </div>
         </StudioSection>
       </div>
+
+      {/* Unified Notification Center & Windows Notification Listener Onboarding */}
+      <StudioSection
+        title={t('dynamic-island:notificationCenter.title')}
+        description={t('dynamic-island:notificationCenter.onboardingPromptDesc')}
+      >
+        <NotificationCenterView variant="studio" />
+      </StudioSection>
 
       {/* Temporary dismiss, persistent timer on the island, pinned media */}
       <IslandInteractionPanel config={cfg} onChange={(next) => void updateIslandConfig(next)} />

@@ -6,7 +6,8 @@
 param(
     [switch]$SkipBuild,
     [switch]$NoRun,
-    [switch]$KeepFrontend
+    [switch]$KeepFrontend,
+    [switch]$RegisterIdentity
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,13 @@ try {
     if ($NoRun) {
         Write-Step 'Build Debug hoan tat (-NoRun).'
         return
+    }
+
+    if ($RegisterIdentity) {
+        Write-Step 'Dang ky Sparse Package Identity (Dev) cho thu muc debug...'
+        & (Join-Path $PSScriptRoot 'SparsePackage.ps1') -Action dev-cert -TrustDevCert
+        & (Join-Path $PSScriptRoot 'SparsePackage.ps1') -Action pack -SigningMode dev
+        & (Join-Path $PSScriptRoot 'SparsePackage.ps1') -Action register -ExternalLocation (Split-Path -Parent $exe) -Repair
     }
 
     Write-Step 'Chay WinTheme Studio (Debug)...'

@@ -289,15 +289,15 @@ impl Default for IslandPageDock {
         Self {
             enabled: true,
             items: [
-                "media", "apps", "widgets", "utilities", "todolist", "clipboard", "audio_studio",
-                "shelf", "calendar", "lighting", "quick", "system",
+                "media", "apps", "calendar", "todolist", "widgets", "utilities", "shelf",
+                "system", "screen_time", "clipboard", "notifications", "audio_studio", "quick",
             ]
             .iter()
             .map(|s| s.to_string())
             .collect(),
             show_quick_settings: true,
             show_collapse: true,
-            open_by_default: false,
+            open_by_default: true,
         }
     }
 }
@@ -560,6 +560,10 @@ pub struct IslandNotification {
     pub app_name: String,
     pub severity: String,
     pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_uri: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

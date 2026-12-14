@@ -17,10 +17,19 @@ target/
 *.db-shm
 *.sqlite
 
-# Environment & secrets
+# Environment, secrets & signing material (never commit private keys/certs/packages)
 .env
 .env.local
 .env.*.local
+*.pfx
+*.key
+*.p12
+*.snk
+*.cer
+*.msix
+src-tauri/packaging/out/
+src-tauri/packaging/.local/
+scripts/.certs/
 
 # Logs
 *.log

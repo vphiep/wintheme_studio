@@ -81,7 +81,7 @@ const ACCESSORY_SHADOW = 8;
 /** Side padding the overlay window already has around the island (`px-[40px]`, island_window.rs). */
 const OVERLAY_SIDE_PAD = 40;
 import { useNotchTimers } from './notch/notchStores';
-import { IslandPageDock, normalizePageDock, pageDockExtraHeight } from './notch/IslandPageDock';
+import { IslandPageDock, normalizePageDock, TOP_DOCK_HEIGHT } from './notch/IslandPageDock';
 import type { IslandVisibilityState } from './visibility/IslandVisibilityController';
 
 
@@ -311,13 +311,6 @@ function DynamicIslandView({
   const islandPinned = ctrl.interaction.pinned;
 
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
-  // Session-bound manual chevron override; resets automatically whenever the dock closes/unhovers.
-  const [dockSessionOverride, setDockSessionOverride] = useState<{
-    epoch: number;
-    open: boolean;
-  } | null>(null);
-  const dockEpochRef = useRef(0);
-  const prevShowDockRef = useRef(false);
 
   const effectiveMode: DynamicIslandMode = useMemo<DynamicIslandMode>(() => {
     if (primaryActivity?.type === 'NOTIFICATION' && ctrl.presentation === 'EXPANDED') {
@@ -387,7 +380,6 @@ function DynamicIslandView({
     if (visibilityState === 'TEMPORARILY_HIDDEN' || visibilityState === 'DISMISSING' || smartAutoHidden) {
       dispatchController({ type: 'DOCUMENT_HIDDEN' });
       setQuickSettingsOpen(false);
-      setDockSessionOverride(null);
     }
   }, [visibilityState, smartAutoHidden, dispatchController]);
   // Page dock below the island: derived strictly from interaction + open mode (no out-of-sync state).
@@ -759,7 +751,20 @@ function DynamicIslandView({
   const hoverExpandedVisual =
     hovered && state.config.enable_hover_expansion !== false;
 
+  const isCompactMediaPill =
+    effectiveMode === 'media' &&
+    state.media.has_session &&
+    classification.type === 'music' &&
+    musicViewMode === 'compact_pill';
+  const topDockActive =
+    pageDock.enabled && islandOpenMode && !inLightingStudio && !isCompactMediaPill;
+  const topDockExtra = topDockActive ? TOP_DOCK_HEIGHT : 0;
+
   const { natural: naturalDims, resting: restingDims, compactHoverWidth } = useMemo(() => {
+    const padTopDock = (d: { width: number; height: number; radius: number }) => ({
+      ...d,
+      height: d.height + topDockExtra,
+    });
     const build = (hoverExpandedVisual: boolean) => {
       if (inLightingStudio) {
         return {
@@ -807,28 +812,43 @@ function DynamicIslandView({
             };
       }
       if (effectiveMode === 'expanded' || effectiveMode === 'interactive') {
+        if (activeHubTab === 'calendar') {
+          return padTopDock({ width: 504, height: 214, radius: Math.min(configuredRadius, 28) });
+        }
+        if (activeHubTab === 'system') {
+          return padTopDock({ width: 520, height: 224, radius: Math.min(configuredRadius, 28) });
+        }
+        if (activeHubTab === 'screen_time') {
+          return padTopDock({ width: 508, height: 216, radius: Math.min(configuredRadius, 28) });
+        }
+        if (activeHubTab === 'quick') {
+          return padTopDock({ width: 508, height: 216, radius: Math.min(configuredRadius, 28) });
+        }
         if (activeHubTab === 'utilities') {
-          return { width: 404, height: 336, radius: Math.min(configuredRadius, 28) };
+          return padTopDock({ width: 404, height: 336, radius: Math.min(configuredRadius, 28) });
         }
         if (activeHubTab === 'todolist') {
-          return { width: 456, height: 222, radius: Math.min(configuredRadius, 26) };
+          return padTopDock({ width: 456, height: 222, radius: Math.min(configuredRadius, 26) });
         }
         if (activeHubTab === 'widgets') {
-          return { width: 520, height: 228, radius: Math.min(configuredRadius, 26) };
+          return padTopDock({ width: 520, height: 228, radius: Math.min(configuredRadius, 26) });
         }
         if (activeHubTab === 'clipboard') {
-          return { width: 520, height: 224, radius: Math.min(configuredRadius, 26) };
+          return padTopDock({ width: 520, height: 224, radius: Math.min(configuredRadius, 26) });
         }
         if (activeHubTab === 'audio_studio') {
-          return { width: 484, height: 218, radius: Math.min(configuredRadius, 26) };
+          return padTopDock({ width: 484, height: 218, radius: Math.min(configuredRadius, 26) });
         }
         if (activeHubTab === 'apps') {
-          return { width: 484, height: 236, radius: Math.min(configuredRadius, 26) };
+          return padTopDock({ width: 484, height: 236, radius: Math.min(configuredRadius, 26) });
+        }
+        if (activeHubTab === 'notifications') {
+          return padTopDock({ width: 492, height: 256, radius: Math.min(configuredRadius, 26) });
         }
         if (activeHubTab === 'queue') {
-          return { width: 536, height: 320, radius: Math.min(configuredRadius, 28) };
+          return padTopDock({ width: 536, height: 320, radius: Math.min(configuredRadius, 28) });
         }
-        return { width: expandedW, height: expandedH, radius: configuredRadius };
+        return padTopDock({ width: expandedW, height: expandedH, radius: configuredRadius });
       }
       if (effectiveMode === 'notification') {
         return {
@@ -847,12 +867,14 @@ function DynamicIslandView({
           return { width: 416, height: 58, radius: 24 };
         }
         if (musicViewMode === 'lyrics_card') {
-          return { width: 640, height: 212, radius: 24 };
+          return padTopDock({ width: 640, height: 212, radius: 24 });
         }
         if (musicViewMode === 'compact_bar') {
-          return lyricsOpen
-            ? { width: 640, height: 212, radius: 24 }
-            : { width: 448, height: 186, radius: 24 };
+          return padTopDock(
+            lyricsOpen
+              ? { width: 640, height: 212, radius: 24 }
+              : { width: 448, height: 186, radius: 24 }
+          );
         }
       }
       const base = resolveIslandCardDimensions(
@@ -862,11 +884,11 @@ function DynamicIslandView({
         musicViewMode,
         lyricsOpen
       );
-      return {
+      return padTopDock({
         ...base,
         radius:
           musicViewMode === 'artwork_hero' ? base.radius : Math.min(36, configuredRadius),
-      };
+      });
     };
     const natural = build(hoverExpandedVisual);
     const resting = build(false);
@@ -890,6 +912,7 @@ function DynamicIslandView({
     idleH,
     musicViewMode,
     lyricsOpen,
+    topDockExtra,
   ]);
 
   const dims = smartCompactActive
@@ -900,30 +923,8 @@ function DynamicIslandView({
     : naturalDims;
 
   // Compute full interactive footprint (including Brightness/Volume SideHUDs, Secondary Pills, and 36px Notch ears).
-  // Page Dock visibility is derived directly from live Island hover/active state so leaving always closes it.
-  const islandInteracting =
-    hovered || pressed || quickSettingsOpen || focusWithin || fileDragActive;
-  const showPageDock =
-    pageDock.enabled &&
-    islandOpenMode &&
-    !inLightingStudio &&
-    isOverlayShowing &&
-    islandInteracting;
-  if (showPageDock && !prevShowDockRef.current) {
-    dockEpochRef.current += 1;
-  }
-  prevShowDockRef.current = showPageDock;
-  const currentDockEpoch = dockEpochRef.current;
-  const dockOpen =
-    showPageDock &&
-    (dockSessionOverride?.epoch === currentDockEpoch
-      ? dockSessionOverride.open
-      : pageDock.open_by_default);
-  useEffect(() => {
-    if (!showPageDock && dockSessionOverride !== null) {
-      setDockSessionOverride(null);
-    }
-  }, [showPageDock, dockSessionOverride]);
+  // Page Dock now lives integrated at the top inside the open Dynamic Island shell.
+  const showPageDock = topDockActive && isOverlayShowing;
 
   // ---- Accessory rails ---------------------------------------------------------------------
   // The island never moves: the hide button (left rail) and activity capsules (right rail) are
@@ -967,7 +968,7 @@ function DynamicIslandView({
         : dims.width;
     return {
       width: stableBodyW + sideHudExtra + notchEarExtra + 2 * sideReserve,
-      height: dims.height + (showPageDock ? pageDockExtraHeight(dockOpen) : 0),
+      height: dims.height,
     };
   }, [
     dims.width,
@@ -983,8 +984,6 @@ function DynamicIslandView({
     accessoryOffset,
     dismissEnabled,
     silhouette,
-    showPageDock,
-    dockOpen,
   ]);
 
   useEffect(() => {
@@ -1423,7 +1422,6 @@ function DynamicIslandView({
 
   const collapseFromDock = () => {
     setQuickSettingsOpen(false);
-    setDockSessionOverride(null);
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof HTMLElement && rootWrapperRef.current?.contains(activeEl)) {
       activeEl.blur();
@@ -1622,8 +1620,25 @@ function DynamicIslandView({
           <div
             onMouseDown={() => dispatchController({ type: 'POINTER_DOWN' })}
             onMouseUp={() => dispatchController({ type: 'POINTER_UP' })}
-            className="h-full w-full"
+            className="flex h-full w-full flex-col overflow-hidden"
           >
+            {showPageDock && (
+              <IslandPageDock
+                placement="top"
+                settings={pageDock}
+                activePage={effectiveMode === 'media' ? 'media' : (activeHubTab as NotchHubPage)}
+                onSelectPage={handleDockSelectPage}
+                onToggleQuickSettings={toggleQuickSettingsFromDock}
+                onCollapse={collapseFromDock}
+                onActivity={bumpActivity}
+                variant={state.config.material}
+                themeId={state.config.theme_id}
+                tone={overlayPillTone}
+                accentHex={accentHex}
+                isDesktopOverlay={isDesktopOverlay}
+              />
+            )}
+            <div className="relative min-h-0 w-full flex-1">
             <AnimatePresence mode="popLayout" initial={false}>
               {inLightingStudio && (
                 <motion.div
@@ -1881,6 +1896,7 @@ function DynamicIslandView({
                 </motion.div>
               )}
             </AnimatePresence>
+            </div>
           </div>
         </DynamicIslandGlass>
         {dismissOnIsland && dismissButton}
@@ -1938,31 +1954,6 @@ function DynamicIslandView({
             )}
           </AnimatePresence>
         </div>
-        <AnimatePresence>
-          {showPageDock && (
-            <IslandPageDock
-              key="page-dock"
-              settings={pageDock}
-              open={dockOpen}
-              onToggle={() =>
-                setDockSessionOverride({
-                  epoch: currentDockEpoch,
-                  open: !dockOpen,
-                })
-              }
-              activePage={effectiveMode === 'media' ? 'media' : (activeHubTab as NotchHubPage)}
-              onSelectPage={handleDockSelectPage}
-              onToggleQuickSettings={toggleQuickSettingsFromDock}
-              onCollapse={collapseFromDock}
-              onActivity={bumpActivity}
-              variant={state.config.material}
-              themeId={state.config.theme_id}
-              tone={overlayPillTone}
-              accentHex={accentHex}
-              isDesktopOverlay={isDesktopOverlay}
-            />
-          )}
-        </AnimatePresence>
 
         <IslandSystemHud
           hud={systemHudOverride ?? systemHud}

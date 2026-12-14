@@ -3,6 +3,9 @@ use tauri::{AppHandle, Emitter};
 use crate::models::liquid_glass::{
     AudioSpectrumFrame, DynamicIslandState, IslandHudEvent, LiquidGlassWorkspace, SystemTelemetry,
 };
+use crate::models::notification::{
+    NotificationCenterSnapshot, NotificationListenerSnapshot, UnifiedNotification,
+};
 use crate::models::settings::CurrentAppearanceSnapshot;
 
 pub const EVENT_ISLAND_STATE: &str = "island:state-changed";
@@ -11,6 +14,11 @@ pub const EVENT_AUDIO_SPECTRUM: &str = "audio:spectrum";
 pub const EVENT_WORKSPACE_UPDATED: &str = "workspace:changed";
 pub const EVENT_APPEARANCE_UPDATED: &str = "appearance:changed";
 pub const EVENT_ISLAND_HUD: &str = "island:hud";
+pub const EVENT_NOTIFICATION_CREATED: &str = "notifications:created";
+pub const EVENT_NOTIFICATION_UPDATED: &str = "notifications:updated";
+pub const EVENT_NOTIFICATION_REMOVED: &str = "notifications:removed";
+pub const EVENT_NOTIFICATION_CENTER: &str = "notifications:center-updated";
+pub const EVENT_NOTIFICATION_LISTENER_STATUS: &str = "notifications:listener-status";
 
 pub fn emit_island_state(app: &AppHandle, state: &DynamicIslandState) {
     if let Err(err) = app.emit(EVENT_ISLAND_STATE, state) {
@@ -78,6 +86,43 @@ pub fn emit_appearance_updated(app: &AppHandle, snapshot: &CurrentAppearanceSnap
 pub fn emit_island_hud(app: &AppHandle, hud: &IslandHudEvent) {
     if let Err(err) = app.emit(EVENT_ISLAND_HUD, hud) {
         tracing::warn!("Failed to emit {}: {}", EVENT_ISLAND_HUD, err);
+    }
+}
+
+pub fn emit_notification_created(app: &AppHandle, notification: &UnifiedNotification) {
+    if let Err(err) = app.emit(EVENT_NOTIFICATION_CREATED, notification) {
+        tracing::warn!("Failed to emit {}: {}", EVENT_NOTIFICATION_CREATED, err);
+    }
+}
+
+pub fn emit_notification_updated(app: &AppHandle, notification: &UnifiedNotification) {
+    if let Err(err) = app.emit(EVENT_NOTIFICATION_UPDATED, notification) {
+        tracing::warn!("Failed to emit {}: {}", EVENT_NOTIFICATION_UPDATED, err);
+    }
+}
+
+pub fn emit_notification_removed(app: &AppHandle, notification: &UnifiedNotification) {
+    if let Err(err) = app.emit(EVENT_NOTIFICATION_REMOVED, notification) {
+        tracing::warn!("Failed to emit {}: {}", EVENT_NOTIFICATION_REMOVED, err);
+    }
+}
+
+pub fn emit_notification_center(app: &AppHandle, snapshot: &NotificationCenterSnapshot) {
+    if let Err(err) = app.emit(EVENT_NOTIFICATION_CENTER, snapshot) {
+        tracing::warn!("Failed to emit {}: {}", EVENT_NOTIFICATION_CENTER, err);
+    }
+}
+
+pub fn emit_notification_listener_status(
+    app: &AppHandle,
+    snapshot: &NotificationListenerSnapshot,
+) {
+    if let Err(err) = app.emit(EVENT_NOTIFICATION_LISTENER_STATUS, snapshot) {
+        tracing::warn!(
+            "Failed to emit {}: {}",
+            EVENT_NOTIFICATION_LISTENER_STATUS,
+            err
+        );
     }
 }
 

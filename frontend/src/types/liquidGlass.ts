@@ -87,6 +87,8 @@ export interface IslandNotification {
   app_name: string;
   severity: string;
   timestamp: string;
+  application_id?: string | null;
+  icon_uri?: string | null;
 }
 
 export type SmtcPlaybackType = 'unknown' | 'music' | 'video' | 'image';
@@ -349,10 +351,181 @@ export interface DynamicIslandState {
   telemetry: SystemTelemetry;
 }
 
-/** A Start-menu app for the island's Quick Apps tab. */
-export interface InstalledAppShortcut {
+export type ApplicationSource =
+  | 'start_menu'
+  | 'taskbar'
+  | 'registry'
+  | 'msix'
+  | 'builtin';
+
+export interface ApplicationIcon {
+  cacheKey: string;
+  uri: string;
+}
+
+/** Normalized Windows application identity with safe icon reference. */
+export interface ApplicationInfo {
+  id: string;
   name: string;
   target: string;
+  executablePath?: string;
+  shortcutPath?: string;
+  appUserModelId?: string;
+  packageFamilyName?: string;
+  publisher?: string;
+  source: ApplicationSource;
+  icon?: ApplicationIcon;
+}
+
+/** A discovered app for the island's Quick Apps tab. */
+export type InstalledAppShortcut = ApplicationInfo;
+
+export type SearchResultType = 'application' | 'setting' | 'folder' | 'file';
+
+export interface SearchAction {
+  id: string;
+  label: string;
+  primary?: boolean;
+}
+
+export interface SearchResultMetadata {
+  applicationId?: string;
+  target?: string;
+  executablePath?: string;
+  shortcutPath?: string;
+  appUserModelId?: string;
+  packageFamilyName?: string;
+  publisher?: string;
+  path?: string;
+  extension?: string;
+  sizeBytes?: number;
+  modifiedTs?: number;
+  settingsUri?: string;
+}
+
+export interface SearchResult {
+  id: string;
+  type: SearchResultType;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  icon?: ApplicationIcon;
+  source: string;
+  relevanceScore?: number;
+  metadata?: SearchResultMetadata;
+  actions: SearchAction[];
+}
+
+export interface IndexedRootConfig {
+  path: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface SearchIndexStats {
+  indexedFiles: number;
+  indexedFolders: number;
+  indexedApps: number;
+  indexing: boolean;
+  windowsSearchAvailable: boolean;
+  roots: IndexedRootConfig[];
+  lastIndexedAt?: string;
+}
+
+export interface SearchQueryRequest {
+  requestId: number;
+  query: string;
+  limit?: number;
+  types?: SearchResultType[];
+}
+
+export interface SearchQueryResponse {
+  requestId: number;
+  query: string;
+  elapsedMs: number;
+  cancelled: boolean;
+  results: SearchResult[];
+  indexStats: SearchIndexStats;
+}
+
+export type NotificationSource = 'windows' | 'internal';
+export type NotificationSeverity = 'info' | 'warning' | 'error' | 'critical';
+export type NotificationLifecycle =
+  | 'active'
+  | 'updated'
+  | 'removed'
+  | 'dismissed'
+  | 'expired';
+export type NotificationReadState = 'unread' | 'read';
+
+export interface NotificationApplication {
+  id: string;
+  name: string;
+  publisher?: string;
+  appUserModelId?: string;
+  packageFamilyName?: string;
+  target?: string;
+  icon?: ApplicationIcon;
+}
+
+export interface NotificationAction {
+  id: string;
+  label: string;
+  kind: string;
+}
+
+export interface UnifiedNotification {
+  id: string;
+  externalId?: number;
+  source: NotificationSource;
+  application: NotificationApplication;
+  title?: string;
+  body?: string;
+  timestamp?: string;
+  severity: NotificationSeverity;
+  actions: NotificationAction[];
+  lifecycle: NotificationLifecycle;
+  readState: NotificationReadState;
+  receivedAt: string;
+  updatedAt: string;
+  groupKey: string;
+  canDismissNative: boolean;
+}
+
+export type NotificationListenerState =
+  | 'uninitialized'
+  | 'package_identity_required'
+  | 'checking_permission'
+  | 'permission_required'
+  | 'permission_denied'
+  | 'initializing'
+  | 'listening'
+  | 'suspended'
+  | 'error'
+  | 'stopped';
+
+export interface NotificationPreferences {
+  privacyHidePreviews: boolean;
+  retentionMaxRecords: number;
+  retentionMaxDays: number;
+  excludedAppIds: string[];
+}
+
+export interface NotificationListenerSnapshot {
+  state: NotificationListenerState;
+  hasPackageIdentity: boolean;
+  packageFamilyName?: string;
+  permissionGranted: boolean;
+  lastError?: string;
+  receivedCount: number;
+  activeWindowsCount: number;
+  preferences: NotificationPreferences;
+}
+
+export interface NotificationCenterSnapshot {
+  notifications: UnifiedNotification[];
+  unreadCount: number;
+  listener: NotificationListenerSnapshot;
 }
 
 export interface DisplayBounds {
@@ -540,4 +713,93 @@ export interface SmartIslandStatus {
   visibility: SmartIslandVisibility;
   reason: string;
   diagnostics: SmartIslandDiagnostics | null;
+}
+
+// ---- System Monitor, Screen Time & Quick Controls ----------------------------------------------
+
+export interface SystemProcessEntry {
+  key: string;
+  name: string;
+  exe_path: string | null;
+  icon_uri: string | null;
+  pids: number[];
+  cpu_percent: number;
+  memory_mb: number;
+  is_admin_or_protected: boolean;
+}
+
+export interface SystemMonitorSnapshot {
+  cpu_percent: number;
+  ram_percent: number;
+  gpu_percent: number | null;
+  gpu_temp_c: number | null;
+  disk_bytes_per_sec: number;
+  net_bytes_per_sec: number;
+  processes: SystemProcessEntry[];
+}
+
+export interface ScreenTimeAppEntry {
+  key: string;
+  name: string;
+  exe_path: string | null;
+  icon_uri: string | null;
+  foreground_secs: number;
+  background_secs: number;
+}
+
+export interface ScreenTimeDaySummary {
+  date_key: string;
+  /** 0 = Monday .. 6 = Sunday */
+  weekday_index: number;
+  total_foreground_secs: number;
+  total_background_secs: number;
+  is_today: boolean;
+  apps: ScreenTimeAppEntry[];
+}
+
+export interface ScreenTimeReport {
+  today_key: string;
+  today_total_foreground_secs: number;
+  week_total_foreground_secs: number;
+  days: ScreenTimeDaySummary[];
+  week_apps: ScreenTimeAppEntry[];
+}
+
+export interface AudioOutputDevice {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
+
+export interface QuickControlsSnapshot {
+  volume_percent: number;
+  muted: boolean;
+  mic_muted: boolean;
+  brightness_percent: number;
+  brightness_supported: boolean;
+  output_devices: AudioOutputDevice[];
+  bluetooth_on: boolean | null;
+  wifi_on: boolean | null;
+  airplane_mode: boolean;
+  energy_saver: boolean;
+  live_captions: boolean;
+  night_light: boolean | null;
+  dark_mode: boolean;
+}
+
+export interface PackageIdentityDiagnostics {
+  windowsBuild: number;
+  supportsSparseMsix: boolean;
+  hasPackageIdentity: boolean;
+  packageFamilyName: string | null;
+  packageFullName: string | null;
+  executablePath: string | null;
+  localDataDir: string;
+  databasePath: string;
+  databaseExists: boolean;
+  databaseBytes: number;
+  isVirtualizedAppdata: boolean;
+  notificationListenerSupported: boolean;
+  listenerState: string;
+  actionableHint: string | null;
 }

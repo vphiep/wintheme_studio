@@ -437,3 +437,49 @@ test('supports all 8 activity types and focus-loss / epoch race guards', () => {
   assert.equal(c.state.presentation, 'EXPANDED');
   c.dispose();
 });
+
+test('selecting another page dock tab then clicking media reliably restores media primary view', () => {
+  const h = createManualHarness();
+  const c = new IslandController({}, h.scheduler);
+
+  // Active media session (even paused) alongside a background timer
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'compact',
+    media: sampleMedia({ is_playing: false }),
+    contentType: 'music',
+    timer: { kind: 'countdown', status: 'RUNNING', duration_ms: 60000, remaining_ms: 45000 } as never,
+    timerOnIsland: true,
+  });
+
+  // Switch via dock to Calendar (registers custom:hub with USER_PANEL priority 80)
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'calendar' });
+  assert.equal(c.getPrimaryActivity()?.id, 'custom:hub');
+  assert.equal(c.state.activeExpandedView, 'calendar');
+  assert.equal(c.state.presentation, 'EXPANDED');
+
+  // Switch via dock back to Media -> must dismiss custom:hub and restore media:active as primary
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
+  assert.equal(c.getPrimaryActivity()?.type, 'MEDIA');
+  assert.equal(c.state.activeExpandedView, 'media');
+  assert.equal(c.state.presentation, 'EXPANDED');
+  assert.equal(c.state.activities['custom:hub']?.status, 'DISMISSED');
+
+  // Backend sync heartbeat while on Media page must keep paused media as primary
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'media',
+    media: sampleMedia({ is_playing: false }),
+    contentType: 'music',
+    timer: { kind: 'countdown', status: 'RUNNING', duration_ms: 60000, remaining_ms: 44000 } as never,
+    timerOnIsland: true,
+  });
+  assert.equal(c.getPrimaryActivity()?.type, 'MEDIA');
+  assert.equal(c.state.activeExpandedView, 'media');
+
+  // Switching to Apps afterwards works cleanly again
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'apps' });
+  assert.equal(c.getPrimaryActivity()?.id, 'custom:hub');
+  assert.equal(c.state.activeExpandedView, 'apps');
+  c.dispose();
+});
