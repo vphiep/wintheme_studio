@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { I18nEngine } from '../../localization';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useMediaTimeline } from '../../media/useMediaTimeline';
 import type { MediaSessionInfo } from '../../types/liquidGlass';
 
@@ -17,6 +18,7 @@ export function VinylArtwork({
   sizePx: number;
 }) {
   const label = Math.round(sizePx * 0.62);
+  const artUrl = resolveEffectiveMediaArtwork(media).primaryUrl;
   return (
     <div
       aria-hidden
@@ -42,8 +44,8 @@ export function VinylArtwork({
         className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full ring-1 ring-black/60"
         style={{ width: label, height: label, background: `${tint}88` }}
       >
-        {media.artwork_data_url && (
-          <img src={media.artwork_data_url} alt="" className="h-full w-full object-cover" draggable={false} />
+        {artUrl && (
+          <img src={artUrl} alt="" className="h-full w-full object-cover" draggable={false} />
         )}
       </span>
       {/* Spindle hole */}

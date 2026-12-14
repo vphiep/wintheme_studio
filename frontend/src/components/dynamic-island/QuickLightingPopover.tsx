@@ -45,6 +45,7 @@ import type {
 import { resolveAccessoryThemeOverrides } from './islandThemes';
 import { GlassButton, GlassSlider, GlassToggle } from '../glass';
 import { NetworkIcon } from './NetworkIcon';
+import { MediaArtworkThumb } from './MediaArtworkThumb';
 import { MarqueeText } from './MarqueeText';
 
 type ControlTab = 'system' | 'lighting' | 'visualizer';
@@ -734,15 +735,14 @@ export function QuickLightingPopover({
               {hasMediaRow && media && onMediaAction && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/8 px-2.5 py-1.5">
                   <div className="flex min-w-0 items-center gap-2">
-                    {media.artwork_data_url ? (
-                      <img
-                        src={media.artwork_data_url}
+                    <div className="relative h-6 w-6 shrink-0 overflow-hidden rounded-md">
+                      <MediaArtworkThumb
+                        media={media}
                         alt=""
-                        className="h-6 w-6 shrink-0 rounded-md object-cover"
+                        tintHex={lighting?.primary_color ?? '#38BDF8'}
+                        showSiteBadge={false}
                       />
-                    ) : (
-                      <div className="h-6 w-6 shrink-0 rounded-md bg-white/15" />
-                    )}
+                    </div>
                     <div className="min-w-0">
                       <MarqueeText className="text-[10px] font-semibold">{media.title}</MarqueeText>
                       <p className="truncate text-[9px] opacity-65">

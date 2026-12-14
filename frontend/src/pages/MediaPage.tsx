@@ -11,6 +11,7 @@ import type { ActiveIslandHud } from '../components/dynamic-island/notch/useIsla
 import { PlaybackQueuePanel } from '../components/queue/PlaybackQueuePanel';
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import {
+  StudioAdvancedSection,
   StudioBadge,
   StudioButton,
   StudioPageHeader,
@@ -199,84 +200,6 @@ export function MediaPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Live Source Detection & Classification */}
-        <StudioSection
-          title={t('studio:media.detectionTitle')}
-          description={t('studio:media.detectionDesc')}
-          right={
-            <StudioBadge
-              active={media.has_session}
-              label={
-                media.has_session
-                  ? t(`studio:media.types.${classification.type}`)
-                  : t('media:noActiveMedia')
-              }
-            />
-          }
-        >
-          <div className="space-y-3">
-            <StudioRow
-              label={t('studio:media.activeSource')}
-              control={
-                <span className="max-w-[210px] truncate text-xs font-medium text-white">
-                  {media.has_session
-                    ? media.source_app_name || media.source_app_id || 'Windows Media'
-                    : '—'}
-                </span>
-              }
-            />
-            <StudioRow
-              label={t('studio:media.trackTitle')}
-              control={
-                <span className="max-w-[210px] truncate text-xs text-[var(--text-secondary)]">
-                  {media.has_session ? media.title : t('media:noActiveMedia')}
-                </span>
-              }
-            />
-            <StudioRow
-              label={t('studio:media.browserIntegration')}
-              description={
-                media.browser_context?.host
-                  ? media.browser_context.host
-                  : t('studio:media.browserHint')
-              }
-              control={
-                <StudioBadge
-                  active={Boolean(media.browser_context)}
-                  label={
-                    media.browser_context
-                      ? media.browser_context.adapter_hint || media.browser_context.host
-                      : t('studio:media.smtcOnly')
-                  }
-                />
-              }
-            />
-            <StudioRow
-              label={t('studio:media.overrideCurrent')}
-              description={overrideKey}
-              control={
-                <div className="w-36">
-                  <StudioSelect
-                    disabled={!media.has_session}
-                    value={currentOverride ?? 'auto'}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setClassificationOverride(
-                        val === 'auto' ? null : (val as MediaContentType)
-                      );
-                    }}
-                  >
-                    <option value="auto">{t('studio:media.autoClassify')}</option>
-                    <option value="music">{t('studio:media.types.music')}</option>
-                    <option value="video">{t('studio:media.types.video')}</option>
-                    <option value="livestream">{t('studio:media.types.livestream')}</option>
-                  </StudioSelect>
-                </div>
-              }
-            />
-          </div>
-        </StudioSection>
-
         {/* Media Preferences */}
         <StudioSection
           title={t('studio:media.preferencesTitle')}
@@ -324,10 +247,8 @@ export function MediaPage() {
             />
           </div>
         </StudioSection>
-      </div>
 
-      {/* Active Windows Media Sessions & Saved Classification Overrides */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Active Windows Media Sessions */}
         <StudioSection
           title={`${t('media:sessions')} (${sessions.length})`}
           description={t('studio:media.sessionsDesc')}
@@ -366,70 +287,156 @@ export function MediaPage() {
             </div>
           )}
         </StudioSection>
-
-        <StudioSection
-          title={t('studio:media.overridesTitle')}
-          description={t('studio:media.overridesDesc')}
-          right={
-            overrideEntries.length > 0 ? (
-              <StudioButton size="sm" variant="ghost" onClick={clearOverrides}>
-                {t('dynamic-island:notch.shelfClear')}
-              </StudioButton>
-            ) : null
-          }
-        >
-          {overrideEntries.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">
-              {t('studio:media.noOverrides')}
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {overrideEntries.map(([key, value]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-[11px] text-white">{key}</p>
-                    <p className="text-[11px] text-[var(--text-secondary)]">
-                      {t(`studio:media.types.${value}`)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOverride(key, null)}
-                    aria-label={t('dynamic-island:notch.shelfRemove')}
-                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-white"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </StudioSection>
       </div>
 
-      {/* Supported Applications & Browser Integration Table */}
-      <StudioSection
-        title={t('studio:media.supportedAppsTitle')}
-        description={t('studio:media.supportedAppsDesc')}
+      {/* Advanced Media Inspector, Manual Overrides & Player Matrix */}
+      <StudioAdvancedSection
+        title={t('studio:media.advancedTitle')}
+        description={t('studio:media.advancedDesc')}
       >
-        <div className="divide-y divide-[var(--border-subtle)] text-xs">
-          {SUPPORTED_APPS.map((app) => (
-            <div
-              key={app.name}
-              className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
-            >
-              <span className="font-medium text-white">{app.name}</span>
-              <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-                <span>{app.protocol}</span>
-                <StudioBadge label={app.classification} />
-              </div>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {/* Live Source Detection & Classification */}
+          <StudioSection
+            title={t('studio:media.detectionTitle')}
+            description={t('studio:media.detectionDesc')}
+            right={
+              <StudioBadge
+                active={media.has_session}
+                label={
+                  media.has_session
+                    ? t(`studio:media.types.${classification.type}`)
+                    : t('media:noActiveMedia')
+                }
+              />
+            }
+          >
+            <div className="space-y-3">
+              <StudioRow
+                label={t('studio:media.activeSource')}
+                control={
+                  <span className="max-w-[210px] truncate text-xs font-medium text-white">
+                    {media.has_session
+                      ? media.source_app_name || media.source_app_id || 'Windows Media'
+                      : '—'}
+                  </span>
+                }
+              />
+              <StudioRow
+                label={t('studio:media.trackTitle')}
+                control={
+                  <span className="max-w-[210px] truncate text-xs text-[var(--text-secondary)]">
+                    {media.has_session ? media.title : t('media:noActiveMedia')}
+                  </span>
+                }
+              />
+              <StudioRow
+                label={t('studio:media.browserIntegration')}
+                description={
+                  media.browser_context?.host
+                    ? media.browser_context.host
+                    : t('studio:media.browserHint')
+                }
+                control={
+                  <StudioBadge
+                    active={Boolean(media.browser_context)}
+                    label={
+                      media.browser_context
+                        ? media.browser_context.adapter_hint || media.browser_context.host
+                        : t('studio:media.smtcOnly')
+                    }
+                  />
+                }
+              />
+              <StudioRow
+                label={t('studio:media.overrideCurrent')}
+                description={overrideKey}
+                control={
+                  <div className="w-36">
+                    <StudioSelect
+                      disabled={!media.has_session}
+                      value={currentOverride ?? 'auto'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setClassificationOverride(
+                          val === 'auto' ? null : (val as MediaContentType)
+                        );
+                      }}
+                    >
+                      <option value="auto">{t('studio:media.autoClassify')}</option>
+                      <option value="music">{t('studio:media.types.music')}</option>
+                      <option value="video">{t('studio:media.types.video')}</option>
+                      <option value="livestream">{t('studio:media.types.livestream')}</option>
+                    </StudioSelect>
+                  </div>
+                }
+              />
             </div>
-          ))}
+          </StudioSection>
+
+          <StudioSection
+            title={t('studio:media.overridesTitle')}
+            description={t('studio:media.overridesDesc')}
+            right={
+              overrideEntries.length > 0 ? (
+                <StudioButton size="sm" variant="ghost" onClick={clearOverrides}>
+                  {t('dynamic-island:notch.shelfClear')}
+                </StudioButton>
+              ) : null
+            }
+          >
+            {overrideEntries.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                {t('studio:media.noOverrides')}
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {overrideEntries.map(([key, value]) => (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[11px] text-white">{key}</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        {t(`studio:media.types.${value}`)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOverride(key, null)}
+                      aria-label={t('dynamic-island:notch.shelfRemove')}
+                      className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-white"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </StudioSection>
         </div>
-      </StudioSection>
+
+        {/* Supported Applications & Browser Integration Table */}
+        <StudioSection
+          title={t('studio:media.supportedAppsTitle')}
+          description={t('studio:media.supportedAppsDesc')}
+        >
+          <div className="divide-y divide-[var(--border-subtle)] text-xs">
+            {SUPPORTED_APPS.map((app) => (
+              <div
+                key={app.name}
+                className="flex flex-wrap items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
+              >
+                <span className="font-medium text-white">{app.name}</span>
+                <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)]">
+                  <span>{app.protocol}</span>
+                  <StudioBadge label={app.classification} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </StudioSection>
+      </StudioAdvancedSection>
     </div>
   );
 }

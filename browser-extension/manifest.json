@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "WinTheme Studio Media Bridge",
-  "version": "1.0.0",
-  "description": "Shares accessible HTMLMediaElement & MediaSession metadata with WinTheme Studio Dynamic Island (no DRM bypass).",
+  "version": "1.1.0",
+  "description": "Shares accessible HTMLMediaElement, MediaSession artwork presence, and site favicons with WinTheme Studio Dynamic Island (Chrome / Brave / Edge, no DRM bypass).",
   "permissions": ["nativeMessaging"],
+  "host_permissions": ["https://*/*", "http://*/*"],
   "background": {
     "service_worker": "background.js"
   },

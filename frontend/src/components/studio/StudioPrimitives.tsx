@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import { useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 
 /**
  * Monochrome application-level UI primitives for the WinTheme Studio desktop window.
@@ -277,5 +278,66 @@ export function StudioBadge({
       />
       {label}
     </span>
+  );
+}
+
+/**
+ * Collapsible Advanced Settings container so primary pages stay concise for everyday users
+ * while preserving every fine-grained control for creators.
+ */
+export function StudioAdvancedSection({
+  title,
+  description,
+  badge,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  description?: string;
+  badge?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-1)]/75">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[var(--surface-2)]/50"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)]">
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                {title}
+              </span>
+              {badge && (
+                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--app-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                  {badge}
+                </span>
+              )}
+            </div>
+            {description && (
+              <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">{description}</p>
+            )}
+          </div>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform duration-200 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+      {open && (
+        <div className="space-y-5 border-t border-[var(--border-subtle)] p-4">
+          {children}
+        </div>
+      )}
+    </section>
   );
 }

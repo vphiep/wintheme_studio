@@ -335,6 +335,9 @@ impl IslandService {
                     || guard.media.can_repeat != gsmtc.can_repeat
                     || guard.media.sessions != gsmtc.sessions
                     || guard.media.browser_context != gsmtc.browser_context
+                    || guard.media.site_id != gsmtc.site_id
+                    || guard.media.site_icon_data_url != gsmtc.site_icon_data_url
+                    || guard.media.artwork_is_browser_fallback != gsmtc.artwork_is_browser_fallback
                     || guard.media.pinned_session_available != gsmtc.pinned_session_available
                     || (guard.media.playback_rate - gsmtc.playback_rate).abs() > 0.01
                     || (guard.media.duration_precise_seconds - gsmtc.duration_precise_seconds).abs() > 0.5;
@@ -631,6 +634,15 @@ impl IslandService {
         app: &AppHandle,
         notification_id: Option<String>,
     ) -> AppResult<DynamicIslandState> {
+        self.dismiss_notification_with_options(app, notification_id, false)
+    }
+
+    pub fn dismiss_notification_with_options(
+        &self,
+        app: &AppHandle,
+        notification_id: Option<String>,
+        collapse_to_compact: bool,
+    ) -> AppResult<DynamicIslandState> {
         let next = {
             let mut guard = self.lock_state()?;
             let mut sup = self
@@ -638,6 +650,18 @@ impl IslandService {
                 .lock()
                 .map_err(|e| AppError::Internal(format!("Suspended mode mutex poisoned: {e}")))?;
             apply_dismiss_notification(&mut guard, &mut sup, notification_id);
+            if collapse_to_compact && guard.active_notification.is_none() {
+                *sup = None;
+                guard.mode = DynamicIslandMode::Compact;
+                if let Ok(mut col) = self.collapsed_media_track.lock() {
+                    if guard.media.has_session {
+                        *col = Some((
+                            guard.media.active_session_id.clone(),
+                            guard.media.track_id.clone(),
+                        ));
+                    }
+                }
+            }
             self.project_state(&guard)
         };
         if next.config.enabled && next.config.overlay_window_open {

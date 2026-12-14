@@ -93,6 +93,15 @@
     "duo": "2 khối tròn",
     "silk_wave": "Sóng lượn 3D"
   },
+  "visualizerModeDescriptions": {
+    "silk_wave": "5 dải sóng lụa đa sắc sắc nét tách biệt khỏi nền và phản ứng theo từng dải âm.",
+    "aurora": "Làn khói màu dâng lên từ cạnh dưới theo nhịp bass và ảnh bìa.",
+    "duo": "Hai khối cầu chuyển động theo nhịp beat, tự đổi thành nút Play khi tạm dừng.",
+    "orb": "Quả cầu năng lượng 3D Fresnel biến dạng theo dải trung và nhịp bass.",
+    "wave": "Các dải sóng 3D nhiều lớp trong suốt phản ứng theo tần số nhạc.",
+    "spectrum": "24 cột phổ âm 3D có phản chiếu bóng mờ dưới đáy.",
+    "particles": "Dòng hạt GPU lơ lửng lấp lánh theo dải treble."
+  },
   "adaptiveColor": {
     "title": "Đồng bộ Màu Động & Bảo vệ Tương phản",
     "syncAmbient": "Đồng bộ theo Ambient Color",

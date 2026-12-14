@@ -18,6 +18,7 @@ export const ACTIVITY_PRIORITY = {
   USER_PANEL: 80,
   TIMER_ALERT: 75,
   NOTIFICATION: 70,
+  USER_HUB: 65,
   MEDIA_PINNED: 60,
   MEDIA_PLAYING: 50,
   SYSTEM_TASK: 40,
@@ -40,7 +41,7 @@ export function defaultPriorityForActivity(
     case 'LIGHTING':
       return ACTIVITY_PRIORITY.USER_PANEL;
     case 'CUSTOM':
-      return userInitiated ? ACTIVITY_PRIORITY.USER_PANEL : ACTIVITY_PRIORITY.CUSTOM_PASSIVE;
+      return userInitiated ? ACTIVITY_PRIORITY.USER_HUB : ACTIVITY_PRIORITY.CUSTOM_PASSIVE;
     case 'MEDIA':
       return ACTIVITY_PRIORITY.MEDIA_PLAYING;
     case 'SYSTEM_TASK':
@@ -80,11 +81,13 @@ export function isUserInteracting(
   ) {
     return true;
   }
-  if (presentation === 'EXPANDED' && interaction.hovered && primary && isActivityProtectedPanel(primary)) {
-    return true;
-  }
   if (presentation === 'EXPANDED' && primary && isActivityProtectedPanel(primary)) {
-    return true;
+    if (primary.type === 'QUICK_CONTROLS' || primary.type === 'LIGHTING') {
+      return true;
+    }
+    if (interaction.hovered || interaction.pinned) {
+      return true;
+    }
   }
   return false;
 }

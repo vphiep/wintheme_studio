@@ -19,12 +19,17 @@ import { useNotificationCenterStore } from '../../../stores/useNotificationCente
 import { AppIcon } from './AppIcon';
 import {
   describeListenerStatus,
+  filterVisibleCenterNotifications,
   groupNotificationsByApp,
 } from './notificationCenterHelpers';
+
+import type { IslandNotification } from '../../../types/liquidGlass';
 
 interface NotificationCenterViewProps {
   variant?: 'island' | 'studio';
   onActivity?: () => void;
+  queuedNotifications?: IslandNotification[];
+  onDismissQueued?: (id: string) => void;
 }
 
 function formatNotifTimestamp(iso?: string): string {
@@ -41,6 +46,8 @@ function formatNotifTimestamp(iso?: string): string {
 export function NotificationCenterView({
   variant = 'island',
   onActivity,
+  queuedNotifications = [],
+  onDismissQueued,
 }: NotificationCenterViewProps) {
   const { t } = useI18n();
   const {
@@ -70,10 +77,10 @@ export function NotificationCenterView({
     void initialize();
   }, [initialize]);
 
-  const filtered = useMemo(() => {
-    if (!unreadOnly) return notifications;
-    return notifications.filter((n) => n.readState === 'unread');
-  }, [notifications, unreadOnly]);
+  const filtered = useMemo(
+    () => filterVisibleCenterNotifications(notifications, unreadOnly),
+    [notifications, unreadOnly],
+  );
 
   const groups = useMemo(() => groupNotificationsByApp(filtered), [filtered]);
   const statusInfo = describeListenerStatus(listener);
@@ -291,11 +298,41 @@ export function NotificationCenterView({
           isCompact ? '' : 'max-h-[340px]'
         }`}
       >
-        {loading && notifications.length === 0 ? (
+        {queuedNotifications
+          .filter((q) => !notifications.some((n) => n.id === q.id))
+          .map((q) => (
+            <div
+              key={`queued:${q.id}`}
+              className="flex items-center justify-between gap-2 rounded-xl border border-violet-400/25 bg-violet-500/12 px-2.5 py-1.5"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[11px] font-semibold text-white">{q.title}</p>
+                <p className="truncate text-[10px] text-white/65">
+                  {q.app_name || t('dynamic-island:notifications.reminderMeta')}
+                  {q.body ? ` · ${q.body}` : ''}
+                </p>
+              </div>
+              {onDismissQueued && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    onActivity?.();
+                    onDismissQueued(q.id);
+                  }}
+                  title={t('dynamic-island:notifications.done')}
+                  className="shrink-0 rounded-md p-1 text-white/70 hover:bg-white/15 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          ))}
+        {loading && notifications.length === 0 && queuedNotifications.length === 0 ? (
           <p className="py-6 text-center text-[11px] opacity-60">
             {t('dynamic-island:weather.loading')}
           </p>
-        ) : groups.length === 0 ? (
+        ) : groups.length === 0 && queuedNotifications.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center opacity-70">
             <BellOff className="h-5 w-5" />
             <p className="text-[11px]">{t('dynamic-island:notificationCenter.empty')}</p>
@@ -418,6 +455,7 @@ export function NotificationCenterView({
                             )}
                             <button
                               type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onActivity?.();

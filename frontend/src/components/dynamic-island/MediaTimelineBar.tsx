@@ -295,7 +295,7 @@ export function MediaTimelineBar({
         <span ref={elapsedRef} className="opacity-75">
           0:00
         </span>
-        {footerCenterSlot && <div className="flex-1 px-2">{footerCenterSlot}</div>}
+        {footerCenterSlot && <div className="min-w-0 flex-1 px-2">{footerCenterSlot}</div>}
         {showRemaining && (
           <span ref={remainingRef} className="opacity-75">
             {rightTimestampText}

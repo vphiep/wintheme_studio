@@ -204,6 +204,8 @@ export interface IslandControllerSnapshot {
   activeExpandedView: string;
   /** Last valid backend mode for compatibility bridging. */
   backendMode: DynamicIslandMode;
+  /** Backend notification IDs dismissed locally while awaiting confirmation from Rust sync. */
+  dismissedBackendNotifIds?: string[];
   lastTransitionReason: string;
   /** Monotonic state epoch to guard async callbacks. */
   epoch: number;

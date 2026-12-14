@@ -822,7 +822,7 @@ impl QueueService {
             sessions: Vec::new(),
             selected_session_id: selected_session_id.map(str::to_string),
             browser_context: None,
-            pinned_session_available: None,
+            ..MediaSessionInfo::default()
         })
     }
 

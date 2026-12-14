@@ -10,6 +10,8 @@ import type {
   IslandThemeId,
 } from '../types/liquidGlass';
 import {
+  StudioAdvancedSection,
+  StudioBadge,
   StudioButton,
   StudioPageHeader,
   StudioRow,
@@ -20,6 +22,7 @@ import {
 } from '../components/studio/StudioPrimitives';
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import { IslandThemePicker } from '../components/dynamic-island/IslandThemePicker';
+import { getIslandTheme, isDarkMatteTheme } from '../components/dynamic-island/islandThemes';
 import { IslandGlassMaterialPanel } from '../components/dynamic-island/IslandGlassMaterialPanel';
 import { EntranceAnimationPanel } from '../components/dynamic-island/EntranceAnimationPanel';
 
@@ -47,6 +50,8 @@ export function AppearancePage() {
   if (!islandState) return null;
   const cfg = islandState.config;
   const darkMode = (appearance?.app_mode ?? 'dark') === 'dark';
+  const activeTheme = getIslandTheme(hoveredThemeId ?? cfg.theme_id ?? 'liquid-glass');
+  const darkThemeSelected = isDarkMatteTheme(activeTheme.id);
 
   const resetDimensions = () => {
     void updateIslandConfig({
@@ -73,17 +78,47 @@ export function AppearancePage() {
         title={t('dynamic-island:themes.title')}
         description={t('dynamic-island:themes.subtitle')}
       >
-        <IslandThemePicker
-          value={cfg.theme_id ?? 'liquid-glass'}
-          appearanceMode={cfg.appearance_mode}
-          onHoverTheme={setHoveredThemeId}
-          onChange={(themeId) =>
-            void updateIslandConfig({
-              ...cfg,
-              theme_id: themeId,
-            })
-          }
-        />
+        <div className="space-y-4">
+          <IslandThemePicker
+            value={cfg.theme_id ?? 'liquid-glass'}
+            appearanceMode={cfg.appearance_mode}
+            onHoverTheme={setHoveredThemeId}
+            onChange={(themeId) =>
+              void updateIslandConfig({
+                ...cfg,
+                theme_id: themeId,
+              })
+            }
+          />
+
+          {darkThemeSelected && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-3.5 py-2.5">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-[var(--text-primary)]">
+                    {t('studio:appearance.darkThemeVisualizerTitle')}
+                  </span>
+                  <StudioBadge
+                    active={cfg.audio_visualization_enabled}
+                    label={activeTheme.visualizerStyle}
+                  />
+                </div>
+                <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+                  {t('studio:appearance.darkThemeVisualizerDesc')}
+                </p>
+              </div>
+              <div className="shrink-0">
+                <StudioToggle
+                  checked={cfg.audio_visualization_enabled}
+                  onChange={(checked) =>
+                    void updateIslandConfig({ ...cfg, audio_visualization_enabled: checked })
+                  }
+                  label={t('studio:lighting.enableVisualizer3d')}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </StudioSection>
 
       {/* Live Theme & Surface Preview Stage */}
@@ -160,200 +195,211 @@ export function AppearancePage() {
         </div>
       </StudioSection>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Theme & Runtime Glass Settings */}
-        <StudioSection
-          title={t('studio:appearance.materialSection')}
-          description={t('studio:appearance.materialSectionDesc')}
-          right={
-            <StudioButton size="sm" variant="ghost" onClick={resetGlassTheme}>
-              <RotateCcw className="h-3 w-3" />
-              {t('common:actions.reset')}
-            </StudioButton>
-          }
-        >
-          <div className="space-y-4">
-            <StudioToggle
-              checked={cfg.enabled}
-              onChange={(checked) =>
-                void updateIslandConfig({
-                  ...cfg,
-                  enabled: checked,
-                  overlay_window_open: checked ? cfg.overlay_window_open : false,
-                })
-              }
-              label={t('studio:appearance.enableRuntime')}
-              description={t('studio:appearance.enableRuntimeDesc')}
-            />
+      {/* Essential Surface & System Theme */}
+      <StudioSection
+        title={t('studio:appearance.materialSection')}
+        description={t('studio:appearance.materialSectionDesc')}
+      >
+        <div className="space-y-4">
+          <StudioToggle
+            checked={cfg.enabled}
+            onChange={(checked) =>
+              void updateIslandConfig({
+                ...cfg,
+                enabled: checked,
+                overlay_window_open: checked ? cfg.overlay_window_open : false,
+              })
+            }
+            label={t('studio:appearance.enableRuntime')}
+            description={t('studio:appearance.enableRuntimeDesc')}
+          />
 
-            <StudioRow
-              label={t('studio:appearance.windowsTheme')}
-              description={t('studio:appearance.windowsThemeDesc')}
-              control={
-                <div className="flex rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => void setThemeMode('dark')}
-                    className={`rounded-md px-2.5 py-1 font-medium transition ${
-                      darkMode ? 'bg-[var(--active-bg)] text-white' : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {t('common:desktop.darkMode')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void setThemeMode('light')}
-                    className={`rounded-md px-2.5 py-1 font-medium transition ${
-                      !darkMode ? 'bg-[var(--active-bg)] text-white' : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {t('common:desktop.lightMode')}
-                  </button>
-                </div>
-              }
-            />
+          <StudioRow
+            label={t('studio:appearance.windowsTheme')}
+            description={t('studio:appearance.windowsThemeDesc')}
+            control={
+              <div className="flex rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => void setThemeMode('dark')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    darkMode ? 'bg-[var(--active-bg)] text-white' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {t('common:desktop.darkMode')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void setThemeMode('light')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    !darkMode ? 'bg-[var(--active-bg)] text-white' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {t('common:desktop.lightMode')}
+                </button>
+              </div>
+            }
+          />
 
-            <StudioRow
-              label={t('dynamic-island:placement.material')}
-              control={
-                <div className="w-44">
-                  <StudioSelect
-                    value={cfg.material}
-                    onChange={(e) =>
-                      void updateIslandConfig({
-                        ...cfg,
-                        material: e.target.value as GlassMaterialVariant,
-                      })
-                    }
-                  >
-                    {MATERIAL_VARIANTS.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </StudioSelect>
-                </div>
-              }
-            />
+          <StudioRow
+            label={t('dynamic-island:placement.material')}
+            control={
+              <div className="w-44">
+                <StudioSelect
+                  value={cfg.material}
+                  onChange={(e) =>
+                    void updateIslandConfig({
+                      ...cfg,
+                      material: e.target.value as GlassMaterialVariant,
+                    })
+                  }
+                >
+                  {MATERIAL_VARIANTS.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </StudioSelect>
+              </div>
+            }
+          />
+        </div>
+      </StudioSection>
 
-            <StudioRow
-              label={t('settings:liquidGlass.qualityLabel')}
-              control={
-                <div className="w-44">
-                  <StudioSelect
-                    value={glassTheme.performanceQuality}
-                    onChange={(e) =>
-                      setGlassTheme({
-                        performanceQuality: e.target.value as typeof glassTheme.performanceQuality,
-                      })
-                    }
-                  >
-                    <option value="low">{t('lighting:quality.low')}</option>
-                    <option value="balanced">{t('lighting:quality.balanced')}</option>
-                    <option value="high">{t('lighting:quality.high')}</option>
-                    <option value="ultra">{t('lighting:quality.ultra')}</option>
-                  </StudioSelect>
-                </div>
-              }
-            />
+      {/* Advanced Appearance Customization (Quality, Dimensions, Glass Optics, Entrance Choreography) */}
+      <StudioAdvancedSection
+        title={t('studio:appearance.advancedTitle')}
+        description={t('studio:appearance.advancedDesc')}
+      >
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <StudioSection
+            title={t('settings:liquidGlass.qualityLabel')}
+            right={
+              <StudioButton size="sm" variant="ghost" onClick={resetGlassTheme}>
+                <RotateCcw className="h-3 w-3" />
+                {t('common:actions.reset')}
+              </StudioButton>
+            }
+          >
+            <div className="space-y-4">
+              <StudioRow
+                label={t('settings:liquidGlass.qualityLabel')}
+                control={
+                  <div className="w-44">
+                    <StudioSelect
+                      value={glassTheme.performanceQuality}
+                      onChange={(e) =>
+                        setGlassTheme({
+                          performanceQuality: e.target.value as typeof glassTheme.performanceQuality,
+                        })
+                      }
+                    >
+                      <option value="low">{t('lighting:quality.low')}</option>
+                      <option value="balanced">{t('lighting:quality.balanced')}</option>
+                      <option value="high">{t('lighting:quality.high')}</option>
+                      <option value="ultra">{t('lighting:quality.ultra')}</option>
+                    </StudioSelect>
+                  </div>
+                }
+              />
 
-            <StudioSlider
-              label={t('settings:liquidGlass.opacity')}
-              valueLabel={`${Math.round(glassTheme.materialIntensity * 100)}%`}
-              min={0.5}
-              max={1.6}
-              step={0.05}
-              value={glassTheme.materialIntensity}
-              onChange={(v) => setGlassTheme({ materialIntensity: v })}
-            />
-          </div>
-        </StudioSection>
+              <StudioSlider
+                label={t('settings:liquidGlass.opacity')}
+                valueLabel={`${Math.round(glassTheme.materialIntensity * 100)}%`}
+                min={0.5}
+                max={1.6}
+                step={0.05}
+                value={glassTheme.materialIntensity}
+                onChange={(v) => setGlassTheme({ materialIntensity: v })}
+              />
+            </div>
+          </StudioSection>
 
-        {/* Dimensions & Animation Speed */}
-        <StudioSection
-          title={t('dynamic-island:behavior.geometryTitle')}
-          description={t('studio:appearance.geometryDesc')}
-          right={
-            <StudioButton size="sm" variant="ghost" onClick={resetDimensions}>
-              <RotateCcw className="h-3 w-3" />
-              {t('common:actions.reset')}
-            </StudioButton>
-          }
-        >
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <StudioSlider
-              label={t('dynamic-island:behavior.idleWidth')}
-              valueLabel={`${cfg.idle_width ?? 264} px`}
-              min={180}
-              max={360}
-              step={4}
-              value={cfg.idle_width ?? 264}
-              onChange={(v) => void updateIslandConfig({ ...cfg, idle_width: v })}
-            />
-            <StudioSlider
-              label={t('dynamic-island:behavior.idleHeight')}
-              valueLabel={`${cfg.idle_height ?? 42} px`}
-              min={32}
-              max={58}
-              step={2}
-              value={cfg.idle_height ?? 42}
-              onChange={(v) => void updateIslandConfig({ ...cfg, idle_height: v })}
-            />
-            <StudioSlider
-              label={t('dynamic-island:behavior.expandedWidth')}
-              valueLabel={`${cfg.expanded_width ?? 476} px`}
-              min={380}
-              max={560}
-              step={4}
-              value={cfg.expanded_width ?? 476}
-              onChange={(v) => void updateIslandConfig({ ...cfg, expanded_width: v })}
-            />
-            <StudioSlider
-              label={t('dynamic-island:behavior.expandedHeight')}
-              valueLabel={`${cfg.expanded_height ?? 316} px`}
-              min={240}
-              max={400}
-              step={4}
-              value={cfg.expanded_height ?? 316}
-              onChange={(v) => void updateIslandConfig({ ...cfg, expanded_height: v })}
-            />
-            <StudioSlider
-              label={t('dynamic-island:behavior.cornerRadius')}
-              valueLabel={`${cfg.corner_radius ?? 26} px`}
-              min={16}
-              max={40}
-              step={2}
-              value={cfg.corner_radius ?? 26}
-              onChange={(v) => void updateIslandConfig({ ...cfg, corner_radius: v })}
-            />
-            <StudioSlider
-              label={t('dynamic-island:behavior.animationSpeed')}
-              valueLabel={`${(cfg.animation_speed ?? 1).toFixed(2)}×`}
-              min={0.5}
-              max={2.0}
-              step={0.05}
-              value={cfg.animation_speed ?? 1}
-              onChange={(v) => void updateIslandConfig({ ...cfg, animation_speed: v })}
-            />
-          </div>
-        </StudioSection>
-      </div>
+          <StudioSection
+            title={t('dynamic-island:behavior.geometryTitle')}
+            description={t('studio:appearance.geometryDesc')}
+            right={
+              <StudioButton size="sm" variant="ghost" onClick={resetDimensions}>
+                <RotateCcw className="h-3 w-3" />
+                {t('common:actions.reset')}
+              </StudioButton>
+            }
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <StudioSlider
+                label={t('dynamic-island:behavior.idleWidth')}
+                valueLabel={`${cfg.idle_width ?? 264} px`}
+                min={180}
+                max={360}
+                step={4}
+                value={cfg.idle_width ?? 264}
+                onChange={(v) => void updateIslandConfig({ ...cfg, idle_width: v })}
+              />
+              <StudioSlider
+                label={t('dynamic-island:behavior.idleHeight')}
+                valueLabel={`${cfg.idle_height ?? 42} px`}
+                min={32}
+                max={58}
+                step={2}
+                value={cfg.idle_height ?? 42}
+                onChange={(v) => void updateIslandConfig({ ...cfg, idle_height: v })}
+              />
+              <StudioSlider
+                label={t('dynamic-island:behavior.expandedWidth')}
+                valueLabel={`${cfg.expanded_width ?? 476} px`}
+                min={380}
+                max={560}
+                step={4}
+                value={cfg.expanded_width ?? 476}
+                onChange={(v) => void updateIslandConfig({ ...cfg, expanded_width: v })}
+              />
+              <StudioSlider
+                label={t('dynamic-island:behavior.expandedHeight')}
+                valueLabel={`${cfg.expanded_height ?? 316} px`}
+                min={240}
+                max={400}
+                step={4}
+                value={cfg.expanded_height ?? 316}
+                onChange={(v) => void updateIslandConfig({ ...cfg, expanded_height: v })}
+              />
+              <StudioSlider
+                label={t('dynamic-island:behavior.cornerRadius')}
+                valueLabel={`${cfg.corner_radius ?? 26} px`}
+                min={16}
+                max={40}
+                step={2}
+                value={cfg.corner_radius ?? 26}
+                onChange={(v) => void updateIslandConfig({ ...cfg, corner_radius: v })}
+              />
+              <StudioSlider
+                label={t('dynamic-island:behavior.animationSpeed')}
+                valueLabel={`${(cfg.animation_speed ?? 1).toFixed(2)}×`}
+                min={0.5}
+                max={2.0}
+                step={0.05}
+                value={cfg.animation_speed ?? 1}
+                onChange={(v) => void updateIslandConfig({ ...cfg, animation_speed: v })}
+              />
+            </div>
+          </StudioSection>
+        </div>
 
-      {/* Liquid Glass optics (incl. live desktop lensing) and entrance animations. Entrance
-          previews replay on the real overlay island via ISLAND_REPLAY_ENTRANCE_EVENT. */}
-      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
-        <IslandGlassMaterialPanel
-          config={cfg}
-          onChange={(next) => void updateIslandConfig(next)}
-        />
-        <EntranceAnimationPanel
-          config={cfg}
-          lighting={workspace?.lighting}
-          state={islandState}
-          onChange={(next) => void updateIslandConfig(next)}
-          onPreview={() => undefined}
-        />
-      </div>
+        {/* Liquid Glass optics (incl. live desktop lensing) and entrance animations. Entrance
+            previews replay on the real overlay island via ISLAND_REPLAY_ENTRANCE_EVENT. */}
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+          <IslandGlassMaterialPanel
+            config={cfg}
+            onChange={(next) => void updateIslandConfig(next)}
+          />
+          <EntranceAnimationPanel
+            config={cfg}
+            lighting={workspace?.lighting}
+            state={islandState}
+            onChange={(next) => void updateIslandConfig(next)}
+            onPreview={() => undefined}
+          />
+        </div>
+      </StudioAdvancedSection>
     </div>
   );
 }

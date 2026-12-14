@@ -61,7 +61,11 @@
     "enableRuntimeDesc": "Allow the floating Dynamic Island runtime and background watchers to run.",
     "windowsTheme": "Windows System Theme",
     "windowsThemeDesc": "Toggle light or dark mode across Windows apps and shell.",
-    "geometryDesc": "Fine-tune compact pill width, expanded hub dimensions, and corner radius."
+    "geometryDesc": "Fine-tune compact pill width, expanded hub dimensions, and corner radius.",
+    "darkThemeVisualizerTitle": "Dark-Theme 3D Visualizer",
+    "darkThemeVisualizerDesc": "This dark theme tunes visualizer hues for crisp contrast without rainbow clutter. Turn off 3D Visualizer to free WebGL GPU/RAM memory completely.",
+    "advancedTitle": "Advanced Appearance Settings",
+    "advancedDesc": "Fine-tune glass optical refraction, island dimensions, corner radius, and entrance choreography."
   },
   "lighting": {
     "title": "Lighting Studio",
@@ -69,8 +73,13 @@
     "liveCanvasTitle": "Real-Time Three.js Renderer",
     "liveCanvasDesc": "Uses the same shader pipeline and Adaptive Visualizer Color Engine as the runtime.",
     "presetsDesc": "Curated combinations of shader mode, sensitivity, and palette contrast.",
-    "modesDesc": "Switch the active 3D geometry rendered inside media cards.",
-    "islandClipPreview": "Live preview clipped inside your active Island theme"
+    "modesDesc": "Choose one unified 3D visualizer effect rendered inside music cards and Lighting Studio.",
+    "islandClipPreview": "Live preview clipped inside your active Island theme",
+    "enableVisualizer3d": "Enable 3D Visualizer (Three.js)",
+    "enableVisualizer3dDesc": "Turn off to completely unload WebGL buffers and pause WASAPI capture to save RAM/GPU.",
+    "visualizerOffNotice": "3D Visualizer is disabled — WebGL renderer is unloaded and WASAPI loopback capture is paused to minimize memory usage.",
+    "advancedTitle": "Advanced Lighting & Audio Settings",
+    "advancedDesc": "WASAPI frequency sensitivity, beat dynamics, 3D geometry depth, ambient blur, and manual colors."
   },
   "media": {
     "title": "Media",
@@ -96,6 +105,8 @@
     "noOverrides": "No manual classification overrides saved.",
     "supportedAppsTitle": "Supported Applications & Browser Integration",
     "supportedAppsDesc": "Native Windows Global System Media Transport Controls and browser telemetry.",
+    "advancedTitle": "Advanced Media Settings",
+    "advancedDesc": "Live SMTC/browser detection inspector, manual type overrides, and supported player matrix.",
     "types": {
       "music": "Music",
       "video": "Video",
@@ -112,7 +123,9 @@
     "placementDesc": "Anchor display monitor, horizontal alignment, and fullscreen suppression.",
     "placementPreviewTitle": "Multi-Monitor & Anchor Placement Map",
     "notificationsDesc": "System volume/brightness HUD overlays and desktop notification testing.",
-    "notificationPreviewTitle": "Live Inline Notification Preview"
+    "notificationPreviewTitle": "Live Inline Notification Preview",
+    "advancedTitle": "Advanced Behavior Settings",
+    "advancedDesc": "Multi-monitor placement map, notification test tools, Smart Island rules, timer, and pinned media."
   },
   "preferences": {
     "environmentTitle": "Application Environment",

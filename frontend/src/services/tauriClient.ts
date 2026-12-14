@@ -403,10 +403,10 @@ export const tauriClient = {
       }
     ),
 
-  dismissIslandNotification: (notificationId?: string | null) =>
+  dismissIslandNotification: (notificationId?: string | null, collapseAfter = false) =>
     call<DynamicIslandState>(
       'dismiss_island_notification',
-      { notificationId: notificationId ?? null },
+      { notificationId: notificationId ?? null, collapseAfter },
       () => {
         const queue = [...(previewIslandState.notification_queue ?? [])];
         let nextActive = previewIslandState.active_notification;
@@ -418,15 +418,20 @@ export const tauriClient = {
           queue.push(...filtered);
         }
         let nextMode: DynamicIslandMode = previewIslandState.mode;
-        if (!nextActive && previewIslandState.mode === 'notification') {
-          const restored = previewSuspendedMode;
-          previewSuspendedMode = null;
-          nextMode =
-            restored === 'expanded' || restored === 'interactive'
-              ? restored
-              : previewIslandState.media.has_session && previewIslandState.media.is_playing
-              ? 'media'
-              : 'compact';
+        if (!nextActive) {
+          if (collapseAfter) {
+            previewSuspendedMode = null;
+            nextMode = 'compact';
+          } else if (previewIslandState.mode === 'notification') {
+            const restored = previewSuspendedMode;
+            previewSuspendedMode = null;
+            nextMode =
+              restored === 'expanded' || restored === 'interactive'
+                ? restored
+                : previewIslandState.media.has_session && previewIslandState.media.is_playing
+                ? 'media'
+                : 'compact';
+          }
         }
         previewIslandState = {
           ...previewIslandState,

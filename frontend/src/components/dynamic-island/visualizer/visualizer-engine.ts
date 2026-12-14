@@ -15,6 +15,7 @@ import {
   createParticleMaterial,
   createSilkWaveMaterial,
   createWaveMaterial,
+  resolveSilkWavePaletteMix,
   type PaletteColorSlots,
 } from './visualizer-materials';
 import { QUALITY_PROFILES } from './visualizer-presets';
@@ -195,6 +196,10 @@ export class AudioVisualizerEngine {
     this.targetColors.outline.set(next.outline);
 
     const nextLight = next.backgroundLuminance >= 0.48;
+    if (this.silkWaveMat) {
+      this.silkWaveMat.uniforms.uPaletteMix.value = resolveSilkWavePaletteMix(next.themeProfile);
+      this.silkWaveMat.uniforms.uIsLight.value = nextLight ? 1.0 : 0.0;
+    }
     if (nextLight !== this.isLightBackdrop) {
       this.isLightBackdrop = nextLight;
       const blend = nextLight ? THREE.NormalBlending : THREE.AdditiveBlending;

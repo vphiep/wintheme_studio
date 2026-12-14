@@ -41,7 +41,7 @@ import type {
   IslandThemeId,
   LightingStudioConfig,
 } from '../../types/liquidGlass';
-import { getIslandTheme } from './islandThemes';
+import { getIslandTheme, getThemeSolidHex } from './islandThemes';
 import { AudioReactiveGlow } from './lighting/AudioReactiveGlow';
 import { GlassReflection } from './lighting/GlassReflection';
 import { AudioVisualizer } from './visualizer/AudioVisualizer';
@@ -259,27 +259,39 @@ export function DynamicIslandGlass({
   const resolved = useResolvedGlassMaterial(integratedGlassInput);
   const isLight = resolved.isLightSurface;
 
+  const themeSolidHex = getThemeSolidHex(islandTheme);
+  const useSolidSurfaceBg = Boolean(
+    themeSolidHex && (islandTheme.surfaceStyle === 'matte' || !ambientActiveForMedia)
+  );
   const backgroundSample: VisualizerBackgroundSample = useMemo(
     () => ({
-      baseBgHex: ambientActiveForMedia
+      baseBgHex: useSolidSurfaceBg && themeSolidHex
+        ? themeSolidHex
+        : ambientActiveForMedia
         ? isLight
           ? '#DCE5F2'
           : ambient.palette.background
         : isLight
         ? '#DCE5F2'
         : '#0B1220',
-      gradientStops: ambientActiveForMedia
+      gradientStops: useSolidSurfaceBg
+        ? []
+        : ambientActiveForMedia
         ? [
             ambient.palette.dominant,
             ambient.palette.primary,
             ambient.palette.secondary,
             ambient.palette.background,
           ]
-        : [lighting.primary_color, lighting.secondary_color],
+        : isLight
+        ? ['#E2E8F0', '#F8FAFC']
+        : ['#0F172A', '#1E293B'],
       isLightSurface: isLight,
       isNotchSilhouette,
     }),
     [
+      useSolidSurfaceBg,
+      themeSolidHex,
       isNotchSilhouette,
       isLight,
       ambientActiveForMedia,
@@ -287,8 +299,6 @@ export function DynamicIslandGlass({
       ambient.palette.primary,
       ambient.palette.secondary,
       ambient.palette.background,
-      lighting.primary_color,
-      lighting.secondary_color,
     ]
   );
 
@@ -299,8 +309,9 @@ export function DynamicIslandGlass({
         ambientPalette: ambient.palette,
         ambientEnabled: ambient.enabled,
         background: backgroundSample,
+        themeProfile: islandTheme.visualizerStyle,
       }),
-    [lighting, ambient.palette, ambient.enabled, backgroundSample]
+    [lighting, ambient.palette, ambient.enabled, backgroundSample, islandTheme.visualizerStyle]
   );
 
   // Harmonize 3D visualizer colors smoothly without recreating the WebGL renderer

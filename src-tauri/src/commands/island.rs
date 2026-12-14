@@ -132,11 +132,16 @@ pub async fn dismiss_island_notification(
     app: AppHandle,
     state: State<'_, AppState>,
     notification_id: Option<String>,
+    collapse_after: Option<bool>,
 ) -> AppResult<DynamicIslandState> {
     if let Some(ref id) = notification_id {
         state.notifications.sync_banner_dismissed(&app, id);
     }
-    state.island.dismiss_notification(&app, notification_id)
+    state.island.dismiss_notification_with_options(
+        &app,
+        notification_id,
+        collapse_after.unwrap_or(false),
+    )
 }
 
 #[tauri::command]

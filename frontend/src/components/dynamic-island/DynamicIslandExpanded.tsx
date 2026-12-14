@@ -24,8 +24,10 @@ import {
   useAmbientColor,
 } from '../../design-system/ambient-color';
 import { useI18n } from '../../localization';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { tauriClient } from '../../services/tauriClient';
 import { GlassButton, GlassSlider } from '../glass';
+import { MediaArtworkThumb } from './MediaArtworkThumb';
 import type {
   AudioSpectrumFrame,
   DynamicIslandMode,
@@ -338,7 +340,19 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'notifications') {
-    return <NotificationCenterView variant="island" onActivity={onActivity} />;
+    const queued: import('../../types/liquidGlass').IslandNotification[] = [];
+    if (state.active_notification) queued.push(state.active_notification);
+    for (const q of state.notification_queue ?? []) {
+      if (!queued.some((x) => x.id === q.id)) queued.push(q);
+    }
+    return (
+      <NotificationCenterView
+        variant="island"
+        onActivity={onActivity}
+        queuedNotifications={queued}
+        onDismissQueued={(id) => onDismissNotification?.(id)}
+      />
+    );
   }
 
   if (hubTab === 'calendar') {
@@ -498,24 +512,33 @@ export function DynamicIslandExpanded({
         <div className="space-y-2.5 py-1">
           <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/8 p-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              {state.media.artwork_data_url && state.media.has_session ? (
-                <img
-                  src={state.media.artwork_data_url}
-                  alt=""
-                  className="h-11 w-11 shrink-0 rounded-xl object-cover ring-1 ring-white/20"
-                />
-              ) : (
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10">
-                  <Disc3 className="h-5 w-5 opacity-75" />
-                </div>
-              )}
+              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl ring-1 ring-white/20">
+                {state.media.has_session ? (
+                  <MediaArtworkThumb
+                    media={state.media}
+                    alt=""
+                    tintHex={accentHex}
+                    badgeSize="sm"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-white/10">
+                    <Disc3 className="h-5 w-5 opacity-75" />
+                  </div>
+                )}
+              </div>
               <div className="min-w-0">
                 <MarqueeText className="text-xs font-semibold">
                   {state.media.has_session ? state.media.title : t('media:noActiveMedia')}
                 </MarqueeText>
                 <p className="truncate text-[10px] opacity-70">
                   {state.media.has_session
-                    ? `${state.media.artist || state.media.source_app_name}`
+                    ? [
+                        state.media.artist,
+                        resolveEffectiveMediaArtwork(state.media).siteDisplayName,
+                        state.media.source_app_name,
+                      ]
+                        .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+                        .join(' · ')
                     : t('media:windowsMediaSession')}
                 </p>
               </div>

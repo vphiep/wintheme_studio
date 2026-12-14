@@ -591,7 +591,7 @@ pub struct MediaSessionSummary {
     pub has_artwork: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct BrowserMediaContext {
     #[serde(default)]
     pub source: String,
@@ -603,6 +603,14 @@ pub struct BrowserMediaContext {
     pub title: String,
     #[serde(default)]
     pub artist: String,
+    #[serde(default)]
+    pub site_name: String,
+    #[serde(default)]
+    pub favicon_data_url: Option<String>,
+    #[serde(default)]
+    pub has_media_artwork: Option<bool>,
+    #[serde(default)]
+    pub is_audible: Option<bool>,
     #[serde(default)]
     pub has_video_element: bool,
     #[serde(default)]
@@ -693,6 +701,14 @@ pub struct MediaSessionInfo {
     pub selected_session_id: Option<String>,
     #[serde(default)]
     pub browser_context: Option<BrowserMediaContext>,
+    #[serde(default)]
+    pub site_id: Option<String>,
+    #[serde(default)]
+    pub site_name: Option<String>,
+    #[serde(default)]
+    pub site_icon_data_url: Option<String>,
+    #[serde(default)]
+    pub artwork_is_browser_fallback: bool,
     /// `None` = nothing pinned; `Some(false)` = the pinned session is gone (never silently replaced).
     #[serde(default)]
     pub pinned_session_available: Option<bool>,
@@ -743,6 +759,10 @@ impl Default for MediaSessionInfo {
             sessions: Vec::new(),
             selected_session_id: None,
             browser_context: None,
+            site_id: None,
+            site_name: None,
+            site_icon_data_url: None,
+            artwork_is_browser_fallback: false,
             pinned_session_available: None,
         }
     }

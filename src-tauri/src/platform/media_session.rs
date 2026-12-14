@@ -6,7 +6,7 @@ use crate::models::liquid_glass::{
     BrowserMediaContext, MediaSessionInfo, MediaSessionSummary, SmtcPlaybackType,
 };
 
-static CACHED_ARTWORK: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
+static CACHED_ARTWORK: Mutex<Option<(String, Option<Vec<u8>>, Option<String>)>> = Mutex::new(None);
 static SELECTED_SESSION_ID: Mutex<Option<String>> = Mutex::new(None);
 static IN_MEMORY_BROWSER_CTX: Mutex<Option<(BrowserMediaContext, f64)>> = Mutex::new(None);
 static PROCESS_EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -361,32 +361,94 @@ fn pinned_availability(info: &MediaSessionInfo) -> Option<bool> {
     Some(found)
 }
 
-fn read_fresh_browser_context() -> Option<BrowserMediaContext> {
+#[derive(serde::Deserialize)]
+struct BrowserMediaDiskPayload {
+    #[serde(flatten)]
+    primary: BrowserMediaContext,
+    #[serde(default)]
+    tab_snapshots: Vec<BrowserMediaContext>,
+}
+
+fn read_fresh_browser_snapshots() -> Vec<BrowserMediaContext> {
     let now = monotonic_now_ms();
     if let Ok(g) = IN_MEMORY_BROWSER_CTX.lock() {
         if let Some((ctx, recorded_at)) = g.as_ref() {
             if now - *recorded_at <= BROWSER_CTX_STALE_MS {
-                return Some(ctx.clone());
+                return vec![ctx.clone()];
             }
         }
     }
 
-    let path = browser_context_file_path()?;
-    let meta = std::fs::metadata(&path).ok()?;
-    let modified = meta.modified().ok()?;
+    let Some(path) = browser_context_file_path() else {
+        return Vec::new();
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Vec::new();
+    };
+    let Ok(modified) = meta.modified() else {
+        return Vec::new();
+    };
     let age_s = SystemTime::now()
         .duration_since(modified)
         .map(|d| d.as_secs_f64())
         .unwrap_or(9999.0);
     if age_s > (BROWSER_CTX_STALE_MS / 1000.0) {
-        return None;
+        return Vec::new();
     }
-    let raw = std::fs::read_to_string(&path).ok()?;
-    let mut ctx: BrowserMediaContext = serde_json::from_str(&raw).ok()?;
-    if ctx.source.is_empty() {
-        ctx.source = "browser".into();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(payload) = serde_json::from_str::<BrowserMediaDiskPayload>(&raw) else {
+        return Vec::new();
+    };
+
+    let mut snapshots = Vec::with_capacity(1 + payload.tab_snapshots.len());
+    let normalize = |mut c: BrowserMediaContext| {
+        if c.source.is_empty() {
+            c.source = "browser".into();
+        }
+        c
+    };
+    if !payload.tab_snapshots.is_empty() {
+        for snap in payload.tab_snapshots {
+            snapshots.push(normalize(snap));
+        }
+    } else {
+        snapshots.push(normalize(payload.primary));
     }
-    Some(ctx)
+    snapshots
+}
+
+pub fn pick_browser_context_for_session(
+    snapshots: &[BrowserMediaContext],
+    smtc_title: &str,
+    smtc_artist: &str,
+) -> Option<BrowserMediaContext> {
+    let matching: Vec<&BrowserMediaContext> = snapshots
+        .iter()
+        .filter(|ctx| {
+            crate::platform::media_site::browser_context_matches_session(
+                ctx,
+                smtc_title,
+                smtc_artist,
+            )
+        })
+        .collect();
+
+    matching
+        .iter()
+        .find(|ctx| !ctx.paused && ctx.is_audible == Some(true))
+        .or_else(|| matching.iter().find(|ctx| !ctx.paused))
+        .or_else(|| matching.first())
+        .map(|ctx| (*ctx).clone())
+}
+
+fn read_fresh_browser_context_for_session(
+    smtc_title: &str,
+    smtc_artist: &str,
+) -> Option<BrowserMediaContext> {
+    let snapshots = read_fresh_browser_snapshots();
+    pick_browser_context_for_session(&snapshots, smtc_title, smtc_artist)
 }
 
 pub fn friendly_app_name(aumid: &str) -> String {
@@ -451,18 +513,6 @@ pub fn friendly_app_name(aumid: &str) -> String {
     } else {
         clean.to_string()
     }
-}
-
-fn is_browser_aumid(aumid: &str) -> bool {
-    let lower = aumid.to_ascii_lowercase();
-    lower.contains("chrome")
-        || lower.contains("msedge")
-        || lower.contains("edge")
-        || lower.contains("firefox")
-        || lower.contains("brave")
-        || lower.contains("opera")
-        || lower.contains("vivaldi")
-        || lower.contains("arc")
 }
 
 fn encode_base64(input: &[u8]) -> String {
@@ -583,6 +633,7 @@ impl MediaSessionPlatform {
         let pinned_idx = pinned.as_ref().and_then(|pin| {
             match_pinned_index(pin, entries.iter().map(|(sid, s, _, _)| (sid.as_str(), s.source_app_id.as_str())))
         });
+        let snapshots = read_fresh_browser_snapshots();
         let chosen_idx = pinned_idx
             .or_else(|| selected_pref
             .as_deref()
@@ -590,6 +641,15 @@ impl MediaSessionPlatform {
                 entries
                     .iter()
                     .position(|(sid, summary, _, _)| sid == pref || summary.source_app_id == pref)
+            })
+            .or_else(|| {
+                // Prioritize actively playing sessions backed by an audible browser tab over muted feeds.
+                entries.iter().position(|(_, s, _, playing)| {
+                    *playing
+                        && crate::platform::media_site::is_browser_aumid(&s.source_app_id)
+                        && pick_browser_context_for_session(&snapshots, &s.title, &s.artist)
+                            .is_some_and(|ctx| !ctx.paused && ctx.is_audible == Some(true))
+                })
             })
             .or_else(|| entries.iter().position(|(_, _, _, playing)| *playing))
             .or_else(|| {
@@ -739,13 +799,19 @@ impl MediaSessionPlatform {
         let track_id = format!("{active_session_id}::{title}::{artist}::{album}");
         let cached_art = CACHED_ARTWORK.lock().ok().and_then(|g| {
             g.as_ref()
-                .and_then(|(k, art)| if k == &track_id { Some(art.clone()) } else { None })
+                .and_then(|(k, raw_bytes, art)| {
+                    if k == &track_id {
+                        Some((raw_bytes.clone(), art.clone()))
+                    } else {
+                        None
+                    }
+                })
         });
 
-        let artwork_data_url = match cached_art {
-            Some(art) => art,
+        let (raw_thumb_bytes, artwork_data_url) = match cached_art {
+            Some((bytes, art)) => (bytes, art),
             None => {
-                let extracted =
+                let extracted_bytes =
                     props
                         .Thumbnail()
                         .ok()
@@ -760,13 +826,23 @@ impl MediaSessionPlatform {
                             join_timeout(&reader.LoadAsync(size).ok()?).ok()?;
                             let mut bytes = vec![0u8; size as usize];
                             reader.ReadBytes(&mut bytes).ok()?;
-                            let b64 = encode_base64(&bytes);
-                            Some(format!("data:image/png;base64,{b64}"))
+                            Some(bytes)
                         });
+                let data_url = extracted_bytes.as_ref().map(|bytes| {
+                    let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
+                        "image/jpeg"
+                    } else if bytes.starts_with(b"RIFF") {
+                        "image/webp"
+                    } else {
+                        "image/png"
+                    };
+                    let b64 = encode_base64(bytes);
+                    format!("data:{mime};base64,{b64}")
+                });
                 if let Ok(mut g) = CACHED_ARTWORK.lock() {
-                    *g = Some((track_id.clone(), extracted.clone()));
+                    *g = Some((track_id.clone(), extracted_bytes.clone(), data_url.clone()));
                 }
-                extracted
+                (extracted_bytes, data_url)
             }
         };
 
@@ -814,11 +890,20 @@ impl MediaSessionPlatform {
         let min_seek_seconds = timeline.min_seek_seconds;
         let max_seek_seconds = timeline.max_seek_seconds;
 
-        let browser_context = if is_browser_aumid(&source_app_id) {
-            read_fresh_browser_context()
+        let browser_context = if crate::platform::media_site::is_browser_aumid(&source_app_id) {
+            read_fresh_browser_context_for_session(&title, &artist)
         } else {
             None
         };
+
+        let resolved_site = crate::platform::media_site::resolve_media_site(
+            &source_app_id,
+            &title,
+            &artist,
+            &album,
+            browser_context.as_ref(),
+            raw_thumb_bytes.as_deref(),
+        );
 
         MediaSessionInfo {
             has_session: true,
@@ -856,6 +941,10 @@ impl MediaSessionPlatform {
             sessions,
             selected_session_id: get_selected_session_id(),
             browser_context,
+            site_id: resolved_site.site_id,
+            site_name: resolved_site.site_name,
+            site_icon_data_url: resolved_site.site_icon_data_url,
+            artwork_is_browser_fallback: resolved_site.artwork_is_browser_fallback,
             pinned_session_available: None,
         }
     }
@@ -1001,6 +1090,7 @@ mod tests {
             is_live_explicit: false,
             adapter_hint: "youtube-watch".into(),
             updated_at_ms: 0.0,
+            ..BrowserMediaContext::default()
         }));
         let loaded = read_fresh_browser_context().expect("browser context cached");
         assert_eq!(loaded.host, "www.youtube.com");

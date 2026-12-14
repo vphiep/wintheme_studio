@@ -16,6 +16,11 @@
         liveBtn.getAttribute('disabled') !== null;
       return isLiveVisible ? 'youtube-live' : 'youtube-watch';
     }
+    if (HOST.includes('netflix.com')) return 'netflix';
+    if (HOST.includes('disneyplus.com')) return 'disney-plus';
+    if (HOST.includes('primevideo.com')) return 'prime-video';
+    if (HOST.includes('bilibili.com')) return 'bilibili';
+    if (HOST.includes('vimeo.com')) return 'vimeo';
     if (HOST.includes('twitch.tv')) {
       const twitchLive =
         document.querySelector('[data-a-target="player-overlay-live-badge"]') ||
@@ -26,6 +31,88 @@
     if (HOST.includes('music.apple.com')) return 'apple-music-web';
     if (HOST.includes('kick.com')) return 'kick';
     return videoEl ? 'generic-video' : 'generic-audio';
+  }
+
+  function detectSiteName(adapterHint) {
+    switch (adapterHint) {
+      case 'netflix':
+        return 'Netflix';
+      case 'youtube-music':
+        return 'YouTube Music';
+      case 'youtube-watch':
+      case 'youtube-live':
+        return 'YouTube';
+      case 'twitch':
+      case 'twitch-live':
+        return 'Twitch';
+      case 'spotify-web':
+        return 'Spotify';
+      case 'apple-music-web':
+        return 'Apple Music';
+      case 'kick':
+        return 'Kick';
+      case 'disney-plus':
+        return 'Disney+';
+      case 'prime-video':
+        return 'Prime Video';
+      case 'bilibili':
+        return 'Bilibili';
+      case 'vimeo':
+        return 'Vimeo';
+      default: {
+        const clean = HOST.replace(/^(www|m|watch)\./, '');
+        const brand = clean.split('.')[0] || '';
+        return brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : '';
+      }
+    }
+  }
+
+  function detectFaviconUrl() {
+    let bestUrl = '';
+    let bestScore = -1;
+    const links = document.querySelectorAll(
+      'link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="shortcut icon"]'
+    );
+    for (const link of links) {
+      const href = link.getAttribute('href');
+      if (!href) continue;
+      let resolved = '';
+      try {
+        resolved = new URL(href, location.origin).href;
+      } catch {
+        continue;
+      }
+      if (
+        !resolved.startsWith('https://') &&
+        !resolved.startsWith('http://') &&
+        !resolved.startsWith('data:image/')
+      ) {
+        continue;
+      }
+      let score = 16;
+      const sizes = (link.getAttribute('sizes') || '').toLowerCase();
+      if (sizes === 'any' || resolved.endsWith('.svg')) {
+        score = 256;
+      } else {
+        const match = sizes.match(/(\d+)x(\d+)/);
+        if (match) {
+          score = Math.min(256, parseInt(match[1], 10) || 16);
+        } else if (link.getAttribute('rel') === 'apple-touch-icon') {
+          score = 180;
+        } else if (resolved.endsWith('.png') || resolved.endsWith('.webp')) {
+          score = 64;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestUrl = resolved;
+      }
+    }
+    if (bestUrl) return bestUrl;
+    if (location.origin.startsWith('http')) {
+      return `${location.origin}/favicon.ico`;
+    }
+    return '';
   }
 
   function detectExplicitLiveIndicator(adapterHint) {
@@ -52,6 +139,10 @@
   function pickActiveMediaElement() {
     const elements = Array.from(document.querySelectorAll('video, audio'));
     if (elements.length === 0) return null;
+    const audiblePlaying = elements.find(
+      (el) => !el.paused && !el.ended && !el.muted && el.volume > 0
+    );
+    if (audiblePlaying) return audiblePlaying;
     const playing = elements.find((el) => !el.paused && !el.ended);
     if (playing) return playing;
     return elements.find((el) => el.readyState > 0) || elements[0];
@@ -64,6 +155,7 @@
     const isVideo = el.tagName.toLowerCase() === 'video';
     const adapterHint = detectAdapterHint(isVideo);
     const meta = navigator.mediaSession?.metadata;
+    const isAudible = Boolean(!el.paused && !el.ended && !el.muted && el.volume > 0);
 
     const durationRaw = el.duration;
     const isInfinite = durationRaw === Infinity;
@@ -86,6 +178,10 @@
       page_url: location.href,
       title: (meta?.title || document.title || '').trim(),
       artist: (meta?.artist || '').trim(),
+      site_name: detectSiteName(adapterHint),
+      favicon_url: detectFaviconUrl(),
+      has_media_artwork: Boolean(meta?.artwork && meta.artwork.length > 0),
+      is_audible: isAudible,
       has_video_element: isVideo,
       video_width: isVideo ? el.videoWidth || el.clientWidth || 0 : 0,
       video_height: isVideo ? el.videoHeight || el.clientHeight || 0 : 0,
@@ -101,9 +197,9 @@
     };
   }
 
-  function pushSnapshot(force = false) {
+  function pushSnapshot(force = false, allowPaused = false) {
     const snap = collectSnapshot();
-    if (!snap || snap.paused) return;
+    if (!snap || (snap.paused && !allowPaused)) return;
     const keyPayload = JSON.stringify({ ...snap, updated_at_ms: 0 });
     if (!force && keyPayload === lastSentJson) return;
     lastSentJson = keyPayload;
@@ -114,8 +210,11 @@
     }
   }
 
-  ['play', 'pause', 'loadedmetadata', 'seeked'].forEach((evt) => {
-    document.addEventListener(evt, () => pushSnapshot(true), true);
+  ['play', 'loadedmetadata', 'seeked', 'volumechange'].forEach((evt) => {
+    document.addEventListener(evt, () => pushSnapshot(true, false), true);
   });
-  window.setInterval(() => pushSnapshot(false), 1800);
+  ['pause', 'ended'].forEach((evt) => {
+    document.addEventListener(evt, () => pushSnapshot(true, true), true);
+  });
+  window.setInterval(() => pushSnapshot(false, false), 1800);
 })();

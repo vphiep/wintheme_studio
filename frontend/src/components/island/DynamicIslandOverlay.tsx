@@ -182,11 +182,34 @@ export function DynamicIslandOverlay() {
     void tauriClient.revealIslandWindow();
   }, [islandState]);
 
-  // Unparked (shown again from the tray / Studio without recreating the window): the replay above
-  // has primed the entrance pose in its layout effect by now, so the window can become visible.
+  const resyncBoundsBeforeReveal = useCallback(async () => {
+    if (shrinkBoundsTimerRef.current !== null) {
+      window.clearTimeout(shrinkBoundsTimerRef.current);
+      shrinkBoundsTimerRef.current = null;
+    }
+    const target = targetBoundsRef.current;
+    if (target.w > 0 && target.h > 0) {
+      committedBoundsRef.current = { w: target.w, h: target.h };
+      await tauriClient.setIslandLayoutBounds(target.w, target.h).catch(() => undefined);
+    } else {
+      committedBoundsRef.current = { w: 0, h: 0 };
+    }
+  }, []);
+
+  // Unparked / returned from fullscreen / restored from dismiss: ensure the native HWND matches
+  // React's target layout bounds BEFORE becoming visible so wide pills never clip on reveal.
   useEffect(() => {
-    if (entranceReplay.reveal) void tauriClient.revealIslandWindow();
-  }, [entranceReplay.nonce]);
+    if (!entranceReplay.reveal) return;
+    let cancelled = false;
+    void resyncBoundsBeforeReveal().finally(() => {
+      if (!cancelled) {
+        void tauriClient.revealIslandWindow();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [entranceReplay.nonce, entranceReplay.reveal, resyncBoundsBeforeReveal]);
 
   useEffect(() => {
     return () => {
@@ -430,6 +453,7 @@ export function DynamicIslandOverlay() {
 
     void listen(ISLAND_FULLSCREEN_SHOW_EVENT, () => {
       fullscreenExitGenRef.current.clear();
+      committedBoundsRef.current = { w: 0, h: 0 };
       setExitRequest(null);
       smartMotion.stop();
       smartMotion.set({ opacity: 1, y: 0, scale: 1 });
@@ -445,6 +469,7 @@ export function DynamicIslandOverlay() {
 
     // The native deadline (or the island hotkey) ended a temporary dismiss.
     void listen<{ reason?: string }>(ISLAND_TEMP_RESTORE_EVENT, (event) => {
+      committedBoundsRef.current = { w: 0, h: 0 };
       const reason = event.payload?.reason === 'manual' ? 'manual' : 'timeout';
       visibilityRef.current?.restore(reason, { fromNative: true });
     }).then((fn) => {
@@ -455,6 +480,7 @@ export function DynamicIslandOverlay() {
     void listen(ISLAND_UNPARK_EVENT, () => {
       exitGenerationRef.current.clear();
       dismissExitNoncesRef.current.clear();
+      committedBoundsRef.current = { w: 0, h: 0 };
       setExitRequest(null);
       visibilityRef.current?.reset();
       setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null, reveal: true }));
@@ -478,6 +504,7 @@ export function DynamicIslandOverlay() {
     // Re-enabled while the exit was running: the window stays, so bring the island back in.
     void listen(ISLAND_EXIT_CANCEL_EVENT, () => {
       exitGenerationRef.current.clear();
+      committedBoundsRef.current = { w: 0, h: 0 };
       setExitRequest(null);
       setEntranceReplay((prev) => ({ nonce: prev.nonce + 1, preset: null, surface: null, reveal: true }));
     }).then((fn) => {
@@ -606,8 +633,10 @@ export function DynamicIslandOverlay() {
                 isDesktopOverlay
                 dismissOnOutsideClick
                 onSilhouetteChange={setSilhouette}
-                onDismissNotification={(notificationId) =>
-                  void tauriClient.dismissIslandNotification(notificationId).then(commitIslandState)
+                onDismissNotification={(notificationId, collapseAfter) =>
+                  void tauriClient
+                    .dismissIslandNotification(notificationId, collapseAfter)
+                    .then(commitIslandState)
                 }
                 onModeChange={(mode: DynamicIslandMode) =>
                   void tauriClient.setIslandMode(mode).then(commitIslandState)

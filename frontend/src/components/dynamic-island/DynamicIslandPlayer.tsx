@@ -24,6 +24,7 @@ import { accessibleSpring } from '../../animations/reduced-motion';
 import { useAmbientColor } from '../../design-system/ambient-color';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import { useI18n } from '../../localization';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import type { MediaClassification, MediaContentType } from '../../media/MediaTypeClassifier';
 import type {
   AudioSpectrumFrame,
@@ -36,6 +37,7 @@ import { playbackTimelineStore } from '../../media/playbackTimelineStore';
 import { LyricsPanel } from './LyricsPanel';
 import { VinylArtwork, CompactTimeline } from './CompactVinylTimeline';
 import { VinylDeckView } from './VinylDeckView';
+import { MediaArtworkThumb } from './MediaArtworkThumb';
 import { MediaTimelineBar } from './MediaTimelineBar';
 import { type NotchHubPage } from './notch/NotchChrome';
 import { NotchMediaView } from './notch/NotchMediaView';
@@ -244,7 +246,7 @@ export function DynamicIslandPlayer({
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-40 w-52 space-y-1 rounded-2xl border border-white/20 bg-slate-950/88 p-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
+              className="absolute right-0 top-8 z-50 max-h-[132px] w-52 space-y-1 overflow-y-auto rounded-2xl border border-white/20 bg-slate-950/92 p-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
             >
               <p className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider opacity-60">
                 {t('media:sessions')}
@@ -326,7 +328,7 @@ export function DynamicIslandPlayer({
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-40 w-40 space-y-1 rounded-2xl border border-white/20 bg-slate-950/88 p-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
+              className="absolute right-0 top-8 z-50 max-h-[144px] w-40 space-y-1 overflow-y-auto rounded-2xl border border-white/20 bg-slate-950/92 p-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
             >
               <button
                 type="button"
@@ -726,7 +728,7 @@ export function DynamicIslandPlayer({
     return (
       <div
         data-music-presentation="compact_bar"
-        className="flex h-full flex-col justify-between px-4 py-3.5"
+        className="flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 py-3.5"
         onClick={(e) => {
           e.stopPropagation();
           setSessionMenuOpen(false);
@@ -735,27 +737,14 @@ export function DynamicIslandPlayer({
         }}
       >
         {/* TOP: Square Album Artwork + Track Metadata + Live Mini EQ + Action Strip */}
-        <div className="relative z-10 flex items-center gap-3.5">
+        <div className="relative z-30 flex items-center gap-3.5">
           <div className="relative h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[16px] shadow-md">
-            {state.media.artwork_data_url ? (
-              <img
-                src={state.media.artwork_data_url}
-                alt={displayTitle}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div
-                className="flex h-full w-full items-center justify-center"
-                style={{
-                  background: `linear-gradient(145deg, ${activeColor}52, ${lighting.secondary_color}38 55%, rgba(255,255,255,0.10))`,
-                }}
-              >
-                <Disc3
-                  className={`h-6 w-6 opacity-90 ${state.media.is_playing ? 'animate-spin' : ''}`}
-                  style={{ animationDuration: '7s' }}
-                />
-              </div>
-            )}
+            <MediaArtworkThumb
+              media={state.media}
+              alt={displayTitle}
+              tintHex={activeColor}
+              badgeSize="md"
+            />
             <div className="pointer-events-none absolute inset-0 rounded-[16px] ring-1 ring-inset ring-white/20" />
           </div>
 
@@ -843,9 +832,10 @@ export function DynamicIslandPlayer({
     );
   }
 
+  const effectiveArtUrl = resolveEffectiveMediaArtwork(state.media).primaryUrl;
   const artworkNode = (className: string, iconClass: string) =>
-    state.media.artwork_data_url ? (
-      <img src={state.media.artwork_data_url} alt={displayTitle} className={`${className} object-cover`} />
+    effectiveArtUrl ? (
+      <img src={effectiveArtUrl} alt={displayTitle} className={`${className} object-cover`} />
     ) : (
       <div
         className={`${className} flex items-center justify-center`}
@@ -864,7 +854,7 @@ export function DynamicIslandPlayer({
     return (
       <div
         data-music-presentation="lyrics_card"
-        className="group relative flex h-full flex-col justify-between px-4 pb-3 pt-3"
+        className="group relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 pb-3 pt-3"
         onClick={(e) => {
           e.stopPropagation();
           setSessionMenuOpen(false);
@@ -944,7 +934,7 @@ export function DynamicIslandPlayer({
   if (contentType === 'music' && state.media.has_session && musicViewMode === 'artwork_hero') {
     return (
       <div
-        className="relative flex h-full flex-col justify-between px-4 pb-3.5 pt-3"
+        className="relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 pb-3.5 pt-3"
         onClick={(e) => {
           e.stopPropagation();
           setSessionMenuOpen(false);
@@ -980,25 +970,12 @@ export function DynamicIslandPlayer({
         {/* Large Square Album Artwork */}
         <div className="relative z-10 flex w-full justify-center">
           <div className="relative h-[248px] w-[248px] overflow-hidden rounded-[20px] shadow-2xl">
-            {state.media.artwork_data_url ? (
-              <img
-                src={state.media.artwork_data_url}
-                alt={displayTitle}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div
-                className="flex h-full w-full items-center justify-center"
-                style={{
-                  background: `linear-gradient(145deg, ${activeColor}66, ${lighting.secondary_color}45 55%, rgba(15,23,42,0.5))`,
-                }}
-              >
-                <Disc3
-                  className={`h-20 w-20 opacity-90 ${state.media.is_playing ? 'animate-spin' : ''}`}
-                  style={{ animationDuration: '9s' }}
-                />
-              </div>
-            )}
+            <MediaArtworkThumb
+              media={state.media}
+              alt={displayTitle}
+              tintHex={activeColor}
+              badgeSize="md"
+            />
             <div className="pointer-events-none absolute inset-0 rounded-[20px] ring-1 ring-inset ring-white/25" />
           </div>
         </div>
@@ -1054,25 +1031,21 @@ export function DynamicIslandPlayer({
   if (contentType === 'livestream' && state.media.has_session) {
     return (
       <div
-        className="flex h-full flex-col justify-between px-4 py-3.5"
+        className="flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 py-3.5"
         onClick={(e) => {
           e.stopPropagation();
           onActivity();
         }}
       >
-        <div className="relative z-10 flex items-center gap-3.5">
+        <div className="relative z-30 flex min-w-0 items-center gap-3.5">
           <div className="relative h-[68px] w-[108px] shrink-0 overflow-hidden rounded-[14px] shadow-md">
-            {state.media.artwork_data_url ? (
-              <img
-                src={state.media.artwork_data_url}
-                alt={displayTitle}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center bg-rose-500/20">
-                <Radio className="h-7 w-7 text-rose-300" />
-              </div>
-            )}
+            <MediaArtworkThumb
+              media={state.media}
+              alt={displayTitle}
+              fallbackKind="film"
+              tintHex="#F43F5E"
+              badgeSize="sm"
+            />
             <span className="absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-rose-600/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white shadow">
               <span
                 className={`h-1.5 w-1.5 rounded-full bg-white ${
@@ -1084,8 +1057,8 @@ export function DynamicIslandPlayer({
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <MarqueeText style={TYPOGRAPHY_TOKENS['heading-medium']} className="font-semibold">
                   {displayTitle}
                 </MarqueeText>
@@ -1095,7 +1068,7 @@ export function DynamicIslandPlayer({
                     : sourceAppLabel}
                 </p>
               </div>
-              {renderQuickActionStrip()}
+              {renderQuickActionStrip(true)}
             </div>
           </div>
         </div>
@@ -1143,30 +1116,26 @@ export function DynamicIslandPlayer({
   if (contentType === 'video' && state.media.has_session) {
     return (
       <div
-        className="flex h-full flex-col justify-between px-4 py-3.5"
+        className="flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 py-3.5"
         onClick={(e) => {
           e.stopPropagation();
           onActivity();
         }}
       >
-        <div className="relative z-10 flex items-center gap-3.5">
+        <div className="relative z-30 flex min-w-0 items-center gap-3.5">
           <div className="relative h-[68px] w-[116px] shrink-0 overflow-hidden rounded-[14px] shadow-md">
-            {state.media.artwork_data_url ? (
-              <img
-                src={state.media.artwork_data_url}
-                alt={displayTitle}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center bg-sky-500/20">
-                <Film className="h-7 w-7 text-sky-300" />
-              </div>
-            )}
+            <MediaArtworkThumb
+              media={state.media}
+              alt={displayTitle}
+              fallbackKind="film"
+              tintHex="#38BDF8"
+              badgeSize="md"
+            />
             <div className="pointer-events-none absolute inset-0 rounded-[14px] ring-1 ring-inset ring-white/20" />
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <MarqueeText style={TYPOGRAPHY_TOKENS['heading-medium']} className="font-semibold">
                   {displayTitle}
@@ -1177,7 +1146,7 @@ export function DynamicIslandPlayer({
                     : sourceAppLabel}
                 </p>
               </div>
-              {renderQuickActionStrip()}
+              {renderQuickActionStrip(true)}
             </div>
           </div>
         </div>
@@ -1254,19 +1223,20 @@ export function DynamicIslandPlayer({
   // =========================================================================
   return (
     <div
-      className="flex h-full flex-col justify-between px-4 py-3.5"
+      className="flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 py-3.5"
       onClick={(e) => {
         e.stopPropagation();
         onActivity();
       }}
     >
-      <div className="relative z-10 flex items-center gap-3.5">
+      <div className="relative z-30 flex min-w-0 items-center gap-3.5">
         <div className="relative h-[56px] w-[56px] shrink-0 overflow-hidden rounded-[16px] shadow-md">
-          {state.media.artwork_data_url && state.media.has_session ? (
-            <img
-              src={state.media.artwork_data_url}
+          {state.media.has_session ? (
+            <MediaArtworkThumb
+              media={state.media}
               alt={displayTitle}
-              className="h-full w-full object-cover"
+              tintHex={activeColor}
+              badgeSize="md"
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-white/10">
@@ -1277,7 +1247,7 @@ export function DynamicIslandPlayer({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <MarqueeText style={TYPOGRAPHY_TOKENS['heading-medium']} className="font-semibold">
                 {displayTitle}
@@ -1290,7 +1260,7 @@ export function DynamicIslandPlayer({
                   : displayArtist}
               </p>
             </div>
-            {renderQuickActionStrip()}
+            {renderQuickActionStrip(true)}
           </div>
         </div>
       </div>
@@ -1306,12 +1276,12 @@ export function DynamicIslandPlayer({
         />
       )}
 
-      <div className="relative z-10 flex items-center justify-between pt-1">
-        <span style={TYPOGRAPHY_TOKENS.caption} className="truncate opacity-65">
+      <div className="relative z-10 flex min-w-0 items-center justify-between gap-2 pt-1">
+        <span style={TYPOGRAPHY_TOKENS.caption} className="min-w-0 flex-1 truncate opacity-65">
           {state.media.has_session ? sourceAppLabel : t('media:standby')}
         </span>
 
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <motion.button
             type="button"
             whileHover={reducedMotion ? undefined : { scale: 1.08 }}
@@ -1362,7 +1332,7 @@ export function DynamicIslandPlayer({
           </motion.button>
         </div>
 
-        <div className="w-12" />
+        <div className="min-w-0 flex-1" />
       </div>
     </div>
   );

@@ -2,11 +2,14 @@ import type { CSSProperties } from 'react';
 import type { IslandThemeId } from '../../types/liquidGlass';
 
 export type IslandSurfaceStyle = 'glass' | 'matte' | 'frosted';
+export type ThemeVisualizerStyle = 'chromatic' | 'slate' | 'monochrome' | 'obsidian';
 
 export interface IslandThemeDefinition {
   id: IslandThemeId;
   surfaceStyle: IslandSurfaceStyle;
   polarity: 'auto' | 'dark' | 'light';
+  /** Recommended visualizer tonal strategy for this whole-island surface. */
+  visualizerStyle: ThemeVisualizerStyle;
   solidColor?: [number, number, number];
   solidAlpha?: number;
   usesLiveLens: boolean;
@@ -37,6 +40,7 @@ export const ISLAND_THEMES: Record<IslandThemeId, IslandThemeDefinition> = {
     id: 'liquid-glass',
     surfaceStyle: 'glass',
     polarity: 'auto',
+    visualizerStyle: 'chromatic',
     usesLiveLens: true,
     suppressAmbientWash: false,
     edgeAlphaScale: 1,
@@ -49,6 +53,7 @@ export const ISLAND_THEMES: Record<IslandThemeId, IslandThemeDefinition> = {
     id: 'obsidian-matte',
     surfaceStyle: 'matte',
     polarity: 'dark',
+    visualizerStyle: 'obsidian',
     solidColor: [0, 0, 0],
     solidAlpha: 1,
     usesLiveLens: false,
@@ -66,6 +71,7 @@ export const ISLAND_THEMES: Record<IslandThemeId, IslandThemeDefinition> = {
     id: 'frosted-slate',
     surfaceStyle: 'frosted',
     polarity: 'dark',
+    visualizerStyle: 'slate',
     solidColor: [14, 18, 28],
     solidAlpha: 0.88,
     usesLiveLens: false,
@@ -83,6 +89,7 @@ export const ISLAND_THEMES: Record<IslandThemeId, IslandThemeDefinition> = {
     id: 'arctic-frost',
     surfaceStyle: 'glass',
     polarity: 'light',
+    visualizerStyle: 'chromatic',
     usesLiveLens: true,
     suppressAmbientWash: false,
     edgeAlphaScale: 1.05,
@@ -98,6 +105,7 @@ export const ISLAND_THEMES: Record<IslandThemeId, IslandThemeDefinition> = {
     id: 'aurora-prism',
     surfaceStyle: 'glass',
     polarity: 'dark',
+    visualizerStyle: 'chromatic',
     usesLiveLens: true,
     suppressAmbientWash: false,
     edgeAlphaScale: 1.2,
@@ -110,6 +118,7 @@ export const ISLAND_THEMES: Record<IslandThemeId, IslandThemeDefinition> = {
     id: 'minimal-ink',
     surfaceStyle: 'matte',
     polarity: 'dark',
+    visualizerStyle: 'monochrome',
     solidColor: [11, 14, 20],
     solidAlpha: 0.96,
     usesLiveLens: false,
@@ -134,6 +143,19 @@ export function normalizeIslandThemeId(raw?: string | null): IslandThemeId {
 
 export function getIslandTheme(raw?: string | null): IslandThemeDefinition {
   return ISLAND_THEMES[normalizeIslandThemeId(raw)];
+}
+
+export function getThemeSolidHex(theme: IslandThemeDefinition): string | null {
+  if (!theme.solidColor) return null;
+  return `#${theme.solidColor
+    .map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase()}`;
+}
+
+export function isDarkMatteTheme(raw?: string | null): boolean {
+  const id = normalizeIslandThemeId(raw);
+  return id === 'obsidian-matte' || id === 'minimal-ink' || id === 'frosted-slate';
 }
 
 /** Applies whole-island theme surface styling onto accessory pills, dock, and popovers. */

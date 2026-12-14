@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useAmbientColor } from '../../../design-system/ambient-color';
 import { useI18n } from '../../../localization';
+import { resolveEffectiveMediaArtwork } from '../../../media/mediaSiteBranding';
 import { useSyncedLyrics } from '../../../media/lyrics/useSyncedLyrics';
 import type { MediaClassification } from '../../../media/MediaTypeClassifier';
 import type {
@@ -144,12 +145,13 @@ export function NotchMediaView({
     }
   };
 
+  const notchArt = resolveEffectiveMediaArtwork(state.media);
   const artworkNode = (
     <div className="relative h-[54px] w-[54px] shrink-0">
       <div className="h-full w-full overflow-hidden rounded-[12px] shadow-md ring-1 ring-white/15">
-        {state.media.artwork_data_url ? (
+        {notchArt.primaryUrl ? (
           <img
-            src={state.media.artwork_data_url}
+            src={notchArt.primaryUrl}
             alt={displayTitle}
             className="h-full w-full object-cover"
           />
@@ -167,12 +169,27 @@ export function NotchMediaView({
           </div>
         )}
       </div>
-      <span
-        aria-hidden
-        className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-[7px] bg-rose-400 text-slate-950 shadow-md ring-2 ring-slate-950/85"
-      >
-        <Music2 className="h-3 w-3" />
-      </span>
+      {notchArt.siteBrand && !notchArt.isSiteLogo ? (
+        <span
+          aria-hidden
+          title={notchArt.siteBrand.siteName}
+          className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center overflow-hidden rounded-[7px] shadow-md ring-2 ring-slate-950/85"
+          style={{ backgroundColor: notchArt.siteBrand.badgeBgHex }}
+        >
+          <img
+            src={notchArt.siteBrand.logoDataUrl}
+            alt={notchArt.siteBrand.siteName}
+            className="h-full w-full object-cover"
+          />
+        </span>
+      ) : (
+        <span
+          aria-hidden
+          className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-[7px] bg-rose-400 text-slate-950 shadow-md ring-2 ring-slate-950/85"
+        >
+          <Music2 className="h-3 w-3" />
+        </span>
+      )}
     </div>
   );
 
@@ -271,7 +288,7 @@ export function NotchMediaView({
   return (
     <div
       data-music-presentation={lyricsOpen ? 'lyrics_card' : 'compact_bar'}
-      className="group relative flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
+      className="group relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 pb-2.5 pt-3"
       onClick={(e) => {
         e.stopPropagation();
         onActivity();
@@ -279,9 +296,9 @@ export function NotchMediaView({
     >
       {lyricsOpen ? (
         /* Split view: track info 40% | synced lyrics 60% */
-        <div className="relative z-10 grid min-h-0 flex-1 grid-cols-[2fr_3fr] items-center gap-4 pb-1">
-          <div className="flex h-full flex-col justify-between pr-1">
-            <div className="flex items-center gap-3">
+        <div className="relative z-10 grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-4 pb-1">
+          <div className="flex h-full min-w-0 flex-col justify-between overflow-hidden pr-1">
+            <div className="flex min-w-0 items-center gap-3">
               {artworkNode}
               <div className="min-w-0 flex-1">
                 <MarqueeText className="text-[13.5px] font-bold leading-tight text-white">
@@ -322,7 +339,7 @@ export function NotchMediaView({
             />
           </div>
 
-          <div className="relative flex h-[164px] min-w-0 flex-col pl-2">
+          <div className="relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden pl-2">
             <div className="flex justify-end">{utilityStrip}</div>
             <div className="min-h-0 flex-1">
               <LyricsPanel state={lyrics} accentHex="#FFFFFF" align="left" size="lg" />
@@ -331,8 +348,8 @@ export function NotchMediaView({
         </div>
       ) : (
         /* Compact Notch Media Player with Wavy Progress + Inline Volume */
-        <div className="relative z-10 flex flex-1 flex-col justify-between pb-1 pt-0.5">
-          <div className="flex items-center justify-between gap-3">
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col justify-between pb-1 pt-0.5">
+          <div className="flex min-w-0 items-center justify-between gap-3">
             <div className="flex min-w-0 flex-1 items-center gap-3">
               {artworkNode}
               <div className="min-w-0 flex-1">

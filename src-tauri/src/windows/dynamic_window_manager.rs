@@ -749,6 +749,10 @@ impl DynamicWindowManager {
                     let hwnd_raw = hwnd.0 as isize;
                     CURRENT_HWND.store(hwnd_raw, Ordering::SeqCst);
                     Win32Platform::configure_overlay_hwnd(hwnd_raw);
+                    // Drop any stale HRGN before showing so entrance animations / wider layouts
+                    // cannot clip on the reveal frame.
+                    with_hit_state(|h| h.last_region_boxes.clear());
+                    let _ = Win32Platform::apply_overlay_region_boxes(hwnd_raw, &[]);
                 }
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -931,8 +935,11 @@ impl DynamicWindowManager {
         }
         if FULLSCREEN_SUPPRESSED.load(Ordering::SeqCst) {
             if let Some(window) = app.get_webview_window(DYNAMIC_ISLAND_LABEL) {
+                // Keep `LAYOUT_OVERRIDE_W/H` intact across temporary fullscreen suppression:
+                // shrinking to Compact (264px) while the WebView keeps a wider active layout
+                // (e.g. Video Compact Pill) causes horizontal clipping when exiting fullscreen
+                // before React re-syncs bounds.
                 Self::hide_overlay_window(&window);
-                Self::shrink_window_to_minimal_idle(app);
             }
         }
         Ok(())

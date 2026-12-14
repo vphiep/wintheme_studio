@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { I18nEngine, useI18n } from '../../localization';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useMediaTimeline } from '../../media/useMediaTimeline';
 import { MusicControlRow } from './MusicControlRow';
 import type { DynamicIslandState, IslandPinnedMediaSettings } from '../../types/liquidGlass';
@@ -120,21 +121,24 @@ export function VinylDeckView({
       }}
     >
       {/* Full-bleed blurred artwork + tinted scrim extending cleanly into both Notch curved ears */}
-      {media.artwork_data_url && (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute overflow-hidden"
-          style={fullBleedInset}
-        >
-          <img
-            src={media.artwork_data_url}
-            alt=""
-            draggable={false}
-            className="h-full w-full scale-125 object-cover opacity-70"
-            style={{ filter: 'blur(28px) saturate(140%)' }}
-          />
-        </div>
-      )}
+      {(() => {
+        const effectiveArt = resolveEffectiveMediaArtwork(media).primaryUrl;
+        return effectiveArt ? (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute overflow-hidden"
+            style={fullBleedInset}
+          >
+            <img
+              src={effectiveArt}
+              alt=""
+              draggable={false}
+              className="h-full w-full scale-125 object-cover opacity-70"
+              style={{ filter: 'blur(28px) saturate(140%)' }}
+            />
+          </div>
+        ) : null;
+      })()}
       <div
         aria-hidden
         className="pointer-events-none absolute opacity-[0.80]"
@@ -163,14 +167,17 @@ export function VinylDeckView({
             className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-full ring-2 ring-black/70"
             style={{ width: 112, height: 112, background: `${accent}66` }}
           >
-            {media.artwork_data_url && (
-              <img
-                src={media.artwork_data_url}
-                alt=""
-                className="h-full w-full object-cover"
-                draggable={false}
-              />
-            )}
+            {(() => {
+              const effectiveArt = resolveEffectiveMediaArtwork(media).primaryUrl;
+              return effectiveArt ? (
+                <img
+                  src={effectiveArt}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  draggable={false}
+                />
+              ) : null;
+            })()}
           </span>
           <span className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-black ring-1 ring-white/25" />
         </div>

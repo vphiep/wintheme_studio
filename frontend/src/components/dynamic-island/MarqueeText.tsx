@@ -66,7 +66,7 @@ export function MarqueeText({
     ro.observe(outer);
     ro.observe(copy);
     return () => ro.disconnect();
-  }, [reducedMotion]);
+  }, [reducedMotion, textKey]);
 
   const scrolling = distance > 0 && !reducedMotion;
 
@@ -101,7 +101,7 @@ export function MarqueeText({
     as,
     {
       ref: outerRef,
-      className: `${baseClass} block min-w-0 overflow-hidden whitespace-nowrap`,
+      className: `${baseClass} block w-full max-w-full min-w-0 overflow-hidden whitespace-nowrap`,
       style: {
         ...style,
         ...(scrolling ? { textAlign: 'left' as const, maskImage: mask, WebkitMaskImage: mask } : null),

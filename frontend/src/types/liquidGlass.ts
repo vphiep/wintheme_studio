@@ -111,6 +111,10 @@ export interface BrowserMediaContext {
   page_url: string;
   title: string;
   artist: string;
+  site_name?: string;
+  favicon_data_url?: string | null;
+  has_media_artwork?: boolean | null;
+  is_audible?: boolean | null;
   has_video_element: boolean;
   video_width: number;
   video_height: number;
@@ -161,6 +165,10 @@ export interface MediaSessionInfo {
   sessions?: MediaSessionSummary[];
   selected_session_id?: string | null;
   browser_context?: BrowserMediaContext | null;
+  site_id?: string | null;
+  site_name?: string | null;
+  site_icon_data_url?: string | null;
+  artwork_is_browser_fallback?: boolean;
   /** undefined/null = nothing pinned; false = the pinned session disappeared. */
   pinned_session_available?: boolean | null;
 }

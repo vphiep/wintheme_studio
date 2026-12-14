@@ -61,7 +61,11 @@
     "enableRuntimeDesc": "Cho phép chạy Dynamic Island nổi và các dịch vụ theo dõi nền.",
     "windowsTheme": "Giao diện Hệ thống Windows",
     "windowsThemeDesc": "Chuyển nhanh chế độ Sáng hoặc Tối cho Windows và ứng dụng.",
-    "geometryDesc": "Tinh chỉnh kích thước lúc nghỉ, khung Hub mở rộng và bán kính bo góc."
+    "geometryDesc": "Tinh chỉnh kích thước lúc nghỉ, khung Hub mở rộng và bán kính bo góc.",
+    "darkThemeVisualizerTitle": "Visualizer 3D trên Nền Tối",
+    "darkThemeVisualizerDesc": "Theme tối tự động tinh chỉnh bảng màu Visualizer để giữ tương phản sắc nét, không bị loè đa sắc. Bạn có thể tắt Visualizer 3D để giải phóng hoàn toàn GPU/RAM WebGL.",
+    "advancedTitle": "Cài đặt nâng cao",
+    "advancedDesc": "Tinh chỉnh quang học Liquid Glass, kích thước khung Island, bo góc và hoạt ảnh xuất hiện."
   },
   "lighting": {
     "title": "Studio Ánh sáng",
@@ -69,8 +73,13 @@
     "liveCanvasTitle": "Bộ kết xuất Three.js Trực tiếp",
     "liveCanvasDesc": "Dùng chung pipeline shader và bộ cân bằng tương phản thích ứng với Dynamic Island.",
     "presetsDesc": "Bộ cấu hình cân chỉnh sẵn giữa hiệu ứng 3D, độ nhạy và độ tương phản.",
-    "modesDesc": "Chọn hình khối 3D hiển thị trong thẻ trình phát nhạc.",
-    "islandClipPreview": "Xem trước ánh sáng lồng trong Island theo theme hiện tại"
+    "modesDesc": "Chọn hiệu ứng Visualizer 3D thống nhất hiển thị trong trình phát nhạc và Studio.",
+    "islandClipPreview": "Xem trước ánh sáng lồng trong Island theo theme hiện tại",
+    "enableVisualizer3d": "Bật Visualizer 3D (Three.js)",
+    "enableVisualizer3dDesc": "Tắt để giải phóng hoàn toàn bộ nhớ WebGL và dừng thu âm thanh WASAPI nhằm tối ưu RAM/GPU.",
+    "visualizerOffNotice": "Visualizer 3D đang tắt — WebGL renderer đã được giải phóng hoàn toàn và WASAPI loopback tạm dừng để tiết kiệm RAM/GPU.",
+    "advancedTitle": "Cài đặt nâng cao",
+    "advancedDesc": "Độ nhạy tần số WASAPI, ngưỡng bắt beat, chiều sâu 3D, chất lượng FPS, độ mờ Ambient và bảng màu thủ công."
   },
   "media": {
     "title": "Media",
@@ -96,6 +105,8 @@
     "noOverrides": "Chưa có quy tắc phân loại thủ công nào.",
     "supportedAppsTitle": "Ứng dụng Hỗ trợ & Tích hợp Trình duyệt",
     "supportedAppsDesc": "Hỗ trợ Windows Global System Media Transport Controls và telemetry trình duyệt.",
+    "advancedTitle": "Cài đặt nâng cao",
+    "advancedDesc": "Kiểm tra nguồn phát SMTC/trình duyệt trực tiếp, ép phân loại thủ công và danh sách ứng dụng hỗ trợ.",
     "types": {
       "music": "Nhạc",
       "video": "Video",
@@ -112,7 +123,9 @@
     "placementDesc": "Chọn màn hình hiển thị, căn lề ngang và tự ẩn khi toàn màn hình.",
     "placementPreviewTitle": "Bản đồ Vị trí trên Nhiều màn hình",
     "notificationsDesc": "Tùy chọn HUD âm lượng/độ sáng và thử nghiệm gửi thông báo.",
-    "notificationPreviewTitle": "Xem trước Thông báo ngay tại đây"
+    "notificationPreviewTitle": "Xem trước Thông báo ngay tại đây",
+    "advancedTitle": "Cài đặt nâng cao",
+    "advancedDesc": "Bản đồ vị trí đa màn hình, gửi thử thông báo, Smart Island tránh cửa sổ, bộ đếm và ghim media."
   },
   "preferences": {
     "environmentTitle": "Môi trường Ứng dụng",

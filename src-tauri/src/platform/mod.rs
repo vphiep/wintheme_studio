@@ -6,6 +6,7 @@ pub mod clipboard;
 pub mod displays;
 pub mod local_player;
 pub mod media_session;
+pub mod media_site;
 pub mod notification_listener;
 pub mod osd_watcher;
 pub mod package_identity;

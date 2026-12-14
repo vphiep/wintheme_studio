@@ -13,6 +13,7 @@ import type {
 } from '../../types/liquidGlass';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
 import { acceptNewestIslandState } from '../../media/playbackTimelineStore';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { MUSIC_VIEW_STORAGE_KEY } from '../../media/musicViewStorage';
 import { MEDIA_PROVIDER_LABEL, detectMediaProvider } from '../dynamic-island/activity/islandActivityCoordinator';
 import { FullscreenLighting, LIGHTING_LEVELS, type LightingLevel } from './FullscreenLighting';
@@ -191,7 +192,11 @@ function MediaFullscreen() {
   const idleTimer = useRef<number | null>(null);
   const volumeTimer = useRef<number | null>(null);
 
-  const media: MediaSessionInfo | null = island?.media ?? null;
+  const rawMedia: MediaSessionInfo | null = island?.media ?? null;
+  const effectiveMediaArt = resolveEffectiveMediaArtwork(rawMedia);
+  const media: MediaSessionInfo | null = rawMedia
+    ? { ...rawMedia, artwork_data_url: effectiveMediaArt.primaryUrl }
+    : null;
   const accent = useArtworkAccent(media?.artwork_data_url);
   const activeView: FullscreenView = view ?? 'artwork_hero';
   const showsLyrics = activeView === 'lyrics_card' || lyricsOpen;

@@ -5,6 +5,8 @@ import { useI18n } from '../../localization';
 import type { MediaContentType } from '../../media/MediaTypeClassifier';
 import type { AudioSpectrumFrame, DynamicIslandState } from '../../types/liquidGlass';
 import { CompactTimeline, VinylArtwork } from './CompactVinylTimeline';
+import { MediaArtworkThumb } from './MediaArtworkThumb';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { NetworkIcon } from './NetworkIcon';
 import { MarqueeText } from './MarqueeText';
 import { UpNextHoverChip } from '../queue/UpNextHoverChip';
@@ -142,7 +144,13 @@ export function DynamicIslandCompact({
 
   if (hasSession) {
     const iconSize = isNotch ? 'h-3.5 w-3.5' : 'h-4 w-4';
-    const subtitle = [state.media.artist, state.media.source_app_name]
+    const artInfo = resolveEffectiveMediaArtwork(state.media);
+    const distinctSiteName =
+      artInfo.siteDisplayName &&
+      artInfo.siteDisplayName.trim().toLowerCase() !== state.media.title.trim().toLowerCase()
+        ? artInfo.siteDisplayName
+        : '';
+    const subtitle = [state.media.artist, distinctSiteName, state.media.source_app_name]
       .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
       .join(' · ');
     const isLive = contentType === 'livestream';
@@ -152,7 +160,7 @@ export function DynamicIslandCompact({
         data-entrance-slot="media"
         className="relative flex h-full cursor-pointer items-center gap-2.5 pl-2.5 pr-3"
       >
-        {/* Thumbnail (16:9 poster for Video/YouTube, crisp rounded square for other active media) */}
+        {/* Thumbnail (16:9 poster for Video/YouTube/Netflix, crisp rounded square for other active media) */}
         <div
           className={`relative z-10 shrink-0 overflow-hidden shadow-sm ring-1 ring-white/20 ${
             contentType === 'video'
@@ -164,20 +172,13 @@ export function DynamicIslandCompact({
               : 'h-9 w-9 rounded-[10px]'
           }`}
         >
-          {state.media.artwork_data_url ? (
-            <img
-              src={state.media.artwork_data_url}
-              alt={state.media.title}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div
-              className="flex h-full w-full items-center justify-center"
-              style={{ background: `${tint}44` }}
-            >
-              <Film className="h-4 w-4 text-white/80" />
-            </div>
-          )}
+          <MediaArtworkThumb
+            media={state.media}
+            alt={state.media.title}
+            fallbackKind="film"
+            tintHex={artInfo.siteBrand?.accentHex ?? tint}
+            badgeSize="sm"
+          />
         </div>
 
         {/* Full-width scrolling Title • Channel/Source + Live Timeline */}
@@ -209,7 +210,7 @@ export function DynamicIslandCompact({
         {/* Transport & Type Badge */}
         <div className="relative z-10 flex shrink-0 items-center gap-0.5">
           {contentType === 'video' && (
-            <span className="mr-0.5 hidden items-center rounded-full bg-white/10 p-1 text-sky-300 sm:inline-flex">
+            <span className="mr-0.5 inline-flex items-center rounded-full bg-white/10 p-1 text-sky-300">
               <Film className="h-3 w-3" />
             </span>
           )}

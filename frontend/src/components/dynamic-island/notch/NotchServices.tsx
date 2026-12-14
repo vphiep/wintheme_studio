@@ -21,6 +21,8 @@ export function NotchServices() {
         bedtimeBody: tRef.current('dynamic-island:utilities.bedtimeBody'),
         wakeTitle: tRef.current('dynamic-island:utilities.wakeTitle'),
         wakeBody: tRef.current('dynamic-island:utilities.wakeBody'),
+        todoDueBody: (time: string) =>
+          tRef.current('dynamic-island:utilities.todoDueBody', { time }),
       }),
       playPleasantChime
     );

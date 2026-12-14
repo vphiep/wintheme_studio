@@ -156,3 +156,35 @@ test('a preset keeps its own colours even while ambient album colours are active
   assert.equal(palette.primary.toUpperCase(), String(patch.primary_color).toUpperCase());
   assert.equal(palette.secondary.toUpperCase(), String(patch.secondary_color).toUpperCase());
 });
+
+test('dark matte themes (obsidian, monochrome, slate) tune high-contrast palettes cleanly', () => {
+  const obsidian = resolveAdaptiveVisualizerPalette({
+    config: BASE_CONFIG,
+    ambientPalette: sampleAmbient({ primary: '#F97316', secondary: '#EC4899', accent: '#EAB308' }),
+    ambientEnabled: false,
+    background: { baseBgHex: '#000000', gradientStops: [], isLightSurface: false },
+    themeProfile: 'obsidian',
+  });
+  assert.ok(wcagContrastRatio(obsidian.primary, '#000000') >= 5.0);
+  assert.ok(wcagContrastRatio(obsidian.outline, '#000000') >= 10.0);
+
+  const ink = resolveAdaptiveVisualizerPalette({
+    config: BASE_CONFIG,
+    ambientPalette: sampleAmbient(),
+    ambientEnabled: false,
+    background: { baseBgHex: '#0B0E14', gradientStops: [], isLightSurface: false },
+    themeProfile: 'monochrome',
+  });
+  assert.ok(wcagContrastRatio(ink.primary, '#0B0E14') >= 6.0);
+  assert.equal(ink.themeProfile, 'monochrome');
+
+  const slate = resolveAdaptiveVisualizerPalette({
+    config: BASE_CONFIG,
+    ambientPalette: sampleAmbient(),
+    ambientEnabled: true,
+    background: { baseBgHex: '#0E121C', gradientStops: [], isLightSurface: false },
+    themeProfile: 'slate',
+  });
+  assert.ok(wcagContrastRatio(slate.primary, '#0E121C') >= 4.5);
+  assert.equal(slate.themeProfile, 'slate');
+});

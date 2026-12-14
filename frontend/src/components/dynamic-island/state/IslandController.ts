@@ -105,6 +105,7 @@ export function createInitialIslandControllerState(
     deferredNotificationIds: [],
     activeExpandedView: 'widgets',
     backendMode: 'compact',
+    dismissedBackendNotifIds: [],
     lastTransitionReason: 'Initialized',
     epoch: 0,
   };
@@ -135,6 +136,9 @@ function resolveRestingPresentation(
   if (primary.type === 'QUICK_CONTROLS' || primary.type === 'LIGHTING') {
     return 'EXPANDED';
   }
+  if (primary.type === 'CUSTOM' && primary.userInitiated) {
+    return 'MINIMAL';
+  }
   return primary.preferredPresentation ?? 'COMPACT';
 }
 
@@ -146,6 +150,8 @@ function defaultExpandedViewForActivity(
   switch (primary.type) {
     case 'MEDIA':
       return 'media';
+    case 'NOTIFICATION':
+      return 'notifications';
     case 'SYSTEM_TASK':
       return 'utilities';
     case 'CLIPBOARD':
@@ -226,12 +232,24 @@ function reconcileActivities(
   const nextPrimaryId = nextPrimary?.id ?? null;
 
   // Handle overlay suspension when a higher-priority activity temporarily replaces an active one.
+  // An unpinned idle CUSTOM hub overlaid by a normal notification is dismissed cleanly instead of
+  // popping the Expanded Island back open after the notification finishes.
   if (prevPrimaryId && nextPrimaryId && prevPrimaryId !== nextPrimaryId) {
     const prevAct = registry.activities[prevPrimaryId];
     if (prevAct && !isTerminalActivityStatus(prevAct.status)) {
-      registry = transitionActivityStatus(registry, prevPrimaryId, 'SUSPENDED', now);
-      if (!overlayStack.includes(prevPrimaryId)) {
-        overlayStack = [...overlayStack, prevPrimaryId];
+      const nonCriticalNotifReplacingIdleHub =
+        nextPrimary?.type === 'NOTIFICATION' &&
+        nextPrimary.urgency !== 'critical' &&
+        prevAct.type === 'CUSTOM' &&
+        !state.interaction.pinned;
+      if (nonCriticalNotifReplacingIdleHub) {
+        registry = transitionActivityStatus(registry, prevPrimaryId, 'DISMISSED', now);
+        overlayStack = overlayStack.filter((id) => id !== prevPrimaryId);
+      } else {
+        registry = transitionActivityStatus(registry, prevPrimaryId, 'SUSPENDED', now);
+        if (!overlayStack.includes(prevPrimaryId)) {
+          overlayStack = [...overlayStack, prevPrimaryId];
+        }
       }
     }
   }
@@ -242,8 +260,9 @@ function reconcileActivities(
     overlayStack = overlayStack.filter((id) => id !== nextPrimaryId);
   }
 
-  const restingPresentation = resolveRestingPresentation(
-    nextPrimary,
+  let effectiveNextPrimary = nextPrimaryId ? registry.activities[nextPrimaryId] ?? null : null;
+  let restingPresentation = resolveRestingPresentation(
+    effectiveNextPrimary,
     state.policy.autoActivitySwitching
   );
 
@@ -252,36 +271,72 @@ function reconcileActivities(
   let nextExpandedView = state.activeExpandedView;
 
   // Determine presentation updates deterministically without destroying user interaction locks:
-  if (nextPrimary?.type === 'NOTIFICATION' && nextPrimary.id !== prevPrimaryId) {
+  if (effectiveNextPrimary?.type === 'NOTIFICATION' && effectiveNextPrimary.id !== prevPrimaryId) {
     // Notification overlay arrived and won priority -> show expanded notification card,
     // remembering if the user had clicked something open underneath via suspended activity.
     nextPresentation = 'EXPANDED';
-  } else if (nextPrimary?.type === 'QUICK_CONTROLS') {
+  } else if (effectiveNextPrimary?.type === 'QUICK_CONTROLS') {
     nextPresentation = 'EXPANDED';
     nextExpandedView = 'quick';
-  } else if (nextPrimary?.type === 'LIGHTING') {
+  } else if (effectiveNextPrimary?.type === 'LIGHTING') {
     nextPresentation = 'EXPANDED';
     nextExpandedView = 'lighting';
-  } else if (nextPrimary?.type === 'CUSTOM' && nextPrimary.userInitiated) {
+  } else if (effectiveNextPrimary?.type === 'CUSTOM' && effectiveNextPrimary.userInitiated) {
     nextPresentation = 'EXPANDED';
-    nextExpandedView = defaultExpandedViewForActivity(nextPrimary, state.policy.defaultExpandedView);
+    nextExpandedView = defaultExpandedViewForActivity(
+      effectiveNextPrimary,
+      state.policy.defaultExpandedView
+    );
   } else if (state.primaryActivityId !== nextPrimaryId) {
     // Primary changed (e.g., an overlay was dismissed/expired and we restored a previous activity).
+    const prevAct = state.primaryActivityId ? registry.activities[state.primaryActivityId] : null;
     const prevWasOverlay =
       state.primaryActivityId !== null &&
-      (!registry.activities[state.primaryActivityId] ||
-        isTerminalActivityStatus(registry.activities[state.primaryActivityId].status) ||
-        registry.activities[state.primaryActivityId].type === 'NOTIFICATION');
+      (!prevAct ||
+        isTerminalActivityStatus(prevAct.status) ||
+        prevAct.type === 'NOTIFICATION');
 
     if (prevWasOverlay) {
-      if (nextPrimary && nextPrimary.preferredPresentation === 'EXPANDED') {
+      const prevWasNotification = prevAct?.type === 'NOTIFICATION';
+      const allowRestoreExpanded =
+        state.interaction.pinned ||
+        (effectiveNextPrimary?.preferredPresentation === 'EXPANDED' &&
+          (!prevWasNotification || effectiveNextPrimary.type === 'CUSTOM'));
+
+      if (allowRestoreExpanded && effectiveNextPrimary) {
         nextPresentation = 'EXPANDED';
         nextExpandedView = defaultExpandedViewForActivity(
-          nextPrimary,
+          effectiveNextPrimary,
           state.policy.defaultExpandedView
         );
         nextReason = 'click';
       } else {
+        // Returning from a finished/dismissed notification must settle back to closed resting state
+        // (MINIMAL / COMPACT) instead of reopening into the Expanded Media card.
+        if (
+          prevWasNotification &&
+          effectiveNextPrimary?.type === 'MEDIA' &&
+          effectiveNextPrimary.preferredPresentation === 'EXPANDED'
+        ) {
+          const resetMedia: IslandActivity = {
+            ...effectiveNextPrimary,
+            priority: naturalMediaPriority(effectiveNextPrimary),
+            preferredPresentation: 'COMPACT',
+            updatedAtMs: now,
+          };
+          registry = {
+            ...registry,
+            activities: {
+              ...registry.activities,
+              [effectiveNextPrimary.id]: resetMedia,
+            },
+          };
+          effectiveNextPrimary = resetMedia;
+          restingPresentation = resolveRestingPresentation(
+            effectiveNextPrimary,
+            state.policy.autoActivitySwitching
+          );
+        }
         nextPresentation = restingPresentation;
         nextReason = 'none';
         if (nextPresentation === 'MINIMAL' && state.interaction.hovered && state.policy.enableHoverExpansion) {
@@ -290,8 +345,8 @@ function reconcileActivities(
         }
       }
     } else if (state.presentation !== 'EXPANDED') {
-      if (nextPrimary?.type === 'MEDIA' && state.policy.autoActivitySwitching) {
-        const p = nextPrimary.payload as MediaActivityPayload;
+      if (effectiveNextPrimary?.type === 'MEDIA' && state.policy.autoActivitySwitching) {
+        const p = effectiveNextPrimary.payload as MediaActivityPayload;
         if (p.media.is_playing && (p.contentType === 'video' || p.contentType === 'livestream')) {
           nextPresentation = 'EXPANDED';
           nextReason = 'activity';
@@ -515,10 +570,12 @@ export function reduceIslandController(
         hoverPending: false,
       };
 
+      const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
       const canScheduleCollapse =
         state.interaction.hovered ||
         state.interaction.hoverPending ||
-        state.presentation !== state.restingPresentation;
+        state.presentation !== state.restingPresentation ||
+        (state.presentation === 'EXPANDED' && !state.interaction.pinned && primary?.type !== 'NOTIFICATION');
 
       if (!canScheduleCollapse) {
         return bumpEpoch({
@@ -562,29 +619,15 @@ export function reduceIslandController(
         });
       }
 
-      // Mouse-leave collapse (400ms) collapses hover-activated states cleanly.
-      // Click-expanded content stays open while interacting and uses idle collapse policy unless hovered-only.
-      if (state.interaction.expansionReason === 'hover') {
-        const nextSnapshot = reconcileActivities(
-          {
-            ...state,
-            presentation: state.restingPresentation,
-            interaction: {
-              ...state.interaction,
-              hovered: false,
-              collapsePending: false,
-              expansionReason: 'none',
-            },
-          },
-          now,
-          'Mouse-leave collapsed hover state'
-        );
-        return bumpEpoch(nextSnapshot);
+      // Mouse-leave collapse (400ms) collapses hover-activated states and unpinned click-expanded
+      // views once the pointer leaves and no active control/text-input interaction is holding it open.
+      if (
+        state.interaction.expansionReason === 'hover' ||
+        (state.interaction.expansionReason === 'click' && primary?.type !== 'NOTIFICATION')
+      ) {
+        return reduceIslandController(state, { type: 'COLLAPSE', suppressHoverMs: 0 }, now);
       }
 
-      // For click/activity expanded, clear hovered flag; if it's a non-pinned non-protected idle view
-      // that has no active focus, keep open until idle auto-collapse or explicit collapse.
-      void primary;
       return bumpEpoch({
         ...state,
         interaction: {
@@ -592,7 +635,7 @@ export function reduceIslandController(
           hovered: false,
           collapsePending: false,
         },
-        lastTransitionReason: 'Pointer left click-expanded island (hover cleared)',
+        lastTransitionReason: 'Pointer left island (hover cleared)',
       });
     }
 
@@ -779,7 +822,7 @@ export function reduceIslandController(
             ...reg.activities,
             'media:active': {
               ...mediaAct,
-              priority: Math.max(mediaAct.priority, ACTIVITY_PRIORITY.MEDIA_PINNED),
+              priority: Math.max(mediaAct.priority, ACTIVITY_PRIORITY.USER_PANEL),
               preferredPresentation: 'EXPANDED',
               updatedAtMs: now,
             },
@@ -806,7 +849,7 @@ export function reduceIslandController(
           {
             id: 'custom:hub',
             type: 'CUSTOM',
-            priority: ACTIVITY_PRIORITY.USER_PANEL,
+            priority: ACTIVITY_PRIORITY.USER_HUB,
             payload: { view: event.view },
             userInitiated: true,
             preferredPresentation: 'EXPANDED',
@@ -1090,17 +1133,13 @@ export function reduceIslandController(
           collapsePending: false,
         },
       };
-      if (!next.interaction.pinned && next.interaction.expansionReason === 'hover') {
-        const collapsed = reconcileActivities(
-          {
-            ...next,
-            presentation: next.restingPresentation,
-            interaction: { ...next.interaction, expansionReason: 'none' },
-          },
-          now,
-          'Window blur collapsed hover state'
-        );
-        return bumpEpoch({ ...collapsed, backendMode: deriveBackendMode(collapsed) });
+      const blurPrimary = next.primaryActivityId ? next.activities[next.primaryActivityId] : null;
+      if (
+        !next.interaction.pinned &&
+        (next.interaction.expansionReason === 'hover' ||
+          (next.interaction.expansionReason === 'click' && blurPrimary?.type !== 'NOTIFICATION'))
+      ) {
+        return reduceIslandController(next, { type: 'COLLAPSE', suppressHoverMs: 0 }, now);
       }
       return bumpEpoch({ ...next, lastTransitionReason: 'Window blur cleared transient interaction' });
     }
@@ -1118,17 +1157,13 @@ export function reduceIslandController(
           collapsePending: false,
         },
       };
-      if (!next.interaction.pinned && next.interaction.expansionReason === 'hover') {
-        const collapsed = reconcileActivities(
-          {
-            ...next,
-            presentation: next.restingPresentation,
-            interaction: { ...next.interaction, expansionReason: 'none' },
-          },
-          now,
-          'Document hidden collapsed hover state'
-        );
-        return bumpEpoch({ ...collapsed, backendMode: deriveBackendMode(collapsed) });
+      const hiddenPrimary = next.primaryActivityId ? next.activities[next.primaryActivityId] : null;
+      if (
+        !next.interaction.pinned &&
+        (next.interaction.expansionReason === 'hover' ||
+          (next.interaction.expansionReason === 'click' && hiddenPrimary?.type !== 'NOTIFICATION'))
+      ) {
+        return reduceIslandController(next, { type: 'COLLAPSE', suppressHoverMs: 0 }, now);
       }
       return bumpEpoch({ ...next, lastTransitionReason: 'Document hidden' });
     }
@@ -1226,17 +1261,44 @@ export function reduceIslandController(
 
     case 'DISMISS_NOTIFICATION': {
       let reg = getRegistry(state);
+      const dismissedSet = new Set(state.dismissedBackendNotifIds ?? []);
+
       if (event.id) {
-        // Match either exact activity ID, groupKey ID, or item inside a grouped notification.
+        // Match either exact activity ID, or individual item inside a grouped notification.
         const direct = reg.activities[event.id];
         if (direct && direct.type === 'NOTIFICATION') {
+          const p = direct.payload as NotificationActivityPayload;
+          for (const item of p.items) dismissedSet.add(item.id);
           reg = transitionActivityStatus(reg, event.id, 'DISMISSED', now);
         } else {
+          dismissedSet.add(event.id);
           for (const act of Object.values(reg.activities)) {
             if (act.type !== 'NOTIFICATION' || isTerminalActivityStatus(act.status)) continue;
             const p = act.payload as NotificationActivityPayload;
             if (p.latest.id === event.id || p.items.some((i) => i.id === event.id)) {
-              reg = transitionActivityStatus(reg, act.id, 'DISMISSED', now);
+              const remaining = p.items.filter((i) => i.id !== event.id);
+              if (remaining.length > 0) {
+                const nextLatest = remaining[remaining.length - 1];
+                reg = {
+                  ...reg,
+                  activities: {
+                    ...reg.activities,
+                    [act.id]: {
+                      ...act,
+                      groupCount: remaining.length,
+                      payload: {
+                        ...p,
+                        latest: nextLatest,
+                        items: remaining,
+                        count: remaining.length,
+                      },
+                      updatedAtMs: now,
+                    },
+                  },
+                };
+              } else {
+                reg = transitionActivityStatus(reg, act.id, 'DISMISSED', now);
+              }
             }
           }
         }
@@ -1244,12 +1306,16 @@ export function reduceIslandController(
         // Dismiss primary notification (or highest-priority active/pending notification).
         const primary = state.primaryActivityId ? reg.activities[state.primaryActivityId] : null;
         if (primary && primary.type === 'NOTIFICATION') {
+          const p = primary.payload as NotificationActivityPayload;
+          for (const item of p.items) dismissedSet.add(item.id);
           reg = transitionActivityStatus(reg, primary.id, 'DISMISSED', now);
         } else {
           const anyNotif = Object.values(reg.activities)
             .filter((a) => a.type === 'NOTIFICATION' && !isTerminalActivityStatus(a.status))
             .sort((a, b) => b.priority - a.priority || b.updatedAtMs - a.updatedAtMs)[0];
           if (anyNotif) {
+            const p = anyNotif.payload as NotificationActivityPayload;
+            for (const item of p.items) dismissedSet.add(item.id);
             reg = transitionActivityStatus(reg, anyNotif.id, 'DISMISSED', now);
           }
         }
@@ -1260,6 +1326,7 @@ export function reduceIslandController(
           ...state,
           activities: reg.activities,
           activityOrder: reg.order,
+          dismissedBackendNotifIds: Array.from(dismissedSet).slice(-32),
         },
         now,
         'Notification dismissed'
@@ -1370,18 +1437,26 @@ export function reduceIslandController(
         }
       }
 
-      // Remove backend notification activities whose backend notification is no longer present
+      // Prune pending-dismiss IDs once backend sync no longer includes them; skip any ID still awaiting IPC confirmation.
       const incomingNotifIds = new Set(incomingNotifs.map((n) => n.id));
+      const pendingDismissIds = (state.dismissedBackendNotifIds ?? []).filter((id) =>
+        incomingNotifIds.has(id)
+      );
+      const pendingDismissSet = new Set(pendingDismissIds);
+      const visibleIncomingNotifs = incomingNotifs.filter((n) => !pendingDismissSet.has(n.id));
+      const visibleIncomingIds = new Set(visibleIncomingNotifs.map((n) => n.id));
+
+      // Remove backend notification activities whose backend notification is no longer present
       for (const act of Object.values(reg.activities)) {
         if (act.type === 'NOTIFICATION' && act.id.startsWith('notif-backend:')) {
           const p = act.payload as NotificationActivityPayload;
-          if (!incomingNotifIds.has(p.latest.id) && !isTerminalActivityStatus(act.status)) {
+          if (!visibleIncomingIds.has(p.latest.id) && !isTerminalActivityStatus(act.status)) {
             reg = transitionActivityStatus(reg, act.id, 'DISMISSED', now);
           }
         }
       }
 
-      for (const n of incomingNotifs) {
+      for (const n of visibleIncomingNotifs) {
         const urgency = urgencyFromSeverity(n.severity);
         const appIdentity = (n.application_id || n.app_name || 'system').trim().toLowerCase();
         const groupKey = `${appIdentity}:${urgency}`;
@@ -1389,6 +1464,7 @@ export function reduceIslandController(
         const existing = reg.activities[actId];
         const existingItemIncluded =
           existing &&
+          !isTerminalActivityStatus(existing.status) &&
           (existing.payload as NotificationActivityPayload).items.some((i) => i.id === n.id);
         if (existingItemIncluded) continue;
 
@@ -1431,22 +1507,6 @@ export function reduceIslandController(
           nextPresentation = 'EXPANDED';
           nextReason = 'click';
           if (nextExpandedView === 'quick') nextExpandedView = nextPolicy.defaultExpandedView;
-        } else if (event.backendMode === 'media') {
-          nextPresentation = 'EXPANDED';
-          nextExpandedView = 'media';
-          nextReason = 'activity';
-          if (reg.activities['media:active'] && !isTerminalActivityStatus(reg.activities['media:active'].status)) {
-            reg = {
-              ...reg,
-              activities: {
-                ...reg.activities,
-                'media:active': {
-                  ...reg.activities['media:active'],
-                  preferredPresentation: 'EXPANDED',
-                },
-              },
-            };
-          }
         } else if (event.backendMode === 'system_status') {
           nextPresentation = 'COMPACT';
         } else if (event.backendMode === 'compact') {
@@ -1469,6 +1529,7 @@ export function reduceIslandController(
           presentation: nextPresentation,
           activeExpandedView: nextExpandedView,
           backendMode: event.backendMode,
+          dismissedBackendNotifIds: pendingDismissIds,
           interaction: {
             ...state.interaction,
             expansionReason: nextReason,

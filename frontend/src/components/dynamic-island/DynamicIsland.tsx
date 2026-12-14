@@ -7,6 +7,7 @@ import { useMotionEngine } from '../../animations/motion-provider';
 import { motionTokens } from '../../animations/motion-tokens';
 import { useAmbientColor } from '../../design-system/ambient-color';
 import { useI18n } from '../../localization';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useMediaClassification } from '../../media/useMediaClassification';
 import { useThrottledSpectrum } from '../../media/spectrumBus';
 import type { MediaContentType } from '../../media/MediaTypeClassifier';
@@ -166,11 +167,11 @@ export function resolveIslandCardDimensions(
           return { width: 452, height: 186, radius: 30 };
       }
     case 'video':
-      return { width: 452, height: 220, radius: 30 };
+      return { width: 484, height: 220, radius: 30 };
     case 'livestream':
-      return { width: 432, height: 176, radius: 30 };
+      return { width: 484, height: 176, radius: 30 };
     default:
-      return { width: 432, height: 186, radius: 30 };
+      return { width: 484, height: 186, radius: 30 };
   }
 }
 
@@ -197,7 +198,7 @@ interface DynamicIslandProps {
   onQuickPopoverOpenChange?: (open: boolean) => void;
   onLayoutBoundsChange?: (width: number, height: number) => void;
   onSilhouetteChange?: (silhouette: ResolvedVisualSilhouette) => void;
-  onDismissNotification?: (notificationId?: string | null) => void;
+  onDismissNotification?: (notificationId?: string | null, collapseAfter?: boolean) => void;
   onOpenFullLightingStudio?: () => void;
   openQuickSettingsNonce?: number;
   /** Optional preview HUD override (used by Studio Media preview). */
@@ -388,6 +389,11 @@ function DynamicIslandView({
       setQuickSettingsOpen(false);
     }
   }, [visibilityState, smartAutoHidden, dispatchController]);
+  useEffect(() => {
+    if (quickSettingsOpen && ctrl.presentation !== 'EXPANDED') {
+      setQuickSettingsOpen(false);
+    }
+  }, [quickSettingsOpen, ctrl.presentation]);
   // Page dock below the island: derived strictly from interaction + open mode (no out-of-sync state).
   const pageDock = normalizePageDock(state.config.page_dock);
   const islandOpenMode =
@@ -561,19 +567,28 @@ function DynamicIslandView({
   }, [effectiveMode, quickSettingsOpen, primaryActivity?.type]);
 
   // Sync frontend-driven presentation changes to backend/host without feedback loops.
+  // Also synchronize when IslandController overrides backend mode (e.g. showing a Notification
+  // banner while backend was in Expanded, or keeping Music Compact when backend switched to Media).
   useEffect(() => {
-    if (ctrl.lastTransitionReason.startsWith('Synced backend state')) {
+    if (effectiveMode === state.mode) {
       lastPushedModeRef.current = state.mode;
       return;
     }
-    if (effectiveMode !== state.mode && effectiveMode !== lastPushedModeRef.current) {
+    const controllerOverride =
+      effectiveMode === 'notification' ||
+      (effectiveMode === 'compact' && (state.mode === 'media' || state.mode === 'notification'));
+    if (ctrl.lastTransitionReason.startsWith('Synced backend state') && !controllerOverride) {
+      lastPushedModeRef.current = state.mode;
+      return;
+    }
+    if (effectiveMode !== lastPushedModeRef.current) {
       lastPushedModeRef.current = effectiveMode;
       onModeChangeRef.current(effectiveMode);
     }
   }, [effectiveMode, state.mode, ctrl.lastTransitionReason]);
 
   // Notify backend when a controller-managed backend notification expires naturally.
-  const prevPrimaryNotifRef = useRef<{ activityId: string; itemId: string } | null>(null);
+  const prevPrimaryNotifRef = useRef<{ activityId: string; itemIds: string[] } | null>(null);
   useEffect(() => {
     const prev = prevPrimaryNotifRef.current;
     if (
@@ -581,18 +596,27 @@ function DynamicIslandView({
       prev.activityId.startsWith('notif-backend:') &&
       ctrl.activities[prev.activityId]?.status === 'EXPIRED'
     ) {
-      onDismissNotification?.(prev.itemId);
+      const collapseAfter = ctrl.presentation !== 'EXPANDED' && !ctrl.interaction.pinned;
+      for (const itemId of prev.itemIds) {
+        onDismissNotification?.(itemId, collapseAfter);
+      }
     }
     if (primaryActivity?.type === 'NOTIFICATION') {
       const payload = primaryActivity.payload as NotificationActivityPayload;
       prevPrimaryNotifRef.current = {
         activityId: primaryActivity.id,
-        itemId: payload.latest.id,
+        itemIds: payload.items.map((i) => i.id),
       };
     } else {
       prevPrimaryNotifRef.current = null;
     }
-  }, [primaryActivity, ctrl.activities, onDismissNotification]);
+  }, [
+    primaryActivity,
+    ctrl.activities,
+    ctrl.presentation,
+    ctrl.interaction.pinned,
+    onDismissNotification,
+  ]);
 
   // Smart Island compact form: only for the resting island (compact / media), never while the
   // user hovers it or has a panel open — then the full content is back.
@@ -1079,7 +1103,9 @@ function DynamicIslandView({
             ? (primaryActivity.payload as NotificationActivityPayload).latest.id
             : state.active_notification?.id ?? null;
         dispatchController({ type: 'ESCAPE' });
-        onDismissNotification(latestId);
+        const collapseAfter =
+          controller.state.presentation !== 'EXPANDED' && !controller.state.interaction.pinned;
+        onDismissNotification(latestId, collapseAfter);
         return;
       }
       dispatchController({ type: 'ESCAPE' });
@@ -1122,7 +1148,7 @@ function DynamicIslandView({
   const hoveredRef = useRef(hovered);
   hoveredRef.current = hovered;
 
-  const isActiveFocusControl = (target: EventTarget | null): boolean => {
+  const isTextEntryControl = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
     if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
       return true;
@@ -1132,7 +1158,12 @@ function DynamicIslandView({
         target.type.toLowerCase()
       );
     }
-    if ((target as HTMLElement).isContentEditable) return true;
+    return Boolean((target as HTMLElement).isContentEditable);
+  };
+
+  const isActiveFocusControl = (target: EventTarget | null): boolean => {
+    if (isTextEntryControl(target)) return true;
+    if (!(target instanceof Element)) return false;
     try {
       return target.matches(':focus-visible');
     } catch {
@@ -1145,11 +1176,11 @@ function DynamicIslandView({
     dispatchController({ type: 'POINTER_UP' });
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof HTMLElement && rootWrapperRef.current?.contains(activeEl)) {
-      if (!isActiveFocusControl(activeEl)) {
+      if (!isTextEntryControl(activeEl)) {
         activeEl.blur();
       }
     }
-    if (!isActiveFocusControl(typeof document !== 'undefined' ? document.activeElement : null)) {
+    if (!isTextEntryControl(typeof document !== 'undefined' ? document.activeElement : null)) {
       dispatchController({ type: 'FOCUS_WITHIN_CHANGE', active: false });
     }
     dispatchController({ type: 'POINTER_LEAVE' });
@@ -1225,6 +1256,10 @@ function DynamicIslandView({
     };
 
     const entranceActive = entranceStage !== 'COMPLETE';
+    // Force a fresh Win32 hit-region sync whenever entrance/reveal or animation stage restarts.
+    if (entranceReplay?.reveal || entranceActive) {
+      lastHitSyncSigRef.current = '';
+    }
     syncNow(true);
 
     const tick = () => {
@@ -1271,6 +1306,8 @@ function DynamicIslandView({
     showMusicSideHuds,
     dismissButtonVisible,
     entranceStage,
+    entranceReplay?.nonce,
+    entranceReplay?.reveal,
     smartPosition,
   ]);
 
@@ -1370,6 +1407,13 @@ function DynamicIslandView({
   };
 
   const handleGroupPointerLeave = () => {
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeEl instanceof HTMLElement && rootWrapperRef.current?.contains(activeEl)) {
+      if (!isTextEntryControl(activeEl)) {
+        activeEl.blur();
+        dispatchController({ type: 'FOCUS_WITHIN_CHANGE', active: false });
+      }
+    }
     const capturedEpoch = controller.epoch;
     dispatchController({ type: 'POINTER_LEAVE' });
     if (isDesktopOverlay && isTauriRuntime()) {
@@ -1585,8 +1629,10 @@ function DynamicIslandView({
       return;
     }
     if (item.kind === 'notification') {
-      dispatchController({ type: 'ACTIVATE_SECONDARY', id: item.id });
-      onModeChange('notification');
+      setQuickSettingsOpen(false);
+      setActiveHubTab('notifications');
+      setRequestedHubTab({ tab: 'notifications', nonce: Date.now() });
+      dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'notifications' });
       return;
     }
     if (item.kind === 'shelf') {
@@ -1699,7 +1745,7 @@ function DynamicIslandView({
           animationSpeed={state.config.animation_speed ?? 1}
           isDesktopOverlay={isDesktopOverlay}
           hasMediaSession={state.media.has_session}
-          artworkUrl={state.media.has_session ? state.media.artwork_data_url : undefined}
+          artworkUrl={resolveEffectiveMediaArtwork(state.media).primaryUrl}
           width={dims.width}
           height={dims.height}
           radius={dims.radius}
@@ -1758,7 +1804,7 @@ function DynamicIslandView({
                 isDesktopOverlay={isDesktopOverlay}
               />
             )}
-            <div className="relative min-h-0 w-full flex-1">
+            <div className="relative min-h-0 min-w-0 w-full flex-1 overflow-hidden">
             <AnimatePresence mode="popLayout" initial={false}>
               {inLightingStudio && (
                 <motion.div
@@ -1873,7 +1919,7 @@ function DynamicIslandView({
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.98 }}
                   transition={fade}
-                  className="relative h-full w-full"
+                  className="relative h-full w-full min-w-0 overflow-hidden"
                 >
                   {activity.primary === 'pinned_unavailable' && pinSettings.pin ? (
                     // The pinned session is gone: never present another app's player in its place.
@@ -1950,7 +1996,7 @@ function DynamicIslandView({
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
                   transition={fade}
-                  className="h-full w-full"
+                  className="h-full w-full min-w-0 overflow-hidden"
                 >
                   <DynamicIslandExpanded
                     state={{ ...state, mode: effectiveMode }}
@@ -2005,8 +2051,11 @@ function DynamicIslandView({
                     }}
                     onDismissNotification={(id) => {
                       dispatchController({ type: 'DISMISS_NOTIFICATION', id: id ?? null });
+                      const collapseAfter =
+                        controller.state.presentation !== 'EXPANDED' &&
+                        !controller.state.interaction.pinned;
                       if (onDismissNotification) {
-                        onDismissNotification(id);
+                        onDismissNotification(id, collapseAfter);
                       }
                     }}
                     onOpenFullLightingStudio={onOpenFullLightingStudio}

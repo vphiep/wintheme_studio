@@ -184,6 +184,31 @@ export function classifyMediaSession(
     reasons.video.push('SMTC PlaybackType reports video');
   }
 
+  const resolvedSiteId = (media.site_id ?? '').toLowerCase();
+  if (
+    resolvedSiteId === 'youtube_music' ||
+    resolvedSiteId === 'spotify' ||
+    resolvedSiteId === 'soundcloud' ||
+    resolvedSiteId === 'apple_music'
+  ) {
+    scores.music += 0.56;
+    reasons.music.push(`Resolved music website (${media.site_name || resolvedSiteId})`);
+  } else if (
+    resolvedSiteId === 'netflix' ||
+    resolvedSiteId === 'disney_plus' ||
+    resolvedSiteId === 'prime_video'
+  ) {
+    scores.video += 0.58;
+    reasons.video.push(`Resolved streaming video website (${media.site_name || resolvedSiteId})`);
+  } else if (
+    resolvedSiteId === 'youtube' ||
+    resolvedSiteId === 'vimeo' ||
+    resolvedSiteId === 'bilibili'
+  ) {
+    scores.video += 0.36;
+    reasons.video.push(`Resolved video website (${media.site_name || resolvedSiteId})`);
+  }
+
   if (artist.length > 0 && album.length > 0 && album.toLowerCase() !== 'standby') {
     // Artist + Album is a strong music metadata signal when not paired with large video dimensions.
     scores.music += 0.36;
@@ -203,7 +228,15 @@ export function classifyMediaSession(
     reasons.video.push('Finite seekable SMTC video timeline');
   }
 
-  if (duration >= 30 && duration <= 1200 && canSeek && !browser?.has_video_element && media.playback_type_hint !== 'video') {
+  const hasMusicBrowserHost = Boolean(browser?.host && hostMatches(browser.host, MUSIC_HOSTS));
+  if (
+    duration >= 30 &&
+    duration <= 1200 &&
+    canSeek &&
+    !browser?.has_video_element &&
+    media.playback_type_hint !== 'video' &&
+    (!isBrowserApp || album.length > 0 || hasMusicBrowserHost)
+  ) {
     scores.music += 0.14;
     reasons.music.push('Finite song-length seekable duration');
   }

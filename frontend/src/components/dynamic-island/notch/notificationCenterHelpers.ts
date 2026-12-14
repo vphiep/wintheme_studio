@@ -13,6 +13,21 @@ export interface NotificationGroup {
 }
 
 /**
+ * Excludes locally dismissed notifications and optionally filters to unread items
+ * while keeping historical `removed` Windows toasts inspectable until dismissed/cleared.
+ */
+export function filterVisibleCenterNotifications(
+  notifications: readonly UnifiedNotification[],
+  unreadOnly = false,
+): UnifiedNotification[] {
+  return notifications.filter((n) => {
+    if (n.lifecycle === 'dismissed') return false;
+    if (unreadOnly && n.readState !== 'unread') return false;
+    return true;
+  });
+}
+
+/**
  * Groups notifications strictly by normalized `groupKey` (derived from `application.id`),
  * falling back to `"unknown:app"` when missing so distinct apps sharing a display name never merge.
  */

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { listen } from '@tauri-apps/api/event';
 import { isTauriRuntime, tauriClient } from '../../../services/tauriClient';
+import { collectDueTodoNotifications } from './todoReminderHelpers';
+import { useNotchTodoStore } from './useNotchTodos';
 import { classifyClipboardText, type ClipboardCategory } from './notchUtilsMath';
 
 /**
@@ -343,6 +345,7 @@ export interface NotchAlarmTexts {
   bedtimeBody: string;
   wakeTitle: string;
   wakeBody: string;
+  todoDueBody: (time: string) => string;
 }
 
 let servicesStarted = false;
@@ -376,6 +379,7 @@ export function startNotchServices(getTexts: () => NotchAlarmTexts, chime: (freq
   }
 
   const firedKey = 'wintheme.notch.sleepFired.v1';
+  const todoFiredKey = 'wintheme.notch.todoFired.v1';
   const notify = (title: string, body: string) =>
     void tauriClient.pushIslandNotification(title, body).catch(() => undefined);
 
@@ -392,6 +396,32 @@ export function startNotchServices(getTexts: () => NotchAlarmTexts, chime: (freq
         notify(texts.timerTitle, texts.timerBody);
       }
       for (const fn of [...timerCompletionListeners]) fn();
+    }
+
+    // Scheduled todo reminders (runs regardless of Sleep Schedule toggle).
+    const todos = useNotchTodoStore.getState().todos;
+    if (todos.length > 0) {
+      let todoFired: Record<string, string> = {};
+      try {
+        todoFired = JSON.parse(window.localStorage.getItem(todoFiredKey) ?? '{}');
+        if (!todoFired || typeof todoFired !== 'object') todoFired = {};
+      } catch {
+        todoFired = {};
+      }
+      const { due, nextFired, changed } = collectDueTodoNotifications(todos, now, todoFired);
+      if (changed) {
+        try {
+          window.localStorage.setItem(todoFiredKey, JSON.stringify(nextFired));
+        } catch {
+          // Ignore quota errors
+        }
+      }
+      if (due.length > 0) {
+        const texts = getTexts();
+        for (const alert of due) {
+          notify(alert.todo.title, texts.todoDueBody(alert.formattedTime));
+        }
+      }
     }
 
     // Bedtime reminder & wake alarm (once per day each).

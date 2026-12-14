@@ -36,6 +36,7 @@
   .\start.ps1 -Release -NoRun    # only build the release exe
   .\start.ps1 -SkipBuild         # run the existing debug exe
 #>
+[CmdletBinding()]
 param(
     [switch]$Release,
     [switch]$SkipBuild,
@@ -66,9 +67,9 @@ function Test-DevServer {
 # A running exe locks the file and cargo fails with "Access is denied".
 function Stop-RunningExe {
     $running = Get-Process -Name 'wintheme-studio' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and ($_.Path -ieq $Exe) }
+        Where-Object { $_.Path -and ($_.Path -ieq $Exe -or -not $NoRun) }
     if ($running) {
-        Write-Step "Dung ban $BuildProfile dang chay de build lai..."
+        Write-Step "Dung tien trinh wintheme-studio dang chay de tranh xung dot single-instance / khoa file..."
         $running | Stop-Process -Force
         Start-Sleep -Milliseconds 800
     }

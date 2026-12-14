@@ -6,14 +6,14 @@ import {
   useAmbientColor,
 } from '../design-system/ambient-color';
 import { resolveAdaptiveVisualizerPalette } from '../components/dynamic-island/visualizer/AdaptiveVisualizerColorEngine';
+import { getIslandTheme, getThemeSolidHex, isDarkMatteTheme } from '../components/dynamic-island/islandThemes';
 import {
   LIGHTING_PALETTES,
-  LIGHTING_PRESETS,
-  presetPatch,
   QUALITY_PROFILES,
   recommendQualityProfile,
 } from '../components/dynamic-island/visualizer/visualizer-presets';
 import {
+  StudioAdvancedSection,
   StudioBadge,
   StudioButton,
   StudioPageHeader,
@@ -28,7 +28,6 @@ import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type {
   AnimationQuality,
-  LightingPresetId,
   LightingStudioConfig,
   VisualizerColorMode,
   VisualizerMode,
@@ -49,13 +48,13 @@ const COLOR_MODES: VisualizerColorMode[] = [
 ];
 
 const VISUALIZER_MODES: VisualizerMode[] = [
+  'silk_wave',
+  'aurora',
+  'duo',
   'orb',
   'wave',
   'spectrum',
   'particles',
-  'aurora',
-  'silk_wave',
-  'duo',
 ];
 
 const AMBIENT_MODES: AmbientModePreset[] = [
@@ -72,35 +71,49 @@ export function LightingStudioPage() {
   const islandState = useAppStore((s) => s.islandState);
   const appearance = useAppStore((s) => s.appearance);
   const updateLighting = useAppStore((s) => s.updateLighting);
+  const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
   const aCfg = ambient.config;
   const recommendedQuality = recommendQualityProfile();
   const [previewPlaying, setPreviewPlaying] = useState(true);
 
   const lighting = workspace?.lighting;
+  const cfg = islandState?.config;
+  const activeTheme = getIslandTheme(cfg?.theme_id);
+  const themeSolid = getThemeSolidHex(activeTheme);
+  const visualizerEnabled = Boolean(cfg ? cfg.audio_visualization_enabled : true) && Boolean(lighting?.audio_reactivity_enabled ?? true);
 
   const adaptivePalette = useMemo(() => {
     if (!lighting) return undefined;
+    const useSolid = Boolean(themeSolid && (activeTheme.surfaceStyle === 'matte' || !ambient.enabled));
     return resolveAdaptiveVisualizerPalette({
       config: lighting,
       ambientPalette: ambient.palette,
-      ambientEnabled: ambient.enabled,
+      ambientEnabled: ambient.enabled && !activeTheme.suppressAmbientWash,
       background: {
-        baseBgHex: '#050505',
-        gradientStops: [ambient.palette.primary, ambient.palette.secondary],
-        isLightSurface: false,
+        baseBgHex: useSolid && themeSolid ? themeSolid : '#050505',
+        gradientStops: useSolid
+          ? []
+          : [ambient.palette.primary, ambient.palette.secondary],
+        isLightSurface: activeTheme.polarity === 'light',
       },
+      themeProfile: activeTheme.visualizerStyle,
     });
-  }, [lighting, ambient.palette, ambient.enabled]);
+  }, [lighting, ambient.palette, ambient.enabled, activeTheme, themeSolid]);
 
   if (!workspace || !lighting) return null;
 
-  const applyPreset = (id: Exclude<LightingPresetId, 'custom'>) => {
-    void updateLighting(presetPatch(id));
-  };
-
   const updateCustom = (patch: Partial<LightingStudioConfig>) => {
     void updateLighting({ ...patch, preset: patch.preset ?? 'custom' });
+  };
+
+  const toggleVisualizer3D = (enabled: boolean) => {
+    if (cfg) {
+      void updateIslandConfig({ ...cfg, audio_visualization_enabled: enabled });
+    }
+    if (enabled && !lighting.audio_reactivity_enabled) {
+      void updateLighting({ audio_reactivity_enabled: true });
+    }
   };
 
   return (
@@ -123,34 +136,52 @@ export function LightingStudioPage() {
         right={
           <div className="flex items-center gap-2">
             <StudioBadge
-              active={lighting.audio_reactivity_enabled}
+              active={visualizerEnabled}
               label={
-                islandState?.media.is_playing
+                !visualizerEnabled
+                  ? t('common:actions.disabled')
+                  : islandState?.media.is_playing
                   ? t('common:actions.live')
                   : t(`lighting:visualizerModes.${lighting.mode}`)
               }
             />
-            <StudioButton
-              size="sm"
-              variant="secondary"
-              onClick={() => setPreviewPlaying((v) => !v)}
-            >
-              {previewPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-              {previewPlaying ? t('media:controls.pause') : t('media:controls.play')}
-            </StudioButton>
+            {visualizerEnabled && (
+              <StudioButton
+                size="sm"
+                variant="secondary"
+                onClick={() => setPreviewPlaying((v) => !v)}
+              >
+                {previewPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                {previewPlaying ? t('media:controls.pause') : t('media:controls.play')}
+              </StudioButton>
+            )}
           </div>
         }
       >
         <div className="space-y-3">
-          <div className="relative h-40 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[#050505]">
-            <Suspense fallback={null}>
-              <AudioVisualizerCanvas
-                config={lighting}
-                adaptivePalette={adaptivePalette}
-                isPlaying={previewPlaying || Boolean(islandState?.media.is_playing)}
-              />
-            </Suspense>
-          </div>
+          {visualizerEnabled ? (
+            <div
+              className="relative h-40 overflow-hidden rounded-xl border border-[var(--border-subtle)]"
+              style={{ backgroundColor: themeSolid ?? '#050505' }}
+            >
+              <Suspense fallback={null}>
+                <AudioVisualizerCanvas
+                  config={lighting}
+                  adaptivePalette={adaptivePalette}
+                  isPlaying={previewPlaying || Boolean(islandState?.media.is_playing)}
+                />
+              </Suspense>
+            </div>
+          ) : (
+            <div className="flex h-28 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--app-bg)] px-4 text-center">
+              <p className="max-w-lg text-xs text-[var(--text-secondary)]">
+                {t('studio:lighting.visualizerOffNotice')}
+              </p>
+              <StudioButton size="sm" variant="secondary" onClick={() => toggleVisualizer3D(true)}>
+                {t('studio:lighting.enableVisualizer3d')}
+              </StudioButton>
+            </div>
+          )}
           {islandState && (
             <IslandFeaturePreview
               state={islandState}
@@ -170,65 +201,131 @@ export function LightingStudioPage() {
         </div>
       </StudioSection>
 
-      {/* Visualizer Presets & 3D Mode */}
+      {/* Unified 3D Visualizer + Essential Ambient Color */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <StudioSection
-          title={t('lighting:presets.title')}
-          description={t('studio:lighting.presetsDesc')}
+          title={t('lighting:presets.visualizerTitle')}
+          description={t('studio:lighting.modesDesc')}
+          right={
+            isDarkMatteTheme(activeTheme.id) ? (
+              <StudioBadge active={visualizerEnabled} label={activeTheme.visualizerStyle} />
+            ) : undefined
+          }
         >
-          <div className="grid grid-cols-2 gap-2">
-            {(Object.keys(LIGHTING_PRESETS) as Array<Exclude<LightingPresetId, 'custom'>>).map(
-              (presetId) => {
-                const p = LIGHTING_PRESETS[presetId];
-                const active = lighting.preset === presetId;
+          <div className="space-y-4">
+            <StudioToggle
+              checked={cfg ? cfg.audio_visualization_enabled : true}
+              onChange={toggleVisualizer3D}
+              label={t('studio:lighting.enableVisualizer3d')}
+              description={t('studio:lighting.enableVisualizer3dDesc')}
+            />
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {VISUALIZER_MODES.map((modeId) => {
+                const active = lighting.mode === modeId;
                 return (
                   <button
-                    key={presetId}
+                    key={modeId}
                     type="button"
-                    onClick={() => applyPreset(presetId)}
-                    className={`rounded-lg border p-3 text-left transition ${
+                    disabled={!visualizerEnabled}
+                    onClick={() => updateCustom({ mode: modeId })}
+                    className={`rounded-lg border p-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
                       active
                         ? 'border-white bg-[var(--surface-2)] text-white'
                         : 'border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
                     }`}
                   >
-                    <p className="text-xs font-semibold text-white">{p.label}</p>
-                    <p className="mt-1 line-clamp-2 text-[10.5px] leading-snug text-[var(--text-secondary)]">
-                      {p.description}
+                    <p className="text-xs font-semibold text-white">
+                      {t(`lighting:visualizerModes.${modeId}`)}
+                    </p>
+                    <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[var(--text-secondary)]">
+                      {t(`lighting:visualizerModeDescriptions.${modeId}`)}
                     </p>
                   </button>
                 );
+              })}
+            </div>
+
+            <StudioRow
+              label={t('lighting:adaptiveColor.colorModeLabel')}
+              control={
+                <div className="w-44">
+                  <StudioSelect
+                    disabled={!visualizerEnabled}
+                    value={lighting.color_mode ?? 'auto_adaptive'}
+                    onChange={(e) =>
+                      updateCustom({ color_mode: e.target.value as VisualizerColorMode })
+                    }
+                  >
+                    {COLOR_MODES.map((cm) => (
+                      <option key={cm} value={cm}>
+                        {t(`lighting:adaptiveColor.colorModes.${cm}`)}
+                      </option>
+                    ))}
+                  </StudioSelect>
+                </div>
               }
-            )}
+            />
           </div>
         </StudioSection>
 
         <StudioSection
-          title={t('lighting:presets.visualizerTitle')}
-          description={t('studio:lighting.modesDesc')}
+          title={t('lighting:studioTitle')}
+          description={t('lighting:studioSubtitle', {
+            duration: formatNumber(aCfg.transitionDurationMs),
+          })}
         >
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {VISUALIZER_MODES.map((modeId) => {
-              const active = lighting.mode === modeId;
-              return (
-                <button
-                  key={modeId}
-                  type="button"
-                  onClick={() => updateCustom({ mode: modeId })}
-                  className={`rounded-lg border px-3 py-2 text-left text-xs font-medium transition ${
-                    active
-                      ? 'border-white bg-[var(--surface-2)] text-white'
-                      : 'border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
-                  }`}
-                >
-                  {t(`lighting:visualizerModes.${modeId}`)}
-                </button>
-              );
-            })}
+          <div className="space-y-4">
+            <StudioToggle
+              checked={aCfg.enabled}
+              onChange={ambient.setEnabled}
+              label={t('lighting:enableAmbient')}
+              description={t('lighting:enableAmbientDesc')}
+            />
+
+            <div>
+              <p className="mb-2 text-[11px] font-medium text-[var(--text-secondary)]">
+                {t('lighting:ambientModeLabel')}
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {AMBIENT_MODES.map((modeId) => {
+                  const active = aCfg.preset === modeId;
+                  return (
+                    <button
+                      key={modeId}
+                      type="button"
+                      onClick={() => ambient.setPreset(modeId)}
+                      className={`rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition ${
+                        active
+                          ? 'border-white bg-[var(--surface-2)] text-white'
+                          : 'border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
+                      }`}
+                    >
+                      {t(`lighting:modes.${modeId}.label`)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <StudioSlider
+              label={t('lighting:sliders.ambientIntensity')}
+              valueLabel={`${Math.round(aCfg.ambientIntensity * 100)}%`}
+              min={0}
+              max={1}
+              step={0.01}
+              value={aCfg.ambientIntensity}
+              onChange={(v) => ambient.updateConfig({ ambientIntensity: v })}
+            />
           </div>
         </StudioSection>
       </div>
 
+      {/* Advanced Settings for Creators */}
+      <StudioAdvancedSection
+        title={t('studio:lighting.advancedTitle')}
+        description={t('studio:lighting.advancedDesc')}
+      >
       {/* Audio-Reactive Engine & 3D Geometry */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <StudioSection
@@ -381,65 +478,21 @@ export function LightingStudioPage() {
         </StudioSection>
       </div>
 
-      {/* Dynamic Ambient Color & Adaptive Visualizer Color */}
+      {/* Advanced Ambient & Adaptive Color Fine-Tuning */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <StudioSection
-          title={t('lighting:studioTitle')}
-          description={t('lighting:studioSubtitle', {
-            duration: formatNumber(aCfg.transitionDurationMs),
-          })}
+          title={t('lighting:renderQuality')}
+          description={t('lighting:autoExtractDesc')}
         >
           <div className="space-y-4">
-            <div>
-              <StudioToggle
-                checked={aCfg.enabled}
-                onChange={ambient.setEnabled}
-                label={t('lighting:enableAmbient')}
-                description={t('lighting:enableAmbientDesc')}
-              />
-              <StudioToggle
-                checked={aCfg.autoExtract}
-                onChange={(checked) => ambient.updateConfig({ autoExtract: checked })}
-                label={t('lighting:autoExtract')}
-                description={t('lighting:autoExtractDesc')}
-              />
-            </div>
-
-            <div>
-              <p className="mb-2 text-[11px] font-medium text-[var(--text-secondary)]">
-                {t('lighting:ambientModeLabel')}
-              </p>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {AMBIENT_MODES.map((modeId) => {
-                  const active = aCfg.preset === modeId;
-                  return (
-                    <button
-                      key={modeId}
-                      type="button"
-                      onClick={() => ambient.setPreset(modeId)}
-                      className={`rounded-lg border px-2.5 py-2 text-left text-[11px] font-medium transition ${
-                        active
-                          ? 'border-white bg-[var(--surface-2)] text-white'
-                          : 'border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
-                      }`}
-                    >
-                      {t(`lighting:modes.${modeId}.label`)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <StudioToggle
+              checked={aCfg.autoExtract}
+              onChange={(checked) => ambient.updateConfig({ autoExtract: checked })}
+              label={t('lighting:autoExtract')}
+              description={t('lighting:autoExtractDesc')}
+            />
 
             <div className="grid grid-cols-2 gap-3.5">
-              <StudioSlider
-                label={t('lighting:sliders.ambientIntensity')}
-                valueLabel={`${Math.round(aCfg.ambientIntensity * 100)}%`}
-                min={0}
-                max={1}
-                step={0.01}
-                value={aCfg.ambientIntensity}
-                onChange={(v) => ambient.updateConfig({ ambientIntensity: v })}
-              />
               <StudioSlider
                 label={t('lighting:sliders.blurRadius')}
                 valueLabel={`${Math.round(aCfg.blurPercentage)}%`}
@@ -540,26 +593,6 @@ export function LightingStudioPage() {
             </div>
 
             <StudioRow
-              label={t('lighting:adaptiveColor.colorModeLabel')}
-              control={
-                <div className="w-44">
-                  <StudioSelect
-                    value={lighting.color_mode ?? 'auto_adaptive'}
-                    onChange={(e) =>
-                      updateCustom({ color_mode: e.target.value as VisualizerColorMode })
-                    }
-                  >
-                    {COLOR_MODES.map((cm) => (
-                      <option key={cm} value={cm}>
-                        {t(`lighting:adaptiveColor.colorModes.${cm}`)}
-                      </option>
-                    ))}
-                  </StudioSelect>
-                </div>
-              }
-            />
-
-            <StudioRow
               label={t('lighting:presets.paletteTitle')}
               control={
                 <div className="w-44">
@@ -573,7 +606,7 @@ export function LightingStudioPage() {
                         primary_color: pal.primary,
                         secondary_color: pal.secondary,
                         accent_color: pal.accent,
-                        // Same rule as presets: an explicit palette beats album-art colours.
+                        // Explicit palette beats album-art colours.
                         color_mode: 'custom',
                       });
                     }}
@@ -656,6 +689,7 @@ export function LightingStudioPage() {
           </div>
         </StudioSection>
       </div>
+      </StudioAdvancedSection>
     </div>
   );
 }

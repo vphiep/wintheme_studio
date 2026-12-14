@@ -223,6 +223,7 @@
     "bedtimeBody": "Đã tới giờ ngủ bạn đặt. Cất máy và nghỉ ngơi nhé.",
     "wakeTitle": "Báo thức",
     "wakeBody": "Chào buổi sáng! Đã đến giờ thức dậy.",
+    "todoDueBody": "Đã đến giờ việc cần làm lúc {{time}}",
     "screenLightHint": "Nhấn chuột hoặc Esc để tắt · Lăn chuột để chỉnh độ ấm",
     "micInUse": "Có ứng dụng đang dùng micro",
     "micIdle": "Không có ứng dụng nào dùng micro",

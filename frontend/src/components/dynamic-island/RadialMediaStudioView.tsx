@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useI18n } from '../../localization';
+import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
 import { MusicControlRow } from './MusicControlRow';
 import type {
@@ -136,7 +137,7 @@ export function RadialMediaStudioView({
 
   return (
     <div
-      className="relative flex h-full flex-col justify-between px-4 pb-3 pt-2"
+      className="relative flex h-full w-full min-w-0 flex-col justify-between overflow-hidden px-4 pb-3 pt-2"
       onClick={(e) => {
         e.stopPropagation();
         setSessionMenuOpen(false);
@@ -228,9 +229,9 @@ export function RadialMediaStudioView({
       </div>
 
       {/* Main Body: track info 40% | synced lyrics 60% */}
-      <div className="relative z-10 grid min-h-0 flex-1 grid-cols-[2fr_3fr] items-stretch gap-4 pt-1.5">
+      <div className="relative z-10 grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-stretch gap-4 pt-1.5">
         {/* Left (40%): radial artwork + metadata, timeline, transport */}
-        <div className="flex min-w-0 flex-col justify-between gap-1.5 py-0.5">
+        <div className="flex min-w-0 flex-col justify-between gap-1.5 overflow-hidden py-0.5">
           <div className="flex min-w-0 items-center gap-2.5">
             {/* Radial audio-reactive rays + circular artwork */}
             <div className="relative flex h-[92px] w-[92px] shrink-0 items-center justify-center">
@@ -271,27 +272,30 @@ export function RadialMediaStudioView({
               </svg>
 
               <div className="relative h-[60px] w-[60px] overflow-hidden rounded-full shadow-xl ring-2 ring-white/20">
-                {state.media.artwork_data_url ? (
-                  <img
-                    src={state.media.artwork_data_url}
-                    alt={displayTitle}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div
-                    className="flex h-full w-full items-center justify-center"
-                    style={{
-                      background: `radial-gradient(circle at 35% 30%, ${warmAccent}88, rgba(15,23,42,0.85))`,
-                    }}
-                  >
-                    <Disc3
-                      className={`h-6 w-6 text-white/90 ${
-                        state.media.is_playing ? 'animate-spin' : ''
-                      }`}
-                      style={{ animationDuration: '7s' }}
+                {(() => {
+                  const effectiveArt = resolveEffectiveMediaArtwork(state.media).primaryUrl;
+                  return effectiveArt ? (
+                    <img
+                      src={effectiveArt}
+                      alt={displayTitle}
+                      className="h-full w-full object-cover"
                     />
-                  </div>
-                )}
+                  ) : (
+                    <div
+                      className="flex h-full w-full items-center justify-center"
+                      style={{
+                        background: `radial-gradient(circle at 35% 30%, ${warmAccent}88, rgba(15,23,42,0.85))`,
+                      }}
+                    >
+                      <Disc3
+                        className={`h-6 w-6 text-white/90 ${
+                          state.media.is_playing ? 'animate-spin' : ''
+                        }`}
+                        style={{ animationDuration: '7s' }}
+                      />
+                    </div>
+                  );
+                })()}
               </div>
             </div>
             <div className="min-w-0 flex-1">
@@ -333,7 +337,7 @@ export function RadialMediaStudioView({
         </div>
 
         {/* Right (60%): Synced Lyrics + Source App Session Pill */}
-        <div className="flex h-full min-h-0 flex-col justify-between border-l border-white/10 pl-3">
+        <div className="flex h-full min-h-0 min-w-0 flex-col justify-between overflow-hidden border-l border-white/10 pl-3">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-white">
               <MessageSquareText className="h-3.5 w-3.5 opacity-80" />

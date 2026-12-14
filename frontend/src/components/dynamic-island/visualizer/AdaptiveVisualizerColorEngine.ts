@@ -13,6 +13,8 @@ import {
 } from '../../../design-system/ambient-color/processing/ColorNormalizer.ts';
 import { shiftHue } from '../../../design-system/ambient-color/processing/ColorHarmony.ts';
 
+export type VisualizerThemeProfile = 'chromatic' | 'slate' | 'monochrome' | 'obsidian';
+
 export interface AdaptiveVisualizerPalette {
   primary: string;
   secondary: string;
@@ -22,6 +24,7 @@ export interface AdaptiveVisualizerPalette {
   outline: string;
   backgroundLuminance: number;
   contrastRatio: number;
+  themeProfile?: VisualizerThemeProfile;
 }
 
 export interface VisualizerBackgroundSample {
@@ -133,31 +136,33 @@ function ensureVisualContrast(
   let hsl = rgbToHsl(hexToRgb(candidateHex));
   const effectiveMin = clamp(minContrast * (0.75 + contrastStrength * 0.35), 2.2, 7.5);
 
-  // If foreground color has nearly identical hue & saturation as a strongly chromatic background,
-  // shift hue subtly along an analogous/triadic arc so it separates cleanly without jarring clash.
-  if (bg.saturation > 0.28 && hsl.s > 0.25 && circularHueDelta(hsl.h, bg.hue) < 24) {
-    // Dark blue -> vibrant sky/cyan (+28..+42°); bright orange -> cool azure/indigo
-    const shiftDir = bg.isWarm ? -46 : hsl.h >= 210 && hsl.h <= 270 ? -36 : 34;
+  // If foreground color has nearly identical hue as a tinted background,
+  // shift hue along an analogous/triadic arc so waves & shapes stand out sharply from the backdrop.
+  if (bg.saturation > 0.14 && hsl.s > 0.18 && circularHueDelta(hsl.h, bg.hue) < 34) {
+    const shiftDir = bg.isWarm ? -52 : hsl.h >= 205 && hsl.h <= 275 ? -44 : 42;
     hsl = {
       ...hsl,
       h: (hsl.h + shiftDir + 360) % 360,
-      s: clamp(Math.max(hsl.s, 0.58), 0.32, 0.94),
+      s: clamp(Math.max(hsl.s, 0.64), 0.38, 0.96),
     };
+  } else if (!bg.isBright && hsl.s > 0.18) {
+    // Keep colors vivid on dark backdrops rather than pale/chalky.
+    hsl = { ...hsl, s: clamp(Math.max(hsl.s, 0.62), 0.2, 0.96) };
   }
 
   let hex = rgbToHex(hslToRgb(hsl));
   let curContrast = contrastAgainstLuminance(hex, bg.luminance);
 
   // Move lightness away from background luminance (brighten on dark/medium bg; deepen on bright bg)
-  const step = bg.isBright ? -0.055 : 0.055;
+  const step = bg.isBright ? -0.055 : 0.05;
   let guard = 0;
   while (curContrast < effectiveMin && guard < 18) {
-    const nextL = clamp(hsl.l + step, 0.08, 0.96);
+    const nextL = clamp(hsl.l + step, 0.12, 0.88);
     if (Math.abs(nextL - hsl.l) < 0.001) break;
     hsl = {
       ...hsl,
       l: nextL,
-      s: bg.isBright ? clamp(hsl.s + 0.03, 0.42, 0.96) : hsl.s,
+      s: bg.isBright ? clamp(hsl.s + 0.04, 0.5, 0.96) : clamp(hsl.s, 0.15, 0.96),
     };
     hex = rgbToHex(hslToRgb(hsl));
     curContrast = contrastAgainstLuminance(hex, bg.luminance);
@@ -191,8 +196,9 @@ export function resolveAdaptiveVisualizerPalette(params: {
   >;
   ambientEnabled: boolean;
   background: VisualizerBackgroundSample;
+  themeProfile?: VisualizerThemeProfile;
 }): AdaptiveVisualizerPalette {
-  const { config, ambientPalette, ambientEnabled, background } = params;
+  const { config, ambientPalette, ambientEnabled, background, themeProfile = 'chromatic' } = params;
   const colorMode: VisualizerColorMode = config.color_mode ?? 'auto_adaptive';
   const ambientSync = config.ambient_sync_enabled !== false;
   const adaptiveContrast = config.adaptive_contrast_enabled !== false;
@@ -212,7 +218,22 @@ export function resolveAdaptiveVisualizerPalette(params: {
   let rawSecondary = seedSecondary;
   let rawAccent = seedAccent;
 
-  if (colorMode === 'complementary') {
+  if (colorMode !== 'custom' && themeProfile === 'monochrome') {
+    // Minimal Ink: crisp architectural silver/platinum/slate-ice ribbons over #0B0E14
+    rawPrimary = '#CBD5E1';
+    rawSecondary = '#64748B';
+    rawAccent = '#F8FAFC';
+  } else if (colorMode !== 'custom' && themeProfile === 'obsidian') {
+    // Obsidian Matte: high-contrast OLED luminous ice-cyan + pearl rim over pure #000000
+    rawPrimary = '#38BDF8';
+    rawSecondary = '#818CF8';
+    rawAccent = '#E2E8F0';
+  } else if (colorMode !== 'custom' && themeProfile === 'slate') {
+    // Frosted Slate: cool electric cyan + sapphire + soft frost over #0E121C
+    rawPrimary = shiftHue(useAmbient ? seedPrimary : '#38BDF8', 0, 0.1, 1.05);
+    rawSecondary = '#6366F1';
+    rawAccent = '#22D3EE';
+  } else if (colorMode === 'complementary') {
     const bgCoolCyan = shiftHue(background.baseBgHex, 175, bg.isBright ? -0.18 : 0.24, 1.15);
     rawPrimary = shiftHue(seedPrimary, 165, bg.isBright ? -0.12 : 0.16, 1.05);
     rawSecondary = shiftHue(bgCoolCyan, 30, 0.05, 1.0);
@@ -229,21 +250,22 @@ export function resolveAdaptiveVisualizerPalette(params: {
       rawSecondary = shiftHue(seedSecondary, 18, -0.24 * intensity, 1.2);
       rawAccent = shiftHue(seedAccent, -24, -0.18 * intensity, 1.25);
     } else {
-      // Blend luminous adaptive lift matching ambient hue
-      rawPrimary = shiftHue(seedPrimary, bg.isDark ? 12 : -8, bg.isDark ? 0.12 * intensity : -0.14 * intensity, 1.08);
-      rawSecondary = shiftHue(seedSecondary, -18, bg.isDark ? 0.08 * intensity : -0.12 * intensity, 1.05);
-      rawAccent = shiftHue(seedAccent, 28, bg.isDark ? 0.16 * intensity : -0.08 * intensity, 1.12);
+      // Distinct chromatic separation against dark/colored backdrops
+      const hueSpread = bg.saturation > 0.14 ? 38 : 18;
+      rawPrimary = shiftHue(seedPrimary, bg.isDark ? hueSpread : -14, bg.isDark ? 0.10 * intensity : -0.16 * intensity, 1.18);
+      rawSecondary = shiftHue(seedSecondary, -42, bg.isDark ? 0.08 * intensity : -0.14 * intensity, 1.18);
+      rawAccent = shiftHue(seedAccent, 64, bg.isDark ? 0.14 * intensity : -0.10 * intensity, 1.22);
     }
   } else if (colorMode === 'high_contrast') {
-    rawPrimary = bg.isBright ? shiftHue(seedPrimary, 180, -0.32, 1.2) : shiftHue(seedPrimary, 20, 0.24, 1.15);
-    rawSecondary = bg.isBright ? '#1E3A8A' : '#38BDF8';
-    rawAccent = bg.isBright ? '#0F172A' : '#FFFFFF';
+    rawPrimary = bg.isBright ? shiftHue(seedPrimary, 180, -0.32, 1.2) : shiftHue(seedPrimary, 28, 0.22, 1.2);
+    rawSecondary = bg.isBright ? '#1E3A8A' : '#22D3EE';
+    rawAccent = bg.isBright ? '#0F172A' : '#F472B6';
   }
 
   const shouldProtect =
     colorMode === 'custom'
       ? customProtection
-      : adaptiveContrast || colorMode === 'high_contrast';
+      : (adaptiveContrast || colorMode === 'high_contrast') && themeProfile !== 'monochrome';
 
   const minTarget =
     colorMode === 'high_contrast'
@@ -291,5 +313,6 @@ export function resolveAdaptiveVisualizerPalette(params: {
     outline,
     backgroundLuminance: bg.luminance,
     contrastRatio: contrastAgainstLuminance(primary, bg.luminance),
+    themeProfile,
   };
 }

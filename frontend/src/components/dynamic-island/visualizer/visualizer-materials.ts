@@ -167,6 +167,12 @@ export function createDuoMaterial(
   });
 }
 
+export function resolveSilkWavePaletteMix(profile?: AdaptiveVisualizerPalette['themeProfile']): number {
+  if (profile === 'monochrome' || profile === 'obsidian') return 0.9;
+  if (profile === 'slate') return 0.78;
+  return 0.45;
+}
+
 export function createSilkWaveMaterial(
   cfg: LightingStudioConfig,
   palette: AdaptiveVisualizerPalette,
@@ -181,6 +187,8 @@ export function createSilkWaveMaterial(
       ...createSharedAudioColorUniforms(cfg, palette, waveformRef, spectrumRef),
       uAspect: { value: 2.2 },
       uFlow: { value: 0 },
+      uPaletteMix: { value: resolveSilkWavePaletteMix(palette.themeProfile) },
+      uIsLight: { value: palette.backgroundLuminance >= 0.48 ? 1.0 : 0.0 },
     },
     // The only object in the scene, drawn over a cleared target: writing colour + alpha
     // straight through matches the non-premultiplied canvas and avoids dark fringes.

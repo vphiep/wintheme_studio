@@ -2,6 +2,7 @@ import { Disc3, Hourglass } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { useI18n } from '../../../localization';
+import { resolveEffectiveMediaArtwork } from '../../../media/mediaSiteBranding';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
 import { IslandTimerPillLabel } from '../activity/IslandTimerCompact';
 
@@ -32,6 +33,7 @@ export function SmartCompactContent({
   const { t } = useI18n();
   const timer = primary === 'timer' || primary === 'timer_alert';
   const media = state.media.has_session && !timer;
+  const effectiveArtUrl = media ? resolveEffectiveMediaArtwork(state.media).primaryUrl : undefined;
 
   return (
     <div
@@ -49,9 +51,9 @@ export function SmartCompactContent({
         </>
       ) : media ? (
         <>
-          {state.media.artwork_data_url ? (
+          {effectiveArtUrl ? (
             <motion.img
-              src={state.media.artwork_data_url}
+              src={effectiveArtUrl}
               alt=""
               className="h-[20px] w-[20px] shrink-0 rounded-full object-cover"
               animate={state.media.is_playing && !reducedMotion ? { rotate: 360 } : { rotate: 0 }}

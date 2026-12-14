@@ -93,6 +93,15 @@
     "duo": "Duo Shapes",
     "silk_wave": "Silk Wave"
   },
+  "visualizerModeDescriptions": {
+    "silk_wave": "Five vivid audio-reactive silk ribbons with sharp contrasting crests.",
+    "aurora": "Billowing ambient smoke rising cleanly from the bottom edge.",
+    "duo": "Two beat-driven morphing spheres that settle into a Play glyph.",
+    "orb": "3D Fresnel energy orb sculpting midrange harmonics in real time.",
+    "wave": "Layered translucent 3D waveforms sculpted by bass & midrange.",
+    "spectrum": "24-band 3D perspective equalizer bars with subtle floor reflection.",
+    "particles": "Drifting GPU particle field shimmering on treble transients."
+  },
   "adaptiveColor": {
     "title": "Adaptive Color & Contrast Synchronization",
     "syncAmbient": "Synchronize with Ambient Color",

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { UnifiedNotification } from '../../../types/liquidGlass.ts';
 import {
   describeListenerStatus,
+  filterVisibleCenterNotifications,
   groupNotificationsByApp,
 } from './notificationCenterHelpers.ts';
 
@@ -56,6 +57,25 @@ test('groupNotificationsByApp groups by canonical identity and separates same-na
   assert.equal(groups[0].unreadCount, 1);
   assert.equal(groups[0].latest.id, 'win:2');
   assert.equal(groups[1].groupKey, 'exe:c:/apps/notes-a/notes.exe');
+});
+
+test('filterVisibleCenterNotifications excludes dismissed notifications and respects unreadOnly', () => {
+  const active = sampleNotif({ id: '1', lifecycle: 'active', readState: 'unread' });
+  const dismissed = sampleNotif({ id: '2', lifecycle: 'dismissed', readState: 'read' });
+  const removedUnread = sampleNotif({ id: '3', lifecycle: 'removed', readState: 'unread' });
+  const activeRead = sampleNotif({ id: '4', lifecycle: 'active', readState: 'read' });
+
+  const visibleAll = filterVisibleCenterNotifications([active, dismissed, removedUnread, activeRead], false);
+  assert.deepEqual(
+    visibleAll.map((n) => n.id),
+    ['1', '3', '4'],
+  );
+
+  const visibleUnread = filterVisibleCenterNotifications([active, dismissed, removedUnread, activeRead], true);
+  assert.deepEqual(
+    visibleUnread.map((n) => n.id),
+    ['1', '3'],
+  );
 });
 
 test('describeListenerStatus never marks unpackaged or unpermitted states as connected', () => {

@@ -481,5 +481,111 @@ test('selecting another page dock tab then clicking media reliably restores medi
   c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'apps' });
   assert.equal(c.getPrimaryActivity()?.id, 'custom:hub');
   assert.equal(c.state.activeExpandedView, 'apps');
+
+  // Moving pointer away after selecting dock items collapses back to resting COMPACT
+  c.dispatch({ type: 'POINTER_LEAVE' });
+  h.advance(400);
+  assert.equal(c.state.presentation, 'COMPACT');
+  // Since media in this fixture is paused (30) while a countdown timer is running (40), SYSTEM_TASK leads resting COMPACT
+  assert.equal(c.getPrimaryActivity()?.type, 'SYSTEM_TASK');
+  assert.equal(c.state.activities['custom:hub']?.status, 'DISMISSED');
+
+  // Same collapse flow while media is playing restores MEDIA COMPACT cleanly
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'compact',
+    media: sampleMedia({ is_playing: true }),
+    contentType: 'music',
+    timer: { kind: 'countdown', status: 'RUNNING', duration_ms: 60000, remaining_ms: 43000 } as never,
+    timerOnIsland: true,
+  });
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'calendar' });
+  assert.equal(c.state.presentation, 'EXPANDED');
+  c.dispatch({ type: 'POINTER_LEAVE' });
+  h.advance(400);
+  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.getPrimaryActivity()?.type, 'MEDIA');
+
+  // Opening Notifications pill/tab while pinned keeps expanded on mouse leave
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'notifications' });
+  assert.equal(c.state.presentation, 'EXPANDED');
+  assert.equal(c.state.activeExpandedView, 'notifications');
+  c.dispatch({ type: 'SET_PINNED', pinned: true });
+  c.dispatch({ type: 'POINTER_LEAVE' });
+  h.advance(500);
+  assert.equal(c.state.presentation, 'EXPANDED');
+  c.dispose();
+});
+
+test('notification consistently displays over idle hub, suppresses stale echoes on dismiss, and returns to closed resting state', () => {
+  const h = createManualHarness();
+  const c = new IslandController({ notification_duration_ms: 4000 }, h.scheduler);
+
+  // 1) Playing music + previously opened unpinned hub that user is no longer hovering
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'compact',
+    media: sampleMedia({ is_playing: true }),
+    contentType: 'music',
+  });
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'widgets' });
+  assert.equal(c.getPrimaryActivity()?.id, 'custom:hub');
+  assert.equal(c.state.presentation, 'EXPANDED');
+
+  // 2) Normal test notification arrives from backend while hub is idle/unhovered
+  const n1 = sampleNotif('test-1', { severity: 'info' });
+  const n2 = sampleNotif('test-2', { severity: 'info' });
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'expanded',
+    media: sampleMedia({ is_playing: true }),
+    contentType: 'music',
+    activeNotification: n1,
+    notificationQueue: [],
+  });
+  assert.equal(c.getPrimaryActivity()?.type, 'NOTIFICATION', 'notification must override unhovered idle hub');
+  assert.equal(c.state.presentation, 'EXPANDED');
+
+  // 3) Second notification groups cleanly; dismissing latest pops queued n1 cleanly
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'notification',
+    media: sampleMedia({ is_playing: true }),
+    contentType: 'music',
+    activeNotification: n2,
+    notificationQueue: [n1],
+  });
+  assert.equal((c.getPrimaryActivity()?.payload as NotificationActivityPayload).count, 2);
+
+  c.dispatch({ type: 'DISMISS_NOTIFICATION', id: 'test-2' });
+  assert.equal(c.getPrimaryActivity()?.type, 'NOTIFICATION');
+  assert.equal((c.getPrimaryActivity()?.payload as NotificationActivityPayload).latest.id, 'test-1');
+
+  // Stale backend echo still carrying test-2 must NOT resurrect it
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'notification',
+    media: sampleMedia({ is_playing: true }),
+    contentType: 'music',
+    activeNotification: n2,
+    notificationQueue: [n1],
+  });
+  assert.equal((c.getPrimaryActivity()?.payload as NotificationActivityPayload).latest.id, 'test-1');
+
+  // 4) Dismiss final notification -> settles to resting COMPACT music pill, NOT expanded hub or media card
+  c.dispatch({ type: 'DISMISS_NOTIFICATION', id: 'test-1' });
+  assert.equal(c.getPrimaryActivity()?.type, 'MEDIA');
+  assert.equal(c.state.presentation, 'COMPACT');
+
+  // Backend syncing mode='media' after notification dismiss must NOT force music into EXPANDED
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'media',
+    media: sampleMedia({ is_playing: true }),
+    contentType: 'music',
+    activeNotification: null,
+    notificationQueue: [],
+  });
+  assert.equal(c.state.presentation, 'COMPACT');
   c.dispose();
 });

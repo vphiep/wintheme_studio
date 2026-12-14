@@ -217,3 +217,39 @@ test('MediaTypeClassifier detects YouTube/browser video from SMTC PlaybackType=v
   );
   assert.equal(youtubeSmtc.type, 'video');
 });
+
+test('MediaTypeClassifier does not misclassify albumless browser video feeds as music', () => {
+  const braveFeed = classifyMediaSession(
+    baseMedia({
+      source_app_id: 'Brave',
+      source_app_name: 'Brave',
+      playback_type_hint: 'music',
+      title: 'Có 2 thánh bán hàng đã từng làm mưa làm gió ở Việt Nam như thế này #xuhướng #trending',
+      artist: 'HI-FEED',
+      album: '',
+      can_seek: true,
+      duration_seconds: 95,
+      duration_precise_seconds: 95,
+    })
+  );
+  assert.equal(braveFeed.type, 'unknown');
+});
+
+test('MediaTypeClassifier detects Netflix on Brave as video via resolved site_id even without browser_context', () => {
+  const netflix = classifyMediaSession(
+    baseMedia({
+      source_app_id: 'Brave',
+      source_app_name: 'Brave',
+      site_id: 'netflix',
+      site_name: 'Netflix',
+      title: 'Netflix',
+      artist: '',
+      album: '',
+      playback_type_hint: 'unknown',
+      can_seek: true,
+      duration_seconds: 3013,
+      duration_precise_seconds: 3013,
+    })
+  );
+  assert.equal(netflix.type, 'video');
+});

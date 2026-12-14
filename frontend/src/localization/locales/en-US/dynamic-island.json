@@ -223,6 +223,7 @@
     "bedtimeBody": "It's the bedtime you set. Time to wind down.",
     "wakeTitle": "Wake-up alarm",
     "wakeBody": "Good morning! Time to get up.",
+    "todoDueBody": "Scheduled task at {{time}}",
     "screenLightHint": "Click or press Esc to turn off · Scroll to adjust warmth",
     "micInUse": "An app is using the microphone",
     "micIdle": "No app is using the mic",
