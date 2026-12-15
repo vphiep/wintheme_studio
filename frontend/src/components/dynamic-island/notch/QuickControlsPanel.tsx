@@ -29,8 +29,11 @@ import {
   WifiSubView,
   type QuickControlsSubView,
 } from './QuickControlsSubViews';
-
-const LAVENDER = '#C4B5FD';
+import {
+  QUICK_ACTIVE_COLOR_PRESETS,
+  getQuickActiveTone,
+  normalizeQuickActiveColor,
+} from './quickColor';
 
 interface QuickTileDef {
   id: string;
@@ -47,6 +50,8 @@ export function QuickControlsPanel({
   localMic,
   localBrightness,
   darkMode,
+  activeColor,
+  onChangeActiveColor,
   onVolumeChange,
   onBrightnessChange,
   onToggleMute,
@@ -59,6 +64,8 @@ export function QuickControlsPanel({
   localMic: boolean;
   localBrightness: number;
   darkMode: boolean;
+  activeColor?: string;
+  onChangeActiveColor?: (color: string) => void;
   onVolumeChange: (val: number) => void;
   onBrightnessChange?: (val: number) => void;
   onToggleMute: () => void;
@@ -68,6 +75,7 @@ export function QuickControlsPanel({
   onActivity: () => void;
 }) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [page, setPage] = useState<0 | 1>(0);
   const [subView, setSubView] = useState<QuickControlsSubView>('grid');
   const lastWheelAtRef = useRef(0);
@@ -211,6 +219,7 @@ export function QuickControlsPanel({
     return (
       <WifiSubView
         wifiOn={snap.wifi_on}
+        activeColor={activeTone.hex}
         onToggleRadio={handleToggleWifi}
         onBack={() => {
           void refreshSnap();
@@ -225,6 +234,7 @@ export function QuickControlsPanel({
     return (
       <BluetoothSubView
         bluetoothOn={snap.bluetooth_on}
+        activeColor={activeTone.hex}
         onToggleRadio={handleToggleBluetooth}
         onBack={() => {
           void refreshSnap();
@@ -240,6 +250,7 @@ export function QuickControlsPanel({
       <VolumeMixerSubView
         localVol={localVol}
         localMuted={localMuted}
+        activeColor={activeTone.hex}
         onVolumeChange={onVolumeChange}
         onToggleMute={onToggleMute}
         onBack={() => setSubView('grid')}
@@ -253,6 +264,7 @@ export function QuickControlsPanel({
       <DeviceChooserSubView
         kind="input"
         devices={snap.input_devices}
+        activeColor={activeTone.hex}
         micMuted={!localMic}
         micVolume={snap.mic_volume_percent}
         onToggleMic={onToggleMic}
@@ -269,6 +281,7 @@ export function QuickControlsPanel({
       <DeviceChooserSubView
         kind="output"
         devices={snap.output_devices}
+        activeColor={activeTone.hex}
         onSelect={handleSelectOutputDevice}
         onBack={() => setSubView('grid')}
         onActivity={onActivity}
@@ -404,15 +417,73 @@ export function QuickControlsPanel({
   ];
 
   const tiles = page === 0 ? page1Tiles : page2Tiles;
+  const isCustomColor = !QUICK_ACTIVE_COLOR_PRESETS.some((p) => p.hex === activeTone.hex);
 
   return (
     <div
-      className="flex h-full w-full items-stretch gap-2.5 px-3.5 pb-2.5 pt-1"
+      className="flex h-full w-full flex-col gap-1.5 px-3.5 pb-2.5 pt-1"
       onClick={(e) => {
         e.stopPropagation();
         onActivity();
       }}
     >
+      {/* Top Center: Compact Circle Color Dots (no labels) */}
+      <div
+        className="flex shrink-0 items-center justify-center gap-1.5 py-0.5"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {QUICK_ACTIVE_COLOR_PRESETS.map((preset) => {
+          const selected = activeTone.hex === preset.hex;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onActivity();
+                onChangeActiveColor?.(preset.hex);
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              aria-label={preset.hex}
+              aria-pressed={selected}
+              className={`h-3 w-3 rounded-full border transition ${
+                selected
+                  ? 'scale-[1.15] border-white ring-1 ring-white/70'
+                  : 'border-white/25 opacity-80 hover:scale-110 hover:opacity-100'
+              }`}
+              style={{ backgroundColor: preset.hex }}
+            />
+          );
+        })}
+
+        <label
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`relative h-3 w-3 cursor-pointer rounded-full border transition ${
+            isCustomColor
+              ? 'scale-[1.15] border-white ring-1 ring-white/70'
+              : 'border-white/30 opacity-85 hover:scale-110 hover:opacity-100'
+          }`}
+          style={{
+            background: isCustomColor
+              ? activeTone.hex
+              : 'conic-gradient(#F472B6, #FBBF24, #34D399, #38BDF8, #C4B5FD, #F472B6)',
+          }}
+        >
+          <input
+            type="color"
+            value={activeTone.hex}
+            onChange={(e) => {
+              onActivity();
+              onChangeActiveColor?.(normalizeQuickActiveColor(e.target.value));
+            }}
+            aria-label={activeTone.hex}
+            className="sr-only"
+          />
+        </label>
+      </div>
+
+      <div className="flex min-h-0 flex-1 items-stretch gap-2.5">
       {/* Left Column: Volume + Output/Mixer, Brightness, and Mic Chooser */}
       <div className="flex w-[42%] min-w-0 flex-col justify-between gap-1.5">
         {/* Volume Card */}
@@ -445,12 +516,12 @@ export function QuickControlsPanel({
             </span>
           </div>
 
-          {/* Lavender Volume Slider */}
+          {/* Volume Slider */}
           <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
             <div className="relative h-[4px] w-full rounded-full bg-white/15">
               <div
                 className="h-full rounded-full"
-                style={{ width: `${displayVol}%`, backgroundColor: LAVENDER }}
+                style={{ width: `${displayVol}%`, backgroundColor: activeTone.hex }}
               />
               <div
                 className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
@@ -519,10 +590,13 @@ export function QuickControlsPanel({
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('dynamic-island:quickControls.micChooser')}
             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${
-              localMic
-                ? 'bg-violet-300 text-slate-950'
-                : 'bg-white/[0.1] text-rose-300 hover:bg-white/[0.18]'
+              localMic ? '' : 'bg-white/[0.1] text-rose-300 hover:bg-white/[0.18]'
             }`}
+            style={
+              localMic
+                ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                : undefined
+            }
           >
             {localMic ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
           </button>
@@ -580,7 +654,7 @@ export function QuickControlsPanel({
             <div className="relative h-[4px] w-full rounded-full bg-white/15">
               <div
                 className="h-full rounded-full"
-                style={{ width: `${localBrightness}%`, backgroundColor: LAVENDER }}
+                style={{ width: `${localBrightness}%`, backgroundColor: activeTone.hex }}
               />
               <div
                 className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
@@ -624,10 +698,14 @@ export function QuickControlsPanel({
                   <div
                     className={`flex w-full flex-1 overflow-hidden rounded-2xl border transition ${
                       tile.active
-                        ? 'border-transparent text-slate-950'
+                        ? 'border-transparent'
                         : 'border-white/[0.06] bg-white/[0.08] text-white hover:bg-white/[0.13]'
                     }`}
-                    style={tile.active ? { backgroundColor: LAVENDER } : undefined}
+                    style={
+                      tile.active
+                        ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                        : undefined
+                    }
                   >
                     <button
                       type="button"
@@ -645,9 +723,8 @@ export function QuickControlsPanel({
                     {tile.onDetail && (
                       <>
                         <div
-                          className={`my-2 w-[1px] ${
-                            tile.active ? 'bg-slate-900/20' : 'bg-white/12'
-                          }`}
+                          className={`my-2 w-[1px] ${tile.active ? '' : 'bg-white/12'}`}
+                          style={tile.active ? { backgroundColor: activeTone.dividerColor } : undefined}
                         />
                         <button
                           type="button"
@@ -696,6 +773,7 @@ export function QuickControlsPanel({
             );
           })}
         </div>
+      </div>
       </div>
     </div>
   );

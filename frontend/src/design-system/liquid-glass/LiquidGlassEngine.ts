@@ -367,9 +367,10 @@ export class LiquidGlassEngine {
     const shadowBlur = Math.round(20 + config.depth * 32);
     const shadowY = Math.round(8 + config.depth * 14);
     const outerShadowAlpha = (isLightSurface ? 0.16 : 0.34) * (0.4 + config.shadowIntensity * 0.8);
-    const outerAmbientShadow = `0 ${shadowY}px ${shadowBlur}px -6px rgba(0,0,0,${outerShadowAlpha.toFixed(
-      3
-    )})`;
+    const outerAmbientShadow =
+      config.shadowIntensity > 0.001
+        ? `0 ${shadowY}px ${shadowBlur}px -6px rgba(0,0,0,${outerShadowAlpha.toFixed(3)})`
+        : null;
 
     const containerStyle: MotionStyle & React.CSSProperties = {
       backgroundColor: baseBg,
@@ -378,7 +379,7 @@ export class LiquidGlassEngine {
       WebkitBackdropFilter: backdropFilter,
       border: `1px solid ${borderCol}`,
       borderRadius: `${config.borderRadius}px`,
-      boxShadow: `${innerShadow}, ${outerAmbientShadow}`,
+      boxShadow: outerAmbientShadow ? `${innerShadow}, ${outerAmbientShadow}` : innerShadow,
       color: isLightSurface ? '#0F172A' : '#F8FAFC',
     };
 

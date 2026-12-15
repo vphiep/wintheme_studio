@@ -486,12 +486,10 @@ export function resolveLiquidGlassOptics(
     },
     outerShadow: {
       color: isLight ? 'rgb(15, 23, 42)' : 'rgb(0, 0, 0)',
-      alpha: isMatte
-        ? 0.54
-        : clamp((isLight ? 0.14 : 0.38) * (0.5 + cfg.depth * 0.7) * (1 + hover * 0.15), 0, 0.65, 0.26),
-      blur: isMatte ? 18 : Math.round(10 + cfg.depth * 14 + hover * 2),
-      dx: isMatte ? 0 : Math.round(-light.x * (2 + cfg.depth * 4)),
-      dy: isMatte ? 8 : Math.round(6 + cfg.depth * 10 + hover * 2 - press * 3),
+      alpha: 0,
+      blur: 0,
+      dx: 0,
+      dy: 0,
     },
     textColor: isLight ? '#0F172A' : '#F8FAFC',
     motion: {

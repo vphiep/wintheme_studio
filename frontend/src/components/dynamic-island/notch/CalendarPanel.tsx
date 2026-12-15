@@ -17,17 +17,19 @@ import {
   toggleReminderInMap,
   type CalendarReminder,
 } from './calendarHelpers';
-
-const LAVENDER_ACCENT = '#C4B5FD';
+import { getQuickActiveTone } from './quickColor';
 
 export function CalendarPanel({
   accentHex: _accentHex,
+  activeColor,
   onActivity,
 }: {
   accentHex?: string;
+  activeColor?: string;
   onActivity: () => void;
 }) {
   const { locale, formatTime, t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [now, setNow] = useState(() => new Date());
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [viewMonth, setViewMonth] = useState(() => new Date());
@@ -102,7 +104,7 @@ export function CalendarPanel({
           <div className="min-w-0 pt-0.5">
             <p
               className="truncate text-[14.5px] font-medium leading-tight"
-              style={{ color: LAVENDER_ACCENT }}
+              style={{ color: activeTone.hex }}
             >
               {weekdayLabel}
             </p>
@@ -141,10 +143,14 @@ export function CalendarPanel({
                     onPointerDown={(e) => e.stopPropagation()}
                     className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition ${
                       rem.done
-                        ? 'border-transparent text-slate-950'
+                        ? 'border-transparent'
                         : 'border-white/35 hover:border-white/70'
                     }`}
-                    style={rem.done ? { backgroundColor: LAVENDER_ACCENT } : undefined}
+                    style={
+                      rem.done
+                        ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                        : undefined
+                    }
                     aria-label={rem.text}
                   >
                     {rem.done && <Check className="h-2.5 w-2.5 stroke-[2.5]" />}
@@ -182,9 +188,9 @@ export function CalendarPanel({
             e.stopPropagation();
             handleAddReminder();
           }}
-          className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.09] px-3 py-1.5 transition focus-within:border-violet-300/40 focus-within:bg-white/[0.13]"
+          className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.09] px-3 py-1.5 transition focus-within:border-white/30 focus-within:bg-white/[0.13]"
         >
-          <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: `${LAVENDER_ACCENT}CC` }} />
+          <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: activeTone.hex }} />
           <input
             type="text"
             value={draft}
@@ -278,21 +284,31 @@ export function CalendarPanel({
                 onPointerDown={(e) => e.stopPropagation()}
                 className={`relative mx-auto flex h-[22px] w-[22px] items-center justify-center rounded-full font-semibold transition ${
                   selected
-                    ? 'text-slate-950 shadow-sm'
+                    ? 'shadow-sm'
                     : cell.isToday
-                      ? 'text-violet-200 ring-1 ring-violet-300/60 hover:bg-white/10'
+                      ? 'hover:bg-white/10'
                       : cell.inCurrentMonth
                         ? 'text-white/90 hover:bg-white/12'
                         : 'text-white/30 hover:bg-white/8 hover:text-white/60'
                 }`}
-                style={selected ? { backgroundColor: LAVENDER_ACCENT } : undefined}
+                style={
+                  selected
+                    ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                    : cell.isToday
+                      ? {
+                          color: activeTone.hex,
+                          boxShadow: `inset 0 0 0 1px ${activeTone.softBorder}`,
+                        }
+                      : undefined
+                }
               >
                 {cell.day}
                 {hasReminder && (
                   <span
-                    className={`absolute bottom-[1.5px] left-1/2 h-[2.5px] w-[2.5px] -translate-x-1/2 rounded-full ${
-                      selected ? 'bg-slate-900' : 'bg-violet-300'
-                    }`}
+                    className="absolute bottom-[1.5px] left-1/2 h-[2.5px] w-[2.5px] -translate-x-1/2 rounded-full"
+                    style={{
+                      backgroundColor: selected ? activeTone.textColor : activeTone.hex,
+                    }}
                   />
                 )}
               </button>

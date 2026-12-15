@@ -20,6 +20,8 @@ export interface WindowsVersionInfo {
 }
 
 export interface SystemDiagnostics {
+  app_version: string;
+  app_license: string;
   windows: WindowsVersionInfo;
 }
 

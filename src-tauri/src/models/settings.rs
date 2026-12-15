@@ -21,6 +21,8 @@ pub struct WindowsVersionInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemDiagnostics {
+    pub app_version: String,
+    pub app_license: String,
     pub windows: WindowsVersionInfo,
 }
 

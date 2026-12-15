@@ -4,6 +4,7 @@ import type { GlassMaterialVariant, IslandPageDockSettings, IslandThemeId } from
 import { NOTCH_HUB_PAGES, type NotchHubPage } from './NotchChrome';
 import { NAV_ITEMS } from './NotchIconNavBar';
 import { resolveAccessoryThemeOverrides } from '../islandThemes';
+import { getQuickActiveTone } from './quickColor';
 
 export const DEFAULT_PAGE_DOCK: IslandPageDockSettings = {
   enabled: true,
@@ -61,6 +62,7 @@ interface IslandPageDockProps {
   themeId?: IslandThemeId;
   tone?: 'dark' | 'light' | 'adaptive';
   accentHex?: string;
+  quickActiveColor?: string;
   isDesktopOverlay?: boolean;
   placement?: 'top' | 'preview';
 }
@@ -74,6 +76,7 @@ export function IslandPageDock({
   onActivity,
   themeId,
   tone = 'dark',
+  quickActiveColor,
   placement = 'top',
 }: IslandPageDockProps) {
   const { t } = useI18n();
@@ -91,7 +94,8 @@ export function IslandPageDock({
 
   const theme = resolveAccessoryThemeOverrides(themeId);
   const isLight = theme?.toneOverride === 'light' || (!theme?.toneOverride && tone === 'light');
-  const activeColor = isLight ? '#0F172A' : '#FFFFFF';
+  const defaultActiveColor = isLight ? '#0F172A' : '#FFFFFF';
+  const customActiveColor = quickActiveColor ? getQuickActiveTone(quickActiveColor).hex : defaultActiveColor;
   const inactiveColor = isLight ? 'rgba(15,23,42,0.45)' : 'rgba(255,255,255,0.46)';
   const hoverBg = isLight ? 'hover:bg-black/8' : 'hover:bg-white/10';
   const dividerColor = isLight ? 'bg-black/15' : 'bg-white/14';
@@ -114,6 +118,7 @@ export function IslandPageDock({
       <div className="no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto">
         {items.map(({ id, icon: Icon, labelKey }) => {
           const active = activePage === id;
+          const itemActiveColor = id === 'utilities' ? defaultActiveColor : customActiveColor;
           const label = t(labelKey);
           return (
             <button
@@ -130,7 +135,7 @@ export function IslandPageDock({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${hoverBg}`}
-              style={{ color: active ? activeColor : inactiveColor }}
+              style={{ color: active ? itemActiveColor : inactiveColor }}
             >
               <Icon
                 className={`h-[15px] w-[15px] transition-transform ${
@@ -142,7 +147,7 @@ export function IslandPageDock({
                 <span
                   aria-hidden
                   className="absolute bottom-[1.5px] left-1/2 h-[3.5px] w-[3.5px] -translate-x-1/2 rounded-full"
-                  style={{ backgroundColor: activeColor }}
+                  style={{ backgroundColor: itemActiveColor }}
                 />
               )}
             </button>

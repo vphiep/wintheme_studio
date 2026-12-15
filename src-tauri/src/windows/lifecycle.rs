@@ -135,7 +135,7 @@ impl WindowLifecycleManager {
             if let Ok(window) = WebviewWindowBuilder::new(&handle, "main", WebviewUrl::App(url.into()))
                 .title("WinTheme Studio")
                 .additional_browser_args(webview_power::WEBVIEW_BROWSER_ARGS)
-                .inner_size(1340.0, 860.0)
+                .inner_size(1080.0, 700.0)
                 .min_inner_size(1080.0, 700.0)
                 .resizable(true)
                 .decorations(false)

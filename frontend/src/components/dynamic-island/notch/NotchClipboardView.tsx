@@ -14,6 +14,7 @@ import {
 import { useI18n } from '../../../localization';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
 import type { NotchHubPage } from './NotchIconNavBar';
+import { getQuickActiveTone } from './quickColor';
 import {
   type ClipboardCategory,
   type ClipboardHistoryItem,
@@ -23,6 +24,7 @@ import {
 interface NotchClipboardViewProps {
   state: DynamicIslandState;
   accentHex: string;
+  activeColor?: string;
   activePage: NotchHubPage;
   onSelectPage: (page: NotchHubPage) => void;
   onOpenQuickSettings?: () => void;
@@ -44,9 +46,11 @@ const CATEGORY_BADGE_COLORS: Record<Exclude<ClipboardCategory, 'all'>, string> =
  * Image 8: Interactive Clipboard History & Snippets Manager inside Notch / Expanded Island.
  */
 export function NotchClipboardView({
+  activeColor,
   onActivity,
 }: NotchClipboardViewProps) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const { clipboardItems, syncSystemClipboard, copyItemBack, clearClipboard } = useNotchUtilities();
   const [filter, setFilter] = useState<ClipboardCategory>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -170,9 +174,14 @@ export function NotchClipboardView({
                 }}
                 className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
                   active
-                    ? 'bg-white text-slate-950 shadow-sm'
+                    ? 'shadow-sm'
                     : 'bg-white/10 opacity-75 hover:bg-white/18 hover:opacity-100'
                 }`}
+                style={
+                  active
+                    ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                    : undefined
+                }
               >
                 {t(`dynamic-island:clipboard.filters.${cat}`)}
               </button>

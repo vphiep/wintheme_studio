@@ -24,9 +24,11 @@ import {
 } from './notificationCenterHelpers';
 
 import type { IslandNotification } from '../../../types/liquidGlass';
+import { getQuickActiveTone } from './quickColor';
 
 interface NotificationCenterViewProps {
   variant?: 'island' | 'studio';
+  activeColor?: string;
   onActivity?: () => void;
   queuedNotifications?: IslandNotification[];
   onDismissQueued?: (id: string) => void;
@@ -45,11 +47,13 @@ function formatNotifTimestamp(iso?: string): string {
  */
 export function NotificationCenterView({
   variant = 'island',
+  activeColor,
   onActivity,
   queuedNotifications = [],
   onDismissQueued,
 }: NotificationCenterViewProps) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const {
     notifications,
     unreadCount,
@@ -143,12 +147,15 @@ export function NotificationCenterView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Bell className="h-3.5 w-3.5 text-violet-300" />
+          <Bell className="h-3.5 w-3.5" style={{ color: activeTone.hex }} />
           <span className="text-[13px] font-bold tracking-tight">
             {t('dynamic-island:notificationCenter.title')}
           </span>
           {unreadCount > 0 && (
-            <span className="rounded-full bg-violet-400/25 px-1.5 py-0.5 font-tabular text-[10px] font-semibold text-violet-200">
+            <span
+              className="rounded-full px-1.5 py-0.5 font-tabular text-[10px] font-semibold"
+              style={{ backgroundColor: activeTone.softBg, color: activeTone.hex }}
+            >
               {unreadCount}
             </span>
           )}
@@ -276,9 +283,14 @@ export function NotificationCenterView({
                 }
                 className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium transition ${
                   listener.preferences.privacyHidePreviews
-                    ? 'bg-violet-500/30 text-violet-100'
+                    ? ''
                     : 'bg-white/10 text-white/75 hover:bg-white/20'
                 }`}
+                style={
+                  listener.preferences.privacyHidePreviews
+                    ? { backgroundColor: activeTone.softBg, color: activeTone.hex }
+                    : undefined
+                }
               >
                 <EyeOff className="h-3 w-3" />
                 <span>{t('dynamic-island:notificationCenter.hidePreviews')}</span>
@@ -303,7 +315,8 @@ export function NotificationCenterView({
           .map((q) => (
             <div
               key={`queued:${q.id}`}
-              className="flex items-center justify-between gap-2 rounded-xl border border-violet-400/25 bg-violet-500/12 px-2.5 py-1.5"
+              className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5"
+              style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[11px] font-semibold text-white">{q.title}</p>
@@ -362,7 +375,7 @@ export function NotificationCenterView({
                       iconUri={group.application.icon?.uri}
                       size={16}
                       className="rounded"
-                      fallback={<Bell className="h-3.5 w-3.5 text-violet-300" />}
+                      fallback={<Bell className="h-3.5 w-3.5" style={{ color: activeTone.hex }} />}
                     />
                     <span className="truncate font-semibold text-white/95">
                       {group.application.name}
@@ -371,7 +384,10 @@ export function NotificationCenterView({
                       {group.items.length}
                     </span>
                     {group.unreadCount > 0 && (
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-400" />
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: activeTone.hex }}
+                      />
                     )}
                   </button>
 
@@ -409,14 +425,20 @@ export function NotificationCenterView({
                             isSelected
                               ? 'border-white/30 bg-white/14'
                               : isUnread
-                                ? 'border-violet-300/20 bg-white/[0.07] hover:bg-white/12'
+                                ? 'bg-white/[0.07] hover:bg-white/12'
                                 : 'border-white/5 bg-white/[0.03] opacity-75 hover:bg-white/10'
                           }`}
+                          style={
+                            !isSelected && isUnread ? { borderColor: activeTone.softBorder } : undefined
+                          }
                         >
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               {isUnread && (
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-violet-400" />
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: activeTone.hex }}
+                                />
                               )}
                               <p className="truncate font-semibold text-white">
                                 {item.title ?? group.application.name}

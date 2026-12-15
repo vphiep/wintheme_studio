@@ -64,6 +64,9 @@
     "geometryDesc": "Fine-tune compact pill width, expanded hub dimensions, and corner radius.",
     "darkThemeVisualizerTitle": "Dark-Theme 3D Visualizer",
     "darkThemeVisualizerDesc": "This dark theme tunes visualizer hues for crisp contrast without rainbow clutter. Turn off 3D Visualizer to free WebGL GPU/RAM memory completely.",
+    "quickActiveColor": "Quick Controls Active Color",
+    "quickActiveColorDesc": "Highlight color for active tiles, sliders, and controls inside the Island Quick panel.",
+    "quickActiveColorCustom": "Custom",
     "advancedTitle": "Advanced Appearance Settings",
     "advancedDesc": "Fine-tune glass optical refraction, island dimensions, corner radius, and entrance choreography."
   },
@@ -129,6 +132,15 @@
   },
   "preferences": {
     "environmentTitle": "Application Environment",
-    "overlayState": "Desktop Overlay Status"
+    "overlayState": "Desktop Overlay Status",
+    "aboutTitle": "About & License",
+    "aboutDesc": "Application release version and open-source licensing information.",
+    "appVersionLabel": "WinTheme Studio",
+    "appVersionDesc": "Desktop customization suite & Dynamic Island runtime",
+    "licenseLabel": "Software License",
+    "licenseDesc": "Distributed under the open-source MIT License.",
+    "licenseBadge": "{{license}} License",
+    "viewLicense": "View License",
+    "hideLicense": "Hide License"
   }
 }

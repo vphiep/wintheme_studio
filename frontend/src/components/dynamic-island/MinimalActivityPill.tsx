@@ -61,7 +61,7 @@ export function MinimalActivityPill({
     highlightIntensity: 0.72,
     reflectionIntensity: 0.56,
     borderOpacity: 0.42,
-    shadowIntensity: 0.45,
+    shadowIntensity: 0,
   });
 
   const Icon =
@@ -106,7 +106,7 @@ export function MinimalActivityPill({
         minWidth: height,
         color: themeOverride.style?.color ?? glass.textColor,
       }}
-      className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5 shadow-xl"
+      className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
       {glass.renderSpecularLayer && !themeOverride.isMatte && (
         <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />

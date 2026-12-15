@@ -30,8 +30,7 @@ import type {
   WifiNetworkInfo,
 } from '../../../types/liquidGlass';
 import { AppIcon } from './AppIcon';
-
-const LAVENDER = '#C4B5FD';
+import { getQuickActiveTone } from './quickColor';
 
 function SubViewHeader({
   title,
@@ -117,16 +116,19 @@ function WifiSignalIcon({ signal }: { signal: number }) {
 
 export function WifiSubView({
   wifiOn,
+  activeColor,
   onToggleRadio,
   onBack,
   onActivity,
 }: {
   wifiOn: boolean | null;
+  activeColor?: string;
   onToggleRadio: () => Promise<void>;
   onBack: () => void;
   onActivity: () => void;
 }) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [loading, setLoading] = useState(true);
   const [networks, setNetworks] = useState<WifiNetworkInfo[]>([]);
   const [radioState, setRadioState] = useState<boolean | null>(wifiOn);
@@ -208,10 +210,13 @@ export function WifiSubView({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-              radioState !== false
-                ? 'bg-violet-300 text-slate-950'
-                : 'bg-white/12 text-white/70 hover:bg-white/20'
+              radioState !== false ? '' : 'bg-white/12 text-white/70 hover:bg-white/20'
             }`}
+            style={
+              radioState !== false
+                ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                : undefined
+            }
           >
             {radioState !== false ? 'ON' : 'OFF'}
           </button>
@@ -242,9 +247,17 @@ export function WifiSubView({
                 key={net.ssid}
                 className={`rounded-xl border px-2.5 py-1.5 transition ${
                   net.connected
-                    ? 'border-violet-300/35 bg-violet-300/12'
+                    ? ''
                     : 'border-white/[0.06] bg-white/[0.06] hover:bg-white/[0.1]'
                 }`}
+                style={
+                  net.connected
+                    ? {
+                        borderColor: activeTone.softBorder,
+                        backgroundColor: activeTone.softBg,
+                      }
+                    : undefined
+                }
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -281,8 +294,8 @@ export function WifiSubView({
                       disabled={isBusy}
                       onClick={() => void handleConnect(net)}
                       onPointerDown={(e) => e.stopPropagation()}
-                      className="shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold text-slate-950 transition hover:opacity-90 disabled:opacity-50"
-                      style={{ backgroundColor: LAVENDER }}
+                      className="shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: activeTone.hex, color: activeTone.textColor }}
                     >
                       {isBusy
                         ? t('dynamic-island:quickControls.connecting')
@@ -308,12 +321,13 @@ export function WifiSubView({
                       }}
                       placeholder={t('dynamic-island:quickControls.passwordPlaceholder')}
                       autoFocus
-                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/35 px-2 py-1 text-[11px] text-white outline-none placeholder:text-white/40 focus:border-violet-300/60"
+                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/35 px-2 py-1 text-[11px] text-white outline-none placeholder:text-white/40"
                     />
                     <button
                       type="submit"
                       disabled={isBusy || !password}
-                      className="shrink-0 rounded-lg bg-violet-300 px-2.5 py-1 text-[10.5px] font-semibold text-slate-950 disabled:opacity-45"
+                      className="shrink-0 rounded-lg px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-45"
+                      style={{ backgroundColor: activeTone.hex, color: activeTone.textColor }}
                     >
                       {t('dynamic-island:quickControls.join')}
                     </button>
@@ -338,16 +352,19 @@ function BluetoothCategoryIcon({ category, connected }: { category: string; conn
 
 export function BluetoothSubView({
   bluetoothOn,
+  activeColor,
   onToggleRadio,
   onBack,
   onActivity,
 }: {
   bluetoothOn: boolean | null;
+  activeColor?: string;
   onToggleRadio: () => Promise<void>;
   onBack: () => void;
   onActivity: () => void;
 }) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [loading, setLoading] = useState(true);
   const [devices, setDevices] = useState<BluetoothDeviceInfo[]>([]);
   const [radioState, setRadioState] = useState<boolean | null>(bluetoothOn);
@@ -404,10 +421,13 @@ export function BluetoothSubView({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-              radioState !== false
-                ? 'bg-violet-300 text-slate-950'
-                : 'bg-white/12 text-white/70 hover:bg-white/20'
+              radioState !== false ? '' : 'bg-white/12 text-white/70 hover:bg-white/20'
             }`}
+            style={
+              radioState !== false
+                ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                : undefined
+            }
           >
             {radioState !== false ? 'ON' : 'OFF'}
           </button>
@@ -466,9 +486,13 @@ export function BluetoothSubView({
                   className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
                     dev.connected
                       ? 'bg-white/12 text-white/90 hover:bg-rose-400/25'
-                      : 'text-slate-950 hover:opacity-90'
+                      : 'hover:opacity-90'
                   }`}
-                  style={dev.connected ? undefined : { backgroundColor: LAVENDER }}
+                  style={
+                    dev.connected
+                      ? undefined
+                      : { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                  }
                 >
                   {busy
                     ? t('dynamic-island:quickControls.connecting')
@@ -488,6 +512,7 @@ export function BluetoothSubView({
 export function VolumeMixerSubView({
   localVol,
   localMuted,
+  activeColor,
   onVolumeChange,
   onToggleMute,
   onBack,
@@ -495,12 +520,14 @@ export function VolumeMixerSubView({
 }: {
   localVol: number;
   localMuted: boolean;
+  activeColor?: string;
   onVolumeChange: (val: number) => void;
   onToggleMute: () => void;
   onBack: () => void;
   onActivity: () => void;
 }) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [loading, setLoading] = useState(true);
   const [sessions, setSessions] = useState<AudioMixerSession[]>([]);
 
@@ -546,7 +573,10 @@ export function VolumeMixerSubView({
       />
 
       {/* Master row */}
-      <div className="mb-1.5 flex shrink-0 items-center gap-2 rounded-xl border border-violet-300/25 bg-violet-300/10 px-2.5 py-1.5">
+      <div
+        className="mb-1.5 flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5"
+        style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
+      >
         <button
           type="button"
           onClick={() => {
@@ -575,7 +605,8 @@ export function VolumeMixerSubView({
             onVolumeChange(Number(e.target.value));
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="h-1.5 flex-1 cursor-pointer accent-violet-300"
+          className="h-1.5 flex-1 cursor-pointer"
+          style={{ accentColor: activeTone.hex }}
         />
         <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-white/75">
           {localMuted ? 0 : localVol}%
@@ -627,7 +658,8 @@ export function VolumeMixerSubView({
                 value={s.muted ? 0 : s.volume_percent}
                 onChange={(e) => updateSession(s.session_id, Number(e.target.value), false)}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="h-1.5 flex-1 cursor-pointer accent-violet-300"
+                className="h-1.5 flex-1 cursor-pointer"
+                style={{ accentColor: activeTone.hex }}
               />
               <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-white/65">
                 {s.muted ? 0 : s.volume_percent}%
@@ -643,6 +675,7 @@ export function VolumeMixerSubView({
 export function DeviceChooserSubView({
   kind,
   devices,
+  activeColor,
   micMuted,
   micVolume,
   onToggleMic,
@@ -653,6 +686,7 @@ export function DeviceChooserSubView({
 }: {
   kind: 'output' | 'input';
   devices: AudioOutputDevice[];
+  activeColor?: string;
   micMuted?: boolean;
   micVolume?: number;
   onToggleMic?: () => void;
@@ -662,6 +696,7 @@ export function DeviceChooserSubView({
   onActivity: () => void;
 }) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const snapTitle =
     kind === 'input'
       ? t('dynamic-island:quickControls.micChooser')
@@ -677,7 +712,10 @@ export function DeviceChooserSubView({
       />
 
       {kind === 'input' && (
-        <div className="mb-1.5 flex shrink-0 items-center gap-2 rounded-xl border border-violet-300/25 bg-violet-300/10 px-2.5 py-1.5">
+        <div
+          className="mb-1.5 flex shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5"
+          style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
+        >
           <button
             type="button"
             onClick={() => {
@@ -702,7 +740,8 @@ export function DeviceChooserSubView({
               onMicVolumeChange?.(Number(e.target.value));
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="h-1.5 flex-1 cursor-pointer accent-violet-300"
+            className="h-1.5 flex-1 cursor-pointer"
+            style={{ accentColor: activeTone.hex }}
           />
           <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-white/75">
             {micMuted ? 0 : micVolume ?? 100}%
@@ -726,9 +765,14 @@ export function DeviceChooserSubView({
               onPointerDown={(e) => e.stopPropagation()}
               className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-[11.5px] transition ${
                 dev.is_default
-                  ? 'border-violet-300/35 bg-violet-300/15 text-white'
+                  ? 'text-white'
                   : 'border-white/[0.06] bg-white/[0.06] text-white/85 hover:bg-white/[0.12]'
               }`}
+              style={
+                dev.is_default
+                  ? { borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }
+                  : undefined
+              }
             >
               <div className="flex min-w-0 items-center gap-2">
                 {kind === 'input' ? (
@@ -738,7 +782,9 @@ export function DeviceChooserSubView({
                 )}
                 <span className="truncate">{dev.name}</span>
               </div>
-              {dev.is_default && <Check className="h-3.5 w-3.5 shrink-0 text-violet-300" />}
+              {dev.is_default && (
+                <Check className="h-3.5 w-3.5 shrink-0" style={{ color: activeTone.hex }} />
+              )}
             </button>
           ))
         )}

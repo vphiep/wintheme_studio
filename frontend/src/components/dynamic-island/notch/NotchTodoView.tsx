@@ -3,12 +3,14 @@ import { Check, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import type { AudioSpectrumFrame, DynamicIslandState } from '../../../types/liquidGlass';
 import { type NotchHubPage } from './NotchChrome';
+import { getQuickActiveTone } from './quickColor';
 import { useNotchTodos } from './useNotchTodos';
 
 interface NotchTodoViewProps {
   state: DynamicIslandState;
   clockText: string;
   accentHex: string;
+  activeColor?: string;
   spectrum?: AudioSpectrumFrame;
   activePage: NotchHubPage;
   onSelectPage: (page: NotchHubPage) => void;
@@ -24,9 +26,11 @@ interface NotchTodoViewProps {
  * - Floating glass bottom pill dock
  */
 export function NotchTodoView({
+  activeColor,
   onActivity,
 }: NotchTodoViewProps) {
   const { locale, t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const { todos, completedCount, toggleTodo, addTodo, deleteTodo, clearAllTodos } =
     useNotchTodos();
   const [addingTask, setAddingTask] = useState(false);
@@ -137,7 +141,8 @@ export function NotchTodoView({
           <button
             type="submit"
             onPointerDown={(e) => e.stopPropagation()}
-            className="rounded-xl bg-cyan-400 px-3 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-cyan-300"
+            className="rounded-xl px-3 py-1 text-[11px] font-bold transition hover:opacity-90"
+            style={{ backgroundColor: activeTone.hex, color: activeTone.textColor }}
           >
             {t('common:actions.save')}
           </button>
@@ -180,10 +185,13 @@ export function NotchTodoView({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
-                      item.completed
-                        ? 'border-cyan-400 bg-cyan-400 text-slate-950 shadow-sm'
-                        : 'border-white/35 bg-transparent'
+                      item.completed ? 'border-transparent shadow-sm' : 'border-white/35 bg-transparent'
                     }`}
+                    style={
+                      item.completed
+                        ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                        : undefined
+                    }
                   >
                     {item.completed && <Check className="h-3 w-3 stroke-[3]" />}
                   </span>
@@ -198,7 +206,10 @@ export function NotchTodoView({
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {hasTime && (
-                    <span className="rounded-full bg-cyan-400/14 px-2 py-0.5 font-tabular text-[10px] font-semibold text-cyan-300">
+                    <span
+                      className="rounded-full px-2 py-0.5 font-tabular text-[10px] font-semibold"
+                      style={{ backgroundColor: activeTone.softBg, color: activeTone.hex }}
+                    >
                       {item.timeRange.split('-')[0]}
                     </span>
                   )}

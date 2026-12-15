@@ -37,6 +37,7 @@ export interface DynamicIslandConfig {
   overlay_window_open: boolean;
   material: GlassMaterialVariant;
   theme_id?: IslandThemeId;
+  quick_active_color?: string;
   monitor_index: number;
   anchor: IslandHorizontalAnchor;
   top_offset_px: number;

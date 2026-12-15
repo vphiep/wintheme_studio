@@ -6,11 +6,17 @@ import type { ScreenTimeReport } from '../../../types/liquidGlass';
 import { AppIcon } from './AppIcon';
 import { getWeekdayHeaders } from './calendarHelpers';
 import { formatDurationCompact, formatScreenTimeDayTitle } from './panelFormatters';
+import { getQuickActiveTone, hexWithAlpha } from './quickColor';
 
-const LAVENDER = '#C4B5FD';
-
-export function ScreenTimePanel({ onActivity }: { onActivity: () => void }) {
+export function ScreenTimePanel({
+  activeColor,
+  onActivity,
+}: {
+  activeColor?: string;
+  onActivity: () => void;
+}) {
   const { locale, t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [range, setRange] = useState<'today' | 'week'>('today');
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   const [report, setReport] = useState<ScreenTimeReport>(() => ({
@@ -183,8 +189,8 @@ export function ScreenTimePanel({ onActivity }: { onActivity: () => void }) {
                         fg === 0
                           ? 'rgba(255,255,255,0.14)'
                           : isHighlighted
-                            ? LAVENDER
-                            : 'rgba(196,181,253,0.42)',
+                            ? activeTone.hex
+                            : hexWithAlpha(activeTone.hex, 0.42),
                     }}
                   />
                 </div>
@@ -246,7 +252,7 @@ export function ScreenTimePanel({ onActivity }: { onActivity: () => void }) {
                           className="h-full rounded-full transition-all duration-300"
                           style={{
                             width: `${barPct}%`,
-                            backgroundColor: LAVENDER,
+                            backgroundColor: activeTone.hex,
                           }}
                         />
                       </div>

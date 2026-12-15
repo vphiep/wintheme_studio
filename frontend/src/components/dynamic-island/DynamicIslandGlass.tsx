@@ -426,8 +426,6 @@ export function DynamicIslandGlass({
   const fillPathRef = useRef<SVGPathElement | null>(null);
   const edgePathRef = useRef<SVGPathElement | null>(null);
   const topEdgePathRef = useRef<SVGPathElement | null>(null);
-  const shadowPathRef = useRef<SVGPathElement | null>(null);
-  const shadowSvgRef = useRef<SVGSVGElement | null>(null);
   const bodySvgRef = useRef<SVGSVGElement | null>(null);
   const opticsSvgRef = useRef<SVGSVGElement | null>(null);
   const tintUseRef = useRef<SVGUseElement | null>(null);
@@ -629,14 +627,14 @@ export function DynamicIslandGlass({
       if (maskP >= 0 && maskP < 0.999) {
         const edgePct = maskP * 114 - 4;
         const mask = `linear-gradient(108deg, rgba(0,0,0,1) ${(edgePct - 14).toFixed(1)}%, rgba(0,0,0,0.45) ${(edgePct - 2).toFixed(1)}%, transparent ${(edgePct + 6).toFixed(1)}%)`;
-        for (const layer of [baseBackdropRef.current, backdropMeshRef.current, bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+        for (const layer of [baseBackdropRef.current, backdropMeshRef.current, bodySvgRef.current, interiorRef.current, opticsSvgRef.current]) {
           if (!layer) continue;
           layer.style.maskImage = mask;
           layer.style.setProperty('-webkit-mask-image', mask);
         }
       } else {
         // clipEl's own mask is the backdrop shape mask, owned by syncGeometryToDom.
-        for (const layer of [baseBackdropRef.current, backdropMeshRef.current, bodySvgRef.current, interiorRef.current, opticsSvgRef.current, shadowSvgRef.current]) {
+        for (const layer of [baseBackdropRef.current, backdropMeshRef.current, bodySvgRef.current, interiorRef.current, opticsSvgRef.current]) {
           if (!layer) continue;
           layer.style.maskImage = '';
           layer.style.removeProperty('-webkit-mask-image');
@@ -649,10 +647,6 @@ export function DynamicIslandGlass({
     if (edgeGroupRef.current) edgeGroupRef.current.style.opacity = edgeP >= 0.999 ? '' : edgeP.toFixed(3);
     if (specUseRef.current) specUseRef.current.style.opacity = specP >= 0.999 ? '' : specP.toFixed(3);
     if (sheenUseRef.current) sheenUseRef.current.style.opacity = specP >= 0.999 ? '' : specP.toFixed(3);
-    if (shadowSvgRef.current) {
-      const sh = mode === 'light_sweep' && maskP >= 0 ? Math.min(1, maskP * 1.4) : m * m;
-      shadowSvgRef.current.style.opacity = sh >= 0.999 ? '' : sh.toFixed(3);
-    }
     if (interiorRef.current) interiorRef.current.style.opacity = m >= 0.999 ? '' : m.toFixed(3);
     displaceRef.current?.setAttribute('scale', (refractionScaleRef.current * refractP).toFixed(4));
   };
@@ -875,7 +869,6 @@ export function DynamicIslandGlass({
     for (const svg of svgRefs.current) svg.setAttribute('viewBox', vb);
     fillPathRef.current?.setAttribute('d', fillPath);
     edgePathRef.current?.setAttribute('d', edgePath);
-    shadowPathRef.current?.setAttribute('d', fillPath);
     if (topEdgePathRef.current) {
       topEdgePathRef.current.setAttribute('d', topEdgePath);
       topEdgePathRef.current.style.opacity = topEdgeOpacity.toFixed(3);
@@ -1377,32 +1370,6 @@ export function DynamicIslandGlass({
       }}
       className="relative select-none"
     >
-      {/* LAYER 0 — Outer depth shadow: static blurred copy of the SAME silhouette path. A CSS
-          drop-shadow on the container would re-render the WebGL subtree offscreen per frame. */}
-      <svg
-        ref={(el) => {
-          registerSvg(el);
-          shadowSvgRef.current = el;
-        }}
-        aria-hidden
-        viewBox={vb0}
-        preserveAspectRatio="none"
-        className={`${svgLayer} overflow-visible`}
-        style={{
-          transform: `translate(${optics.outerShadow.dx}px, ${optics.outerShadow.dy}px)`,
-          filter: `blur(${optics.outerShadow.blur}px)`,
-          transition: 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-      >
-        <path
-          ref={shadowPathRef}
-          d={initialPaths.fillPath}
-          fill={optics.outerShadow.color}
-          fillOpacity={optics.outerShadow.alpha}
-          style={{ transition: 'fill-opacity 320ms ease' }}
-        />
-      </svg>
-
       {/* Unified continuous Liquid Glass surface — body and both curved ends are ONE element */}
       <div
         ref={clipContainerRef}

@@ -245,7 +245,12 @@ export function IslandFeaturePreview({
   const [localLightingPatch, setLocalLightingPatch] = useState<Partial<LightingStudioConfig>>({});
   // Pinning inside the preview stays local (never written to the real island config).
   const [localPin, setLocalPin] = useState<IslandPinnedMediaSettings | null>(null);
+  const [localQuickColor, setLocalQuickColor] = useState<string | null>(null);
   const previewTimer = useMemo(() => (multiActivity ? sampleTimer(Date.now()) : null), [multiActivity]);
+
+  useEffect(() => {
+    setLocalQuickColor(null);
+  }, [state.config.quick_active_color]);
 
   useEffect(() => {
     if (mode !== undefined) {
@@ -276,8 +281,10 @@ export function IslandFeaturePreview({
         (configPatch?.pinned_media
           ? { ...(state.config.pinned_media ?? {}), ...configPatch.pinned_media }
           : state.config.pinned_media),
+      quick_active_color:
+        localQuickColor ?? configPatch?.quick_active_color ?? state.config.quick_active_color,
     }),
-    [state.config, configPatch, localPin]
+    [state.config, configPatch, localPin, localQuickColor]
   );
 
   const shouldUseSampleMedia =
@@ -408,6 +415,7 @@ export function IslandFeaturePreview({
           entranceReplay={entranceReplay}
           openQuickSettingsNonce={openQuickSettingsNonce}
           systemHudOverride={systemHudOverride}
+          onChangeQuickActiveColor={setLocalQuickColor}
           onModeChange={(nextMode) => setLocalMode(nextMode)}
           onMediaAction={(action) => {
             if (action === 'play') setSamplePlaying(true);

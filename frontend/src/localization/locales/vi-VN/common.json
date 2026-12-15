@@ -22,7 +22,12 @@
   },
   "sidebar": {
     "windowsBuild": "Windows Build {{build}}",
-    "safeScope": "Chỉ HKCU, không cần quyền admin"
+    "safeScope": "Chỉ HKCU, không cần quyền admin",
+    "open": "Mở thanh bên",
+    "close": "Thu gọn thanh bên",
+    "menu": "Menu",
+    "license": "Giấy phép {{license}}",
+    "versionLicense": "Phiên bản & Giấy phép"
   },
   "actions": {
     "back": "Quay lại",

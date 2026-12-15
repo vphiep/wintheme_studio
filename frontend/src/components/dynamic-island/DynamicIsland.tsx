@@ -223,6 +223,8 @@ interface DynamicIslandProps {
   onHoverChange?: (hovered: boolean) => void;
   /** Persist pinned-media changes; omitted = pinning unavailable on this surface. */
   onUpdatePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
+  /** Persist Quick Controls active highlight color changes. */
+  onChangeQuickActiveColor?: (color: string) => void;
   /** Smart Island compacted the island to stay clear of the foreground app's UI. */
   smartCompact?: boolean;
   /** Current Smart Island placement (`default` center, `compact`, `left`, or `right`). */
@@ -286,6 +288,7 @@ function DynamicIslandView({
   onTemporaryDismiss,
   onHoverChange,
   onUpdatePinnedMedia,
+  onChangeQuickActiveColor,
   smartCompact = false,
   smartPosition = 'default',
   onSmartRecenter,
@@ -1801,6 +1804,7 @@ function DynamicIslandView({
                 themeId={state.config.theme_id}
                 tone={overlayPillTone}
                 accentHex={accentHex}
+                quickActiveColor={state.config.quick_active_color}
                 isDesktopOverlay={isDesktopOverlay}
               />
             )}
@@ -2040,6 +2044,7 @@ function DynamicIslandView({
                     }}
                     onToggleMic={handleToggleMic}
                     onToggleThemeMode={onToggleThemeMode}
+                    onChangeQuickActiveColor={onChangeQuickActiveColor}
                     onSelectSession={handleSelectSession}
                     onToggleQuickSettings={() => {
                       const nextOpen = !quickSettingsOpen;

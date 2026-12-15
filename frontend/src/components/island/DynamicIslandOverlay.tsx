@@ -167,6 +167,17 @@ export function DynamicIslandOverlay() {
     },
     [commitIslandState]
   );
+
+  const handleChangeQuickActiveColor = useCallback(
+    (color: string) => {
+      const cfg = islandStateRef.current?.config;
+      if (!cfg) return;
+      void tauriClient
+        .updateIslandConfig({ ...cfg, quick_active_color: color })
+        .then(commitIslandState);
+    },
+    [commitIslandState]
+  );
   const exitGenerationRef = useRef<Map<number, number>>(new Map());
   const committedBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const targetBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -617,6 +628,7 @@ export function DynamicIslandOverlay() {
                 onTemporaryDismiss={handleTemporaryDismiss}
                 onHoverChange={handleHoverChange}
                 onUpdatePinnedMedia={handleUpdatePinnedMedia}
+                onChangeQuickActiveColor={handleChangeQuickActiveColor}
                 smartCompact={smartPosition === 'compact'}
                 smartPosition={smartPosition}
                 onSmartRecenter={

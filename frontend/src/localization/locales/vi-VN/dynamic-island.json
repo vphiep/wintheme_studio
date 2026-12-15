@@ -184,7 +184,17 @@
     "taskDoneToday": "Hoàn thành hôm nay",
     "addTask": "Thêm việc",
     "editTask": "Sửa",
-    "taskPlaceholder": "Nhập tên công việc..."
+    "taskPlaceholder": "Nhập tên công việc...",
+    "systemPulse": "Hệ thống",
+    "activityHub": "Hoạt động",
+    "unreadCount": "{{count}} mới",
+    "noNewNotifications": "Không có thông báo mới",
+    "emptyClipboard": "Bộ nhớ tạm trống",
+    "copiedFeedback": "Đã chép!",
+    "focusTimer": "Focus {{mins}}p",
+    "allTasksDone": "Đã xong hết việc",
+    "emptyTasks": "Chưa có việc nào",
+    "offline": "Ngoại tuyến"
   },
   "utilities": {
     "title": "Tiện ích",

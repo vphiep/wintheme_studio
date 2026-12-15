@@ -5,9 +5,9 @@ import { tauriClient } from '../../../services/tauriClient';
 import type { SystemMonitorSnapshot, SystemTelemetry } from '../../../types/liquidGlass';
 import { AppIcon } from './AppIcon';
 import { filterAndSortProcesses, formatThroughputBps } from './panelFormatters';
+import { getQuickActiveTone, hexWithAlpha } from './quickColor';
 
 const HISTORY_LEN = 28;
-const LAVENDER = '#C4B5FD';
 
 interface SparkCardProps {
   label: string;
@@ -89,12 +89,15 @@ function pushSample(arr: number[], next: number): number[] {
 
 export function SystemMonitorPanel({
   initialTelemetry,
+  activeColor,
   onActivity,
 }: {
   initialTelemetry: SystemTelemetry;
+  activeColor?: string;
   onActivity: () => void;
 }) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const [snapshot, setSnapshot] = useState<SystemMonitorSnapshot>(() => ({
     cpu_percent: initialTelemetry.cpu_usage_percent,
     ram_percent: initialTelemetry.memory_usage_percent,
@@ -191,14 +194,14 @@ export function SystemMonitorPanel({
         <SparklineStatCard
           label="CPU"
           valueText={`${Math.round(snapshot.cpu_percent)}%`}
-          color="#A78BFA"
+          color={activeTone.hex}
           samples={history.cpu}
           maxVal={100}
         />
         <SparklineStatCard
           label="RAM"
           valueText={`${Math.round(snapshot.ram_percent)}%`}
-          color={LAVENDER}
+          color={hexWithAlpha(activeTone.hex, 0.72)}
           samples={history.ram}
           maxVal={100}
         />
@@ -227,7 +230,7 @@ export function SystemMonitorPanel({
 
       {/* Search + CPU/Memory Sort + Task Manager button */}
       <div className="flex shrink-0 items-center justify-between gap-2">
-        <div className="flex w-[184px] items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.08] px-2.5 py-1 focus-within:border-violet-300/40">
+        <div className="flex w-[184px] items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.08] px-2.5 py-1 focus-within:border-white/30">
           <Search className="h-3 w-3 shrink-0 text-white/45" />
           <input
             type="text"
@@ -261,10 +264,13 @@ export function SystemMonitorPanel({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
-                sortBy === 'cpu'
-                  ? 'bg-violet-300/35 text-white'
-                  : 'text-white/55 hover:text-white'
+                sortBy === 'cpu' ? '' : 'text-white/55 hover:text-white'
               }`}
+              style={
+                sortBy === 'cpu'
+                  ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                  : undefined
+              }
             >
               CPU
             </button>
@@ -277,10 +283,13 @@ export function SystemMonitorPanel({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
-                sortBy === 'memory'
-                  ? 'bg-violet-300/35 text-white'
-                  : 'text-white/55 hover:text-white'
+                sortBy === 'memory' ? '' : 'text-white/55 hover:text-white'
               }`}
+              style={
+                sortBy === 'memory'
+                  ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                  : undefined
+              }
             >
               {t('dynamic-island:systemMonitor.memory')}
             </button>

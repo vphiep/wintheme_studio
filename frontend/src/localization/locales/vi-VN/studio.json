@@ -64,6 +64,9 @@
     "geometryDesc": "Tinh chỉnh kích thước lúc nghỉ, khung Hub mở rộng và bán kính bo góc.",
     "darkThemeVisualizerTitle": "Visualizer 3D trên Nền Tối",
     "darkThemeVisualizerDesc": "Theme tối tự động tinh chỉnh bảng màu Visualizer để giữ tương phản sắc nét, không bị loè đa sắc. Bạn có thể tắt Visualizer 3D để giải phóng hoàn toàn GPU/RAM WebGL.",
+    "quickActiveColor": "Màu trạng thái bật (Quick Controls)",
+    "quickActiveColorDesc": "Màu nhấn cho các nút đang bật, thanh trượt âm lượng và độ sáng trong bảng Quick.",
+    "quickActiveColorCustom": "Tùy chọn",
     "advancedTitle": "Cài đặt nâng cao",
     "advancedDesc": "Tinh chỉnh quang học Liquid Glass, kích thước khung Island, bo góc và hoạt ảnh xuất hiện."
   },
@@ -129,6 +132,15 @@
   },
   "preferences": {
     "environmentTitle": "Môi trường Ứng dụng",
-    "overlayState": "Trạng thái Overlay Desktop"
+    "overlayState": "Trạng thái Overlay Desktop",
+    "aboutTitle": "Phiên bản & Giấy phép",
+    "aboutDesc": "Thông tin phiên bản phát hành và giấy phép mã nguồn mở của ứng dụng.",
+    "appVersionLabel": "WinTheme Studio",
+    "appVersionDesc": "Bộ tùy biến giao diện desktop & Dynamic Island runtime",
+    "licenseLabel": "Giấy phép Phần mềm",
+    "licenseDesc": "Phát hành theo giấy phép mã nguồn mở MIT License.",
+    "licenseBadge": "Giấy phép {{license}}",
+    "viewLicense": "Xem giấy phép",
+    "hideLicense": "Ẩn giấy phép"
   }
 }

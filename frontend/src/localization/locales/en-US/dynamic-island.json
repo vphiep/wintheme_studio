@@ -184,7 +184,17 @@
     "taskDoneToday": "Task Done Today",
     "addTask": "Add Task",
     "editTask": "Edit Task",
-    "taskPlaceholder": "New task title..."
+    "taskPlaceholder": "New task title...",
+    "systemPulse": "System",
+    "activityHub": "Activity",
+    "unreadCount": "{{count}} new",
+    "noNewNotifications": "No unread alerts",
+    "emptyClipboard": "Clipboard empty",
+    "copiedFeedback": "Copied!",
+    "focusTimer": "Focus {{mins}}m",
+    "allTasksDone": "All tasks done",
+    "emptyTasks": "No tasks yet",
+    "offline": "Offline"
   },
   "utilities": {
     "title": "Utilities",

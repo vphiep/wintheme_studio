@@ -52,7 +52,7 @@ export function SideHudPill({
     highlightIntensity: 0.72,
     reflectionIntensity: 0.56,
     borderOpacity: 0.42,
-    shadowIntensity: 0.45,
+    shadowIntensity: 0,
   });
 
   const clamped = Math.max(0, Math.min(100, Math.round(value)));

@@ -12,6 +12,11 @@ use crate::AppState;
 #[tauri::command]
 pub async fn get_system_diagnostics() -> AppResult<SystemDiagnostics> {
     Ok(SystemDiagnostics {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        app_license: option_env!("CARGO_PKG_LICENSE")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("MIT")
+            .to_string(),
         windows: Win32Platform::probe_windows_version(),
     })
 }

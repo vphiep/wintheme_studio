@@ -1,23 +1,16 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Minus, Square, X } from 'lucide-react';
+import { Minus, PanelLeftClose, PanelLeftOpen, Square, X } from 'lucide-react';
 import { useI18n } from '../localization';
 import { isTauriRuntime } from '../services/tauriClient';
 import { useAppStore } from '../stores/useAppStore';
-import type { NavSection } from '../types/settings';
 
-const NAV_ITEMS: Array<{ id: NavSection; labelKey: string }> = [
-  { id: 'home', labelKey: 'common:nav.home' },
-  { id: 'appearance', labelKey: 'common:nav.appearance' },
-  { id: 'lighting', labelKey: 'common:nav.lighting' },
-  { id: 'media', labelKey: 'common:nav.media' },
-  { id: 'behavior', labelKey: 'common:nav.behavior' },
-  { id: 'preferences', labelKey: 'common:nav.preferences' },
-];
+interface TitleBarProps {
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+}
 
-export function TitleBar() {
+export function TitleBar({ sidebarOpen, onToggleSidebar }: TitleBarProps) {
   const { t } = useI18n();
-  const activeNav = useAppStore((s) => s.activeNav);
-  const setActiveNav = useAppStore((s) => s.setActiveNav);
   const islandState = useAppStore((s) => s.islandState);
   const updateIslandConfig = useAppStore((s) => s.updateIslandConfig);
 
@@ -49,46 +42,40 @@ export function TitleBar() {
       data-tauri-drag-region
       className="flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-1)] px-3.5"
     >
-      {/* Left: Monochrome Studio Wordmark */}
-      <div className="flex shrink-0 items-center gap-2.5" data-tauri-drag-region>
-        <div
-          data-tauri-drag-region
-          className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--surface-2)]"
+      {/* Left: Sidebar Toggle + Monochrome Studio Wordmark */}
+      <div className="flex shrink-0 items-center gap-2.5">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label={sidebarOpen ? t('common:sidebar.close') : t('common:sidebar.open')}
+          title={sidebarOpen ? t('common:sidebar.close') : t('common:sidebar.open')}
+          className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:bg-[var(--hover-bg)] hover:text-white"
         >
-          <span className="h-1.5 w-3.5 rounded-full bg-white" />
+          {sidebarOpen ? (
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          ) : (
+            <PanelLeftOpen className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        <div className="flex items-center gap-2" data-tauri-drag-region>
+          <div
+            data-tauri-drag-region
+            className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--border-default)] bg-[var(--surface-2)]"
+          >
+            <span className="h-1.5 w-3.5 rounded-full bg-white" />
+          </div>
+          <span
+            data-tauri-drag-region
+            className="text-xs font-semibold tracking-tight text-[var(--text-primary)]"
+          >
+            {t('common:appName')}
+          </span>
         </div>
-        <span
-          data-tauri-drag-region
-          className="text-xs font-semibold tracking-tight text-[var(--text-primary)]"
-        >
-          {t('common:appName')}
-        </span>
       </div>
 
-      {/* Center: Compact Horizontal Segmented Navigation */}
-      <nav
-        aria-label="Primary navigation"
-        className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-0.5 [scrollbar-width:none]"
-      >
-        {NAV_ITEMS.map((item) => {
-          const active = activeNav === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveNav(item.id)}
-              aria-current={active ? 'page' : undefined}
-              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-[11.5px] font-medium transition ${
-                active
-                  ? 'bg-[var(--active-bg)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--hover-bg)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {t(item.labelKey)}
-            </button>
-          );
-        })}
-      </nav>
+      {/* Center: Window drag area */}
+      <div data-tauri-drag-region className="h-full min-w-0 flex-1" />
 
       {/* Right: Island Runtime Pill & Window Controls */}
       <div className="flex shrink-0 items-center gap-2.5">

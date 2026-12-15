@@ -22,7 +22,12 @@
   },
   "sidebar": {
     "windowsBuild": "Windows Build {{build}}",
-    "safeScope": "HKCU-only, no admin rights"
+    "safeScope": "HKCU-only, no admin rights",
+    "open": "Open sidebar",
+    "close": "Collapse sidebar",
+    "menu": "Menu",
+    "license": "{{license}} License",
+    "versionLicense": "Version & License"
   },
   "actions": {
     "back": "Back",

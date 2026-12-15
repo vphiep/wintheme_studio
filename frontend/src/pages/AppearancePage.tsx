@@ -25,6 +25,12 @@ import { IslandThemePicker } from '../components/dynamic-island/IslandThemePicke
 import { getIslandTheme, isDarkMatteTheme } from '../components/dynamic-island/islandThemes';
 import { IslandGlassMaterialPanel } from '../components/dynamic-island/IslandGlassMaterialPanel';
 import { EntranceAnimationPanel } from '../components/dynamic-island/EntranceAnimationPanel';
+import {
+  DEFAULT_QUICK_ACTIVE_COLOR,
+  QUICK_ACTIVE_COLOR_PRESETS,
+  getQuickActiveTone,
+  normalizeQuickActiveColor,
+} from '../components/dynamic-island/notch/quickColor';
 
 const APPEARANCE_MODES: IslandAppearanceMode[] = ['notch', 'dynamic_island', 'adaptive'];
 const MATERIAL_VARIANTS: Array<{ value: GlassMaterialVariant; label: string }> = [
@@ -260,6 +266,87 @@ export function AppearancePage() {
                     </option>
                   ))}
                 </StudioSelect>
+              </div>
+            }
+          />
+
+          <StudioRow
+            label={t('studio:appearance.quickActiveColor')}
+            description={t('studio:appearance.quickActiveColorDesc')}
+            control={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <div className="flex items-center gap-1.5">
+                  {QUICK_ACTIVE_COLOR_PRESETS.map((preset) => {
+                    const currentColor = normalizeQuickActiveColor(cfg.quick_active_color);
+                    const selected = currentColor === preset.hex;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          void updateIslandConfig({
+                            ...cfg,
+                            quick_active_color: preset.hex,
+                          })
+                        }
+                        title={preset.hex}
+                        aria-label={`${t('studio:appearance.quickActiveColor')} ${preset.hex}`}
+                        aria-pressed={selected}
+                        className={`h-5 w-5 rounded-full border transition ${
+                          selected
+                            ? 'scale-110 border-white ring-2 ring-white/35'
+                            : 'border-white/25 hover:scale-105 hover:border-white/60'
+                        }`}
+                        style={{ backgroundColor: preset.hex }}
+                      />
+                    );
+                  })}
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)] px-2 py-1">
+                  <input
+                    type="color"
+                    value={normalizeQuickActiveColor(cfg.quick_active_color)}
+                    onChange={(e) =>
+                      void updateIslandConfig({
+                        ...cfg,
+                        quick_active_color: normalizeQuickActiveColor(e.target.value),
+                      })
+                    }
+                    aria-label={t('studio:appearance.quickActiveColorCustom')}
+                    className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                    {normalizeQuickActiveColor(cfg.quick_active_color)}
+                  </span>
+                </label>
+
+                <span
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold"
+                  style={{
+                    backgroundColor: getQuickActiveTone(cfg.quick_active_color).hex,
+                    color: getQuickActiveTone(cfg.quick_active_color).textColor,
+                  }}
+                >
+                  ON
+                </span>
+
+                {normalizeQuickActiveColor(cfg.quick_active_color) !==
+                  DEFAULT_QUICK_ACTIVE_COLOR && (
+                  <StudioButton
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void updateIslandConfig({
+                        ...cfg,
+                        quick_active_color: DEFAULT_QUICK_ACTIVE_COLOR,
+                      })
+                    }
+                    title={t('common:actions.reset')}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </StudioButton>
+                )}
               </div>
             }
           />

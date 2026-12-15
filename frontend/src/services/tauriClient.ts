@@ -98,6 +98,7 @@ let previewWorkspace: LiquidGlassWorkspace = {
     overlay_window_open: false,
     material: 'dark',
     theme_id: 'liquid-glass',
+    quick_active_color: '#C4B5FD',
     monitor_index: 0,
     anchor: 'center',
     top_offset_px: 12,
@@ -282,6 +283,8 @@ export const tauriClient = {
 
   getSystemDiagnostics: () =>
     call<SystemDiagnostics>('get_system_diagnostics', undefined, () => ({
+      app_version: '0.2.0',
+      app_license: 'MIT',
       windows: {
         os_name: 'Windows 11',
         display_version: '24H2',

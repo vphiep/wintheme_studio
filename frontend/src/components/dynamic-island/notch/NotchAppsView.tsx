@@ -33,6 +33,7 @@ import type {
 import { AppIcon } from './AppIcon';
 import { collectTargetsMissingIcons } from './appIconDisplay';
 import type { NotchHubPage } from './NotchIconNavBar';
+import { getQuickActiveTone } from './quickColor';
 import {
   groupSearchResults,
   isFreshSearchResponse,
@@ -65,6 +66,7 @@ const ICON_MAP: Record<PinnedAppIconKey, typeof AppWindow> = {
 
 interface NotchAppsViewProps {
   accentHex: string;
+  activeColor?: string;
   activePage: NotchHubPage;
   onSelectPage: (page: NotchHubPage) => void;
   onOpenQuickSettings?: () => void;
@@ -78,9 +80,11 @@ interface NotchAppsViewProps {
  * enter a custom `.exe` / `.lnk` / `ms-settings:` shortcut, or drag-drop `.exe`/`.lnk`.
  */
 export function NotchAppsView({
+  activeColor,
   onActivity,
 }: NotchAppsViewProps) {
   const { t } = useI18n();
+  const activeTone = getQuickActiveTone(activeColor);
   const { apps, pinApp, unpinApp, resetApps, updateAppIcons } = usePinnedApps();
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState('');
@@ -262,7 +266,14 @@ export function NotchAppsView({
             {adding ? t('dynamic-island:apps.addApp') : t('dynamic-island:apps.title')}
           </span>
           {!adding && (
-            <span className="rounded-full bg-white/10 px-1.5 py-0.5 font-tabular text-[10px] opacity-70">
+            <span
+              className="rounded-full px-1.5 py-0.5 font-tabular text-[10px] font-semibold"
+              style={
+                apps.length > 0
+                  ? { backgroundColor: activeTone.softBg, color: activeTone.hex }
+                  : { backgroundColor: 'rgba(255,255,255,0.10)', color: 'rgba(255,255,255,0.70)' }
+              }
+            >
               {apps.length}
             </span>
           )}
@@ -365,9 +376,18 @@ export function NotchAppsView({
               title={t('dynamic-island:apps.indexFolders')}
               className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition ${
                 showIndexSettings
-                  ? 'border-sky-400/50 bg-sky-400/20 text-sky-300'
+                  ? ''
                   : 'border-white/12 bg-white/8 opacity-75 hover:bg-white/15 hover:opacity-100'
               }`}
+              style={
+                showIndexSettings
+                  ? {
+                      borderColor: activeTone.softBorder,
+                      backgroundColor: activeTone.softBg,
+                      color: activeTone.hex,
+                    }
+                  : undefined
+              }
             >
               <FolderCog className="h-3.5 w-3.5" />
             </button>
@@ -394,9 +414,14 @@ export function NotchAppsView({
                   }}
                   className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-medium transition ${
                     filterCategory === cat
-                      ? 'bg-white/20 text-white'
+                      ? ''
                       : 'bg-white/5 text-white/60 hover:bg-white/12 hover:text-white/90'
                   }`}
+                  style={
+                    filterCategory === cat
+                      ? { backgroundColor: activeTone.hex, color: activeTone.textColor }
+                      : undefined
+                  }
                 >
                   {label}
                 </button>
@@ -441,7 +466,8 @@ export function NotchAppsView({
                 <button
                   type="button"
                   onClick={handleAddRoot}
-                  className="rounded-lg bg-sky-500/25 px-2.5 py-1 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/35"
+                  className="rounded-lg px-2.5 py-1 text-[10.5px] font-medium transition hover:opacity-90"
+                  style={{ backgroundColor: activeTone.softBg, color: activeTone.hex }}
                 >
                   {t('dynamic-island:apps.addFolder')}
                 </button>
@@ -499,7 +525,8 @@ export function NotchAppsView({
                     pinApp(trimmedQuery, cleanAppLabelFromPath(trimmedQuery));
                     setQuery('');
                   }}
-                  className="flex items-center justify-between rounded-xl border border-sky-400/40 bg-sky-400/15 px-3 py-1.5 text-left text-[11px] font-medium transition hover:bg-sky-400/25"
+                  className="flex items-center justify-between rounded-xl border px-3 py-1.5 text-left text-[11px] font-medium transition hover:opacity-90"
+                  style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
                 >
                   <span className="truncate">
                     {t('dynamic-island:apps.addCustom', { target: cleanAppLabelFromPath(trimmedQuery) })}
@@ -578,11 +605,10 @@ export function NotchAppsView({
                                 title={item.description ?? item.subtitle ?? item.title}
                                 role="button"
                                 tabIndex={0}
-                                className={`flex w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11px] transition ${
-                                  isSelected
-                                    ? 'border-white/30 bg-white/18'
-                                    : 'border-white/10 bg-white/[0.07] hover:bg-white/14'
+                                className={`flex w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
+                                  isSelected ? '' : 'bg-white/[0.05] hover:bg-white/[0.11]'
                                 }`}
+                                style={isSelected ? { backgroundColor: activeTone.softBg } : undefined}
                               >
                                 <span className="flex min-w-0 flex-1 items-center gap-2">
                                   {isApp ? (
@@ -675,7 +701,7 @@ export function NotchAppsView({
           ) : (
             <div
               data-quick-apps-grid
-              className="grid max-h-[148px] w-full min-w-0 grid-cols-5 gap-2 overflow-y-auto px-2 py-2"
+              className="grid max-h-[156px] w-full min-w-0 grid-cols-5 gap-1.5 overflow-y-auto px-1.5 py-1 [scrollbar-width:none]"
             >
               {apps.map((app) => {
                 const Icon = ICON_MAP[app.iconKey] ?? AppWindow;
@@ -687,28 +713,29 @@ export function NotchAppsView({
                       onClick={() => handleLaunch(app)}
                       onPointerDown={(e) => e.stopPropagation()}
                       title={`${app.label} (${app.target})`}
-                      className="flex w-full flex-col items-center gap-1 rounded-2xl border border-white/10 bg-white/[0.06] px-1.5 py-2 transition hover:border-white/25 hover:bg-white/[0.14] active:scale-95"
+                      className="flex w-full flex-col items-center gap-1.5 rounded-2xl px-1.5 py-2 transition-all duration-150 hover:bg-white/[0.09] active:scale-95"
+                      style={justLaunched ? { backgroundColor: activeTone.softBg } : undefined}
                     >
                       <span
-                        className="flex h-8 w-8 items-center justify-center rounded-xl shadow-sm ring-1 ring-white/20 transition group-hover:scale-105"
+                        className="flex h-10 w-10 items-center justify-center rounded-[12px] transition-transform duration-150 group-hover:-translate-y-0.5 group-hover:scale-105"
                         style={{
-                          background: `linear-gradient(145deg, ${app.accent}44, ${app.accent}18)`,
-                          color: justLaunched ? '#4ADE80' : app.accent,
+                          background: `linear-gradient(155deg, ${app.accent}2e, ${app.accent}0f)`,
+                          color: justLaunched ? activeTone.hex : app.accent,
                         }}
                       >
                         {justLaunched ? (
-                          <Check className="h-4 w-4" />
+                          <Check className="h-[18px] w-[18px]" />
                         ) : (
                           <AppIcon
                             name={app.label}
                             iconUri={app.iconUri}
-                            size={20}
+                            size={24}
                             className="rounded-md"
-                            fallback={<Icon className="h-4 w-4" />}
+                            fallback={<Icon className="h-[18px] w-[18px]" />}
                           />
                         )}
                       </span>
-                      <span className="w-full truncate text-center text-[10px] font-medium opacity-90">
+                      <span className="w-full truncate text-center text-[10px] font-medium tracking-tight text-white/80 transition group-hover:text-white">
                         {app.label}
                       </span>
                     </button>
@@ -722,7 +749,7 @@ export function NotchAppsView({
                       onPointerDown={(e) => e.stopPropagation()}
                       aria-label={t('dynamic-island:apps.unpin')}
                       title={t('dynamic-island:apps.unpin')}
-                      className="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-slate-900/90 text-white/80 ring-1 ring-white/25 transition hover:bg-rose-500 hover:text-white group-hover:flex"
+                      className="absolute right-1 top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white/75 backdrop-blur-sm transition hover:bg-rose-500 hover:text-white group-hover:flex"
                     >
                       <X className="h-2.5 w-2.5" />
                     </button>

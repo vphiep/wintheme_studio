@@ -378,6 +378,7 @@ export function IslandInteractionPanel({
             themeId={config.theme_id}
             tone="dark"
             accentHex="#38BDF8"
+            quickActiveColor={config.quick_active_color}
             placement="preview"
           />
         </div>

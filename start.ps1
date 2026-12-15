@@ -16,7 +16,9 @@
     3. Stops a running release exe of this repo, then
        `cargo build --release --features tauri/custom-protocol`: the frontend is embedded in the exe,
        which needs no dev server (the same build `cargo tauri build` makes, without the installer).
-    4. Runs src-tauri\target\release\wintheme-studio.exe (unless -NoRun) and waits for it to exit.
+    4. Ensures Sparse MSIX Package Identity is packed, trusted, and registered to src-tauri\target\release
+       (for native Windows Notification Listener), unless -SkipIdentity is passed.
+    5. Runs src-tauri\target\release\wintheme-studio.exe (unless -NoRun) and waits for it to exit.
 
 .PARAMETER Release
   Build and run the standalone release exe instead of the debug setup.
@@ -30,9 +32,15 @@
 .PARAMETER KeepFrontend
   Debug only: leave the dev server running after the app exits.
 
+.PARAMETER RegisterIdentity
+  Also register Sparse MSIX Package Identity in debug mode. (Enabled automatically for -Release.)
+
+.PARAMETER SkipIdentity
+  Skip Sparse MSIX Package Identity registration even when -Release is used.
+
 .EXAMPLE
   .\start.ps1                    # debug: dev server + debug exe
-  .\start.ps1 -Release           # build the release exe and run it
+  .\start.ps1 -Release           # build, register Sparse MSIX identity, and run release exe
   .\start.ps1 -Release -NoRun    # only build the release exe
   .\start.ps1 -SkipBuild         # run the existing debug exe
 #>
@@ -41,7 +49,9 @@ param(
     [switch]$Release,
     [switch]$SkipBuild,
     [switch]$NoRun,
-    [switch]$KeepFrontend
+    [switch]$KeepFrontend,
+    [switch]$RegisterIdentity,
+    [switch]$SkipIdentity
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,6 +83,74 @@ function Stop-RunningExe {
         $running | Stop-Process -Force
         Start-Sleep -Milliseconds 800
     }
+}
+
+function Test-SparseIdentityNeedsPack {
+    param(
+        [Parameter(Mandatory)][string]$MsixPath,
+        [Parameter(Mandatory)][string]$ManifestTemplate,
+        [Parameter(Mandatory)][string]$CargoManifest
+    )
+
+    if (-not (Test-Path $MsixPath)) { return $true }
+
+    $msixTime = (Get-Item $MsixPath).LastWriteTimeUtc
+    foreach ($dep in @($ManifestTemplate, $CargoManifest)) {
+        if ((Test-Path $dep) -and ((Get-Item $dep).LastWriteTimeUtc -gt $msixTime)) {
+            return $true
+        }
+    }
+
+    $sig = Get-AuthenticodeSignature -FilePath $MsixPath
+    if (-not $sig -or -not $sig.SignerCertificate) { return $true }
+    if ($sig.SignerCertificate.NotAfter -le (Get-Date).AddDays(1)) { return $true }
+
+    $expectedPublisher = if ($env:WINTHEME_MSIX_PUBLISHER) { $env:WINTHEME_MSIX_PUBLISHER.Trim() } else { 'CN=WinThemeStudioDev' }
+    if ($sig.SignerCertificate.Subject -ne $expectedPublisher) { return $true }
+
+    $tp = $sig.SignerCertificate.Thumbprint
+    $trusted = [bool](
+        (Get-ChildItem 'Cert:\LocalMachine\TrustedPeople' -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $tp }) -or
+        (Get-ChildItem 'Cert:\LocalMachine\Root' -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $tp })
+    )
+    return (-not $trusted -and $sig.Status -ne 'Valid')
+}
+
+function Ensure-SparsePackageIdentity {
+    param([Parameter(Mandatory)][string]$TargetExe)
+
+    if ([System.Environment]::OSVersion.Version.Build -lt 19041) {
+        Write-Warning 'Windows build duoi 19041: bo qua dang ky Sparse Package Identity (Native Notifications bi tat).'
+        return
+    }
+
+    $sparseScript = Join-Path $Root 'scripts\SparsePackage.ps1'
+    if (-not (Test-Path $sparseScript)) {
+        throw "Khong tim thay $sparseScript."
+    }
+
+    $packagingDir = Join-Path $TauriDir 'packaging'
+    $manifestTpl = Join-Path $packagingDir 'sparse-package\AppxManifest.xml'
+    $msixPath = Join-Path $packagingDir 'out\WinThemeStudio.Identity.msix'
+    $exeDir = Split-Path -Parent $TargetExe
+
+    $repacked = $false
+    if (Test-SparseIdentityNeedsPack -MsixPath $msixPath -ManifestTemplate $manifestTpl -CargoManifest $Manifest) {
+        Write-Step 'Tao dev cert & dong goi Sparse MSIX cho Windows Notification Listener...'
+        & $sparseScript -Action dev-cert -TrustDevCert
+        & $sparseScript -Action pack -SigningMode dev
+        $repacked = $true
+    }
+
+    $registerArgs = @{
+        Action           = 'register'
+        ExternalLocation = $exeDir
+        StopRunningApp   = $true
+    }
+    if ($repacked) {
+        $registerArgs['Repair'] = $true
+    }
+    & $sparseScript @registerArgs
 }
 
 foreach ($tool in 'pnpm', 'cargo') {
@@ -135,6 +213,11 @@ try {
     if ($NoRun) {
         Write-Step 'Xong (-NoRun: khong chay app).'
         return
+    }
+
+    if (($Release -or $RegisterIdentity) -and (-not $SkipIdentity)) {
+        Write-Step "Dang ky Windows Package Identity (Sparse MSIX) cho thu muc $BuildProfile..."
+        Ensure-SparsePackageIdentity -TargetExe $Exe
     }
 
     Write-Step "Chay WinTheme Studio ($BuildProfile, dong app de ket thuc script)..."

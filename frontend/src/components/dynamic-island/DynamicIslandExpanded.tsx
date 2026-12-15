@@ -49,6 +49,7 @@ import { NotificationCenterView } from './notch/NotificationCenterView';
 import { ShelfPanel } from './notch/ShelfPanel';
 import { PlaybackQueuePanel } from '../queue/PlaybackQueuePanel';
 import { MarqueeText } from './MarqueeText';
+import { getQuickActiveTone } from './notch/quickColor';
 
 export type HubTab =
   | 'media'
@@ -84,6 +85,7 @@ interface DynamicIslandExpandedProps {
   onToggleMute: () => void;
   onToggleMic: () => void;
   onToggleThemeMode?: () => void;
+  onChangeQuickActiveColor?: (color: string) => void;
   onSelectSession?: (sessionId: string | null) => void;
   onToggleQuickSettings?: () => void;
   onOpenLightingStudioInIsland?: () => void;
@@ -124,6 +126,7 @@ export function DynamicIslandExpanded({
   onToggleMute,
   onToggleMic,
   onToggleThemeMode,
+  onChangeQuickActiveColor,
   onSelectSession,
   onToggleQuickSettings,
   onOpenLightingStudioInIsland,
@@ -148,6 +151,7 @@ export function DynamicIslandExpanded({
   }, [hubTab, onActiveTabChange]);
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
   const aCfg = ambient.config;
+  const activeTone = getQuickActiveTone(state.config.quick_active_color);
 
   const handleSelectNotchPage = (page: NotchHubPage) => {
     onActivity();
@@ -219,7 +223,7 @@ export function DynamicIslandExpanded({
     );
     const timeLabel = notif?.timestamp ? formatTime(notif.timestamp) : '';
     const severityTone =
-      notif?.severity === 'warning' || notif?.severity === 'error' ? '#F59E0B' : '#A78BFA';
+      notif?.severity === 'warning' || notif?.severity === 'error' ? '#F59E0B' : activeTone.hex;
 
     const handleDismiss = () => {
       onActivity();
@@ -248,7 +252,10 @@ export function DynamicIslandExpanded({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/15">
+          <div
+            className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border"
+            style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
+          >
             <AppIcon
               name={notif?.app_name ?? t('dynamic-island:notifications.reminderMeta')}
               iconUri={notif?.icon_uri}
@@ -287,7 +294,8 @@ export function DynamicIslandExpanded({
             type="button"
             onClick={handleDismiss}
             onPointerDown={(e) => e.stopPropagation()}
-            className="whitespace-nowrap rounded-full bg-violet-300 px-3.5 py-1.5 text-[11px] font-semibold text-slate-950 shadow transition hover:bg-violet-200"
+            className="whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-semibold shadow transition hover:opacity-90"
+            style={{ backgroundColor: activeTone.hex, color: activeTone.textColor }}
           >
             {t('dynamic-island:notifications.done')}
           </button>
@@ -330,6 +338,7 @@ export function DynamicIslandExpanded({
     return (
       <NotchAppsView
         accentHex={accentHex}
+        activeColor={state.config.quick_active_color}
         activePage="apps"
         onSelectPage={handleSelectNotchPage}
         onOpenQuickSettings={onToggleQuickSettings}
@@ -348,6 +357,7 @@ export function DynamicIslandExpanded({
     return (
       <NotificationCenterView
         variant="island"
+        activeColor={state.config.quick_active_color}
         onActivity={onActivity}
         queuedNotifications={queued}
         onDismissQueued={(id) => onDismissNotification?.(id)}
@@ -356,15 +366,32 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'calendar') {
-    return <CalendarPanel accentHex={accentHex} onActivity={onActivity} />;
+    return (
+      <CalendarPanel
+        accentHex={accentHex}
+        activeColor={state.config.quick_active_color}
+        onActivity={onActivity}
+      />
+    );
   }
 
   if (hubTab === 'system') {
-    return <SystemMonitorPanel initialTelemetry={state.telemetry} onActivity={onActivity} />;
+    return (
+      <SystemMonitorPanel
+        initialTelemetry={state.telemetry}
+        activeColor={state.config.quick_active_color}
+        onActivity={onActivity}
+      />
+    );
   }
 
   if (hubTab === 'screen_time') {
-    return <ScreenTimePanel onActivity={onActivity} />;
+    return (
+      <ScreenTimePanel
+        activeColor={state.config.quick_active_color}
+        onActivity={onActivity}
+      />
+    );
   }
 
   if (hubTab === 'quick') {
@@ -375,6 +402,8 @@ export function DynamicIslandExpanded({
         localMic={localMic}
         localBrightness={localBrightness}
         darkMode={darkMode}
+        activeColor={state.config.quick_active_color}
+        onChangeActiveColor={onChangeQuickActiveColor}
         onVolumeChange={onVolumeChange}
         onBrightnessChange={onBrightnessChange}
         onToggleMute={onToggleMute}
@@ -401,6 +430,7 @@ export function DynamicIslandExpanded({
       <NotchClipboardView
         state={state}
         accentHex={accentHex}
+        activeColor={state.config.quick_active_color}
         activePage="clipboard"
         onSelectPage={handleSelectNotchPage}
         onOpenQuickSettings={onToggleQuickSettings}
@@ -432,6 +462,7 @@ export function DynamicIslandExpanded({
         state={state}
         clockText={clockText}
         accentHex={accentHex}
+        activeColor={state.config.quick_active_color}
         spectrum={spectrum}
         activePage="todolist"
         onSelectPage={handleSelectNotchPage}

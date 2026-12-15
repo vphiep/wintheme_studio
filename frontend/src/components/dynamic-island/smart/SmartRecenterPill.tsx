@@ -54,7 +54,7 @@ export function SmartRecenterPill({
     highlightIntensity: 0.78,
     reflectionIntensity: 0.6,
     borderOpacity: 0.48,
-    shadowIntensity: 0.44,
+    shadowIntensity: 0,
   });
 
   const label = t('dynamic-island:smart.recenter');
@@ -86,7 +86,7 @@ export function SmartRecenterPill({
         minWidth: height,
         color: themeOverride.style?.color ?? glass.textColor,
       }}
-      className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5 shadow-xl"
+      className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
       {glass.renderSpecularLayer && !themeOverride.isMatte && (
         <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />

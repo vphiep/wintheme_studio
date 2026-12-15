@@ -272,7 +272,7 @@ export function BehaviorPage() {
         title={t('dynamic-island:notificationCenter.title')}
         description={t('dynamic-island:notificationCenter.onboardingPromptDesc')}
       >
-        <NotificationCenterView variant="studio" />
+        <NotificationCenterView variant="studio" activeColor={cfg.quick_active_color} />
       </StudioSection>
 
       {/* Advanced Behavior Settings (Placement Map, Test Toast, Dismiss/Timer/Pin, Smart Island) */}

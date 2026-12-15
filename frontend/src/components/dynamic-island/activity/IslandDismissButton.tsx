@@ -85,7 +85,7 @@ export function IslandDismissButton({
     highlightIntensity: 0.78,
     reflectionIntensity: 0.6,
     borderOpacity: 0.46,
-    shadowIntensity: 0.4,
+    shadowIntensity: 0,
   });
 
   return (
