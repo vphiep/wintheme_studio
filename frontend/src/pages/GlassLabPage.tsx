@@ -1,7 +1,17 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { CheckCircle2, AlertTriangle, Sparkles, Sliders, Check } from 'lucide-react';
+import {
+  CheckCircle2,
+  AlertTriangle,
+  Sparkles,
+  Sliders,
+  Check,
+  RotateCcw,
+  Save,
+  Layers,
+  SplitSquareHorizontal,
+} from 'lucide-react';
 import { LiquidGlassLensRenderer } from '../design-system/liquid-glass/LiquidGlassLensRenderer.ts';
 import {
   LENS_MARGIN_PX,
@@ -11,19 +21,24 @@ import {
   lensVeilAmount,
   lensSpillStyle,
   resolveLensForeground,
-  resolveLensParams,
-  type GlassFamily,
   type LensParams,
 } from '../design-system/liquid-glass/liquidGlassLens.ts';
 import {
   LiquidGlassEngine,
+  useLiquidGlass,
+  GLASS_MATERIAL_FAMILIES,
+  MATERIAL_FAMILY_META,
+  MATERIAL_FAMILY_PRESETS,
+  createGlassMaterial,
   type GlassAppearanceMode,
+  type GlassMaterialFamily,
   type GlassMaterialPresetId,
-} from '../design-system/liquid-glass/LiquidGlassEngine.ts';
-import { useLiquidGlass } from '../design-system/liquid-glass';
+  type LiquidGlassThemeConfig,
+} from '../design-system/liquid-glass';
+import type { LiquidGlassMaterial } from '../design-system/liquid-glass/LiquidGlassMaterialModel.ts';
 import type { GlassMaterialCategory } from '../design-system/liquid-glass/foregroundContrast.ts';
-import { materialConfigFromSettings } from '../design-system/liquid-glass/LiquidGlassOptics.ts';
 import {
+  StudioBadge,
   StudioButton,
   StudioPageHeader,
   StudioSection,
@@ -34,40 +49,47 @@ import {
 import { isTauriRuntime } from '../services/tauriClient';
 
 /**
- * Glass Test Lab — the island's Liquid Glass engine (same renderer, same parameters, same
- * background-input path) drawn over chosen backgrounds, all material families side by side.
+ * Glass Test Lab — primary verification & tuning environment for the shared LiquidGlassEngine.
  *
- * One WebGL2 context draws every sample: each surface samples its own rectangle of one shared
- * background texture into its own viewport. "Desktop (live)" feeds it the real desktop behind
- * this window through the island's native capture (`capture_rect`); the synthetic scenes feed
- * it a canvas. Nothing is drawn at rest: only on a change, or while a background moves.
+ * All controls drive the actual `LiquidGlassEngine` (same optical model, WebGL2 shader, CSS
+ * fallback resolver, and adaptive foreground tokens used by Dynamic Island and migrated surfaces).
+ * Preview edits remain isolated from persisted global theme settings until explicitly applied.
  */
 
-type Scene = 'colorful' | 'light-ui' | 'dark-ui' | 'swatches' | 'contrast' | 'apps' | 'desktop';
+type Scene =
+  | 'colorful'
+  | 'bright-desktop'
+  | 'dark-desktop'
+  | 'text-heavy'
+  | 'contrast'
+  | 'apps'
+  | 'desktop';
+
+type ComparisonMode = 'families' | 'webgl-vs-fallback' | 'before-after' | 'single';
 
 const SCENES: Array<{ id: Scene; label: string }> = [
   { id: 'colorful', label: 'Colorful wallpaper' },
-  { id: 'light-ui', label: 'Light app UI' },
-  { id: 'dark-ui', label: 'Dark app UI' },
-  { id: 'swatches', label: 'Solid colors' },
-  { id: 'contrast', label: 'High contrast' },
-  { id: 'apps', label: 'Desktop vs applications (same material)' },
-  { id: 'desktop', label: 'Desktop behind this window (live)' },
+  { id: 'bright-desktop', label: 'Bright desktop' },
+  { id: 'dark-desktop', label: 'Dark desktop' },
+  { id: 'text-heavy', label: 'Text-heavy UI (code & article)' },
+  { id: 'contrast', label: 'High-contrast pattern' },
+  { id: 'apps', label: 'Application environments (same material)' },
+  { id: 'desktop', label: 'Live desktop behind this window' },
 ];
 
-const FAMILIES: GlassFamily[] = ['clear', 'regular', 'frosted'];
-const FAMILY_LABEL: Record<GlassFamily, string> = {
-  clear: 'Clear',
-  regular: 'Regular',
-  frosted: 'Frosted',
-};
+const COMPARISON_MODES: Array<{ id: ComparisonMode; label: string }> = [
+  { id: 'families', label: 'All 4 Families (Clear / Regular / Frosted / Tinted)' },
+  { id: 'webgl-vs-fallback', label: 'WebGL2 vs CSS Fallback' },
+  { id: 'before-after', label: 'Before (App Theme) vs After (Preview)' },
+  { id: 'single', label: 'Single Family Focus' },
+];
 
 const SCENE_BG_ESTIMATE: Record<Scene, { luminance: number; color: string }> = {
   colorful: { luminance: 0.42, color: '#5E5CE6' },
-  'light-ui': { luminance: 0.88, color: '#F1F4F8' },
-  'dark-ui': { luminance: 0.11, color: '#1A1D24' },
-  swatches: { luminance: 0.46, color: '#78718C' },
-  contrast: { luminance: 0.50, color: '#808080' },
+  'bright-desktop': { luminance: 0.88, color: '#E8F2FC' },
+  'dark-desktop': { luminance: 0.11, color: '#161B26' },
+  'text-heavy': { luminance: 0.84, color: '#F1F5F9' },
+  contrast: { luminance: 0.5, color: '#808080' },
   apps: { luminance: 0.5, color: '#808080' },
   desktop: { luminance: 0.35, color: '#3B4252' },
 };
@@ -117,34 +139,6 @@ const CONTRAST_SURFACE_CASES: ContrastLabSurfaceCase[] = [
     description: 'Deep obsidian smoked glass panel',
   },
   {
-    id: 'light-gray-glass',
-    label: 'Light Gray Glass',
-    category: 'surface',
-    defaultMaterial: 'regular',
-    preset: 'light',
-    appearance: 'light',
-    tint: '#D8DDE6',
-    opacityOverride: 0.46,
-    backgroundLuminance: 0.72,
-    backgroundColor: '#D8DDE6',
-    backdropCss: 'linear-gradient(135deg, #CBD5E1 0%, #E2E8F0 100%)',
-    description: 'Neutral neutral-light mid-bright glass',
-  },
-  {
-    id: 'dark-gray-glass',
-    label: 'Dark Gray Glass',
-    category: 'surface',
-    defaultMaterial: 'frosted',
-    preset: 'dark',
-    appearance: 'dark',
-    tint: '#2B313D',
-    opacityOverride: 0.56,
-    backgroundLuminance: 0.16,
-    backgroundColor: '#2B313D',
-    backdropCss: 'linear-gradient(135deg, #1E2430 0%, #334155 100%)',
-    description: 'Slate charcoal frosted glass',
-  },
-  {
     id: 'colorful-background',
     label: 'Colorful Background',
     category: 'wallpaper',
@@ -181,11 +175,11 @@ const CONTRAST_SURFACE_CASES: ContrastLabSurfaceCase[] = [
     backgroundLuminance: 0.09,
     backgroundColor: '#1E113A',
     backdropCss: 'linear-gradient(135deg, #090617 0%, #3B1674 60%, #1E1B4B 100%)',
-    description: 'Purple Glow midnight wallpaper',
+    description: 'Midnight nebula wallpaper',
   },
   {
     id: 'clear-material',
-    label: 'Clear Material',
+    label: 'Clear Glass',
     category: 'material',
     defaultMaterial: 'clear',
     preset: 'clear',
@@ -194,11 +188,11 @@ const CONTRAST_SURFACE_CASES: ContrastLabSurfaceCase[] = [
     backgroundLuminance: 0.64,
     backgroundColor: '#7DD3FC',
     backdropCss: 'linear-gradient(135deg, #38BDF8 0%, #FDE047 52%, #F472B6 100%)',
-    description: 'Low-fill clear optical glass over vivid scene',
+    description: 'High-transmission clear optical glass over vivid scene',
   },
   {
     id: 'regular-material',
-    label: 'Regular Material',
+    label: 'Regular Glass',
     category: 'material',
     defaultMaterial: 'regular',
     preset: 'regular',
@@ -211,55 +205,45 @@ const CONTRAST_SURFACE_CASES: ContrastLabSurfaceCase[] = [
   },
   {
     id: 'frosted-material',
-    label: 'Frosted Material',
+    label: 'Frosted Glass',
     category: 'material',
     defaultMaterial: 'frosted',
-    preset: 'thick',
+    preset: 'frosted',
     appearance: 'light',
-    tint: '#FFFFFF',
-    opacityOverride: 0.56,
+    tint: '#F8FAFC',
     backgroundLuminance: 0.78,
     backgroundColor: '#E2E8F0',
     backdropCss: 'linear-gradient(135deg, #CBD5E1 0%, #FFFFFF 52%, #E2E8F0 100%)',
-    description: 'Thick diffused frost surface',
+    description: 'Strong wide-area diffusion with calm translucency',
+  },
+  {
+    id: 'tinted-material',
+    label: 'Tinted Glass',
+    category: 'material',
+    defaultMaterial: 'tinted',
+    preset: 'tinted',
+    appearance: 'adaptive',
+    tint: '#38BDF8',
+    backgroundLuminance: 0.28,
+    backgroundColor: '#1E293B',
+    backdropCss: 'linear-gradient(135deg, #0F172A 0%, #0369A1 50%, #312E81 100%)',
+    description: 'Controlled chromatic tint with preserved transparency',
   },
 ];
 
 const MATERIAL_PRESET_FOR_CATEGORY: Record<GlassMaterialCategory, GlassMaterialPresetId> = {
   clear: 'clear',
   regular: 'regular',
-  frosted: 'thick',
-};
-
-interface Tuning {
-  transmission: number;
-  tint: number;
-  blur: number;
-  refraction: number;
-  thickness: number;
-  specular: number;
-  edge: number;
-  adaptation: number;
-  size: number;
-}
-
-const DEFAULT_TUNING: Tuning = {
-  transmission: 1,
-  tint: 0.34,
-  blur: 18,
-  refraction: 0.72,
-  thickness: 0.65,
-  specular: 0.82,
-  edge: 0.86,
-  // Off: the material must not change with what is behind it (see resolveLensParams).
-  adaptation: 0,
-  size: 1,
+  frosted: 'frosted',
+  tinted: 'tinted',
 };
 
 interface Tile {
   key: string;
-  family: GlassFamily;
+  family: GlassMaterialFamily;
   light: boolean;
+  backend: 'webgl' | 'css-fallback';
+  source: 'preview' | 'persisted';
   x: number;
   y: number;
   w: number;
@@ -269,16 +253,11 @@ interface Tile {
   sub?: string;
 }
 
-const STAGE_H = 600;
+const STAGE_H = 620;
 
-/**
- * "Desktop vs applications": what sits under the island at the top of the screen in each case.
- * The island's material must look like the same glass over every one of them.
- */
 interface AppBand {
   id: string;
   label: string;
-  /** Approximate backdrop for the foreground (label colour) resolution. */
   luminance: number;
   color: string;
   paint: (g: CanvasRenderingContext2D, y: number, W: number, h: number) => void;
@@ -287,7 +266,7 @@ interface AppBand {
 const APP_BANDS: AppBand[] = [
   {
     id: 'desktop',
-    label: 'Windows desktop',
+    label: 'Windows Desktop',
     luminance: 0.22,
     color: '#1F3A5F',
     paint: (g, y, W, h) => {
@@ -297,51 +276,36 @@ const APP_BANDS: AppBand[] = [
       grad.addColorStop(1, '#3a2a6b');
       g.fillStyle = grad;
       g.fillRect(0, y, W, h);
-      const rg = g.createRadialGradient(W * 0.62, y + h * 0.3, 0, W * 0.62, y + h * 0.3, h * 1.4);
-      rg.addColorStop(0, 'rgba(120,180,255,0.55)');
-      rg.addColorStop(1, 'rgba(120,180,255,0)');
-      g.fillStyle = rg;
-      g.fillRect(0, y, W, h);
     },
   },
   {
     id: 'browser-light',
-    label: 'Browser (bright)',
+    label: 'Browser (Light)',
     luminance: 0.95,
     color: '#F3F3F3',
     paint: (g, y, W, h) => {
       g.fillStyle = '#dfe3e8';
-      g.fillRect(0, y, W, 34);
+      g.fillRect(0, y, W, 32);
       g.fillStyle = '#ffffff';
-      g.fillRect(W * 0.05, y + 6, 190, 28);
-      g.fillRect(0, y + 34, W, h - 34);
-      g.fillStyle = '#f1f3f4';
-      g.fillRect(W * 0.18, y + 40, W * 0.64, 24);
+      g.fillRect(0, y + 32, W, h - 32);
       g.font = '500 13px Segoe UI, sans-serif';
       g.fillStyle = '#3c4043';
-      g.fillText('New Tab', W * 0.05 + 12, y + 25);
-      g.fillText('example.com/articles/liquid-glass', W * 0.18 + 12, y + 57);
-      g.fillStyle = '#1a73e8';
-      g.fillRect(W * 0.18, y + 74, W * 0.3, 10);
+      g.fillText('New Tab  ·  example.com/liquid-glass', 18, y + 22);
     },
   },
   {
     id: 'browser-dark',
-    label: 'Browser (dark)',
+    label: 'Browser (Dark)',
     luminance: 0.1,
     color: '#202124',
     paint: (g, y, W, h) => {
       g.fillStyle = '#202124';
       g.fillRect(0, y, W, h);
       g.fillStyle = '#35363a';
-      g.fillRect(W * 0.05, y + 6, 190, 28);
-      g.fillRect(W * 0.18, y + 40, W * 0.64, 24);
+      g.fillRect(16, y + 8, 220, 24);
       g.font = '500 13px Segoe UI, sans-serif';
       g.fillStyle = '#e8eaed';
-      g.fillText('YouTube', W * 0.05 + 12, y + 25);
-      g.fillText('youtube.com/watch', W * 0.18 + 12, y + 57);
-      g.fillStyle = '#ff0033';
-      g.fillRect(W * 0.18, y + 74, W * 0.22, 10);
+      g.fillText('YouTube  ·  Dark Mode', 26, y + 25);
     },
   },
   {
@@ -351,115 +315,276 @@ const APP_BANDS: AppBand[] = [
     color: '#F9F9F9',
     paint: (g, y, W, h) => {
       g.fillStyle = '#f3f3f3';
-      g.fillRect(0, y, W, h);
+      g.fillRect(0, y, W, 32);
       g.fillStyle = '#ffffff';
-      g.fillRect(0, y + 34, W, h - 34);
-      g.fillStyle = '#e5e5e5';
-      g.fillRect(0, y + 33, W, 1);
+      g.fillRect(0, y + 32, W, h - 32);
       g.font = '400 12px Segoe UI, sans-serif';
       g.fillStyle = '#1b1b1b';
-      g.fillText('Home   ›   Documents   ›   Projects', 16, y + 22);
-      ['New', 'Cut', 'Copy', 'Paste', 'Rename', 'Share', 'Sort', 'View'].forEach((t, i) => g.fillText(t, 16 + i * 64, y + 56));
-      g.fillStyle = '#f0c040';
-      for (let i = 0; i < 6; i++) g.fillRect(16 + i * 110, y + 70, 22, 18);
+      g.fillText('Home  ›  Documents  ›  WinTheme Studio', 16, y + 21);
+    },
+  },
+  {
+    id: 'vscode',
+    label: 'VS Code Dark+',
+    luminance: 0.12,
+    color: '#1E1E1E',
+    paint: (g, y, W, h) => {
+      g.fillStyle = '#1e1e1e';
+      g.fillRect(0, y, W, h);
+      g.fillStyle = '#252526';
+      g.fillRect(0, y, 160, h);
+      g.font = '500 12px Consolas, monospace';
+      g.fillStyle = '#9cdcfe';
+      g.fillText('export class LiquidGlassEngine {', 180, y + 34);
+      g.fillStyle = '#ce9178';
+      g.fillText("  family: 'clear' | 'regular' | 'frosted' | 'tinted';", 180, y + 54);
     },
   },
   {
     id: 'colorful-app',
-    label: 'Colorful app',
-    luminance: 0.45,
+    label: 'Colorful App',
+    luminance: 0.48,
     color: '#B3398A',
     paint: (g, y, W, h) => {
       const grad = g.createLinearGradient(0, y, W, y);
-      grad.addColorStop(0, '#1db954');
-      grad.addColorStop(0.5, '#b3398a');
-      grad.addColorStop(1, '#f29f05');
+      grad.addColorStop(0, '#0ea5e9');
+      grad.addColorStop(0.5, '#a855f7');
+      grad.addColorStop(1, '#f43f5e');
       g.fillStyle = grad;
       g.fillRect(0, y, W, h);
-      g.font = '700 18px Segoe UI, sans-serif';
+      g.font = '700 16px Segoe UI, sans-serif';
       g.fillStyle = '#ffffff';
-      g.fillText('Daily Mix 1  ·  Made for you', 16, y + 30);
-    },
-  },
-  {
-    id: 'neutral-app',
-    label: 'Neutral app',
-    luminance: 0.55,
-    color: '#8E8E93',
-    paint: (g, y, W, h) => {
-      g.fillStyle = '#8e8e93';
-      g.fillRect(0, y, W, h);
-      g.fillStyle = '#a1a1a6';
-      for (let i = 0; i < 8; i++) g.fillRect(16 + i * 120, y + 46, 96, 40);
-      g.font = '500 13px Segoe UI, sans-serif';
-      g.fillStyle = '#1c1c1e';
-      g.fillText('Settings  ›  System  ›  Display', 16, y + 26);
+      g.fillText('Daily Mix 1  ·  Chromatic Media Stage', 16, y + 32);
     },
   },
 ];
 
 const APP_BAND_H = STAGE_H / APP_BANDS.length;
 
-/** One island (the default: Clear glass, dark appearance) at the top of each environment. */
-function layoutAppTiles(stageW: number, size: number): Tile[] {
-  const w = Math.round(Math.min(340 * size, stageW * 0.44));
-  const h = Math.round(Math.min(40 * size, APP_BAND_H - 24));
-  return APP_BANDS.map((band, i) => ({
-    key: `apps-${band.id}`,
-    family: 'clear' as GlassFamily,
-    light: false,
-    x: Math.round(stageW - w - 28),
-    y: Math.round(i * APP_BAND_H + (APP_BAND_H - h) / 2),
-    w,
-    h,
-    r: h / 2,
-    label: '08:10   CPU 4%   RAM 62%',
-  }));
-}
+function layoutTilesForMode(
+  mode: ComparisonMode,
+  scene: Scene,
+  selectedFamily: GlassMaterialFamily,
+  stageW: number,
+  stageH: number,
+  size: number
+): Tile[] {
+  if (scene === 'apps') {
+    const w = Math.round(Math.min(340 * size, stageW * 0.44));
+    const h = Math.round(Math.min(42 * size, APP_BAND_H - 22));
+    return APP_BANDS.map((band, i) => ({
+      key: `apps-${band.id}`,
+      family: selectedFamily,
+      light: false,
+      backend: 'webgl',
+      source: 'preview',
+      x: Math.round(stageW - w - 28),
+      y: Math.round(i * APP_BAND_H + (APP_BAND_H - h) / 2),
+      w,
+      h,
+      r: h / 2,
+      label: '08:10   CPU 4%   RAM 62%',
+    }));
+  }
 
-function layoutTiles(stageW: number, stageH: number, size: number): Tile[] {
-  const pad = 22;
-  const colW = (stageW - pad * 3) / 2;
-  const rowH = (stageH - pad * 4) / 3;
-  const tiles: Tile[] = [];
-  FAMILIES.forEach((family, row) => {
-    [false, true].forEach((light, col) => {
-      const x0 = pad + col * (colW + pad);
-      const y0 = pad + row * (rowH + pad);
-      const pillH = Math.round(44 * size);
-      const pillW = Math.round(Math.min(colW * 0.46, 230 * size));
-      const panelW = Math.round(Math.min(colW * 0.46, 250 * size));
-      const panelH = Math.round(Math.min(rowH - 8, 130 * size));
-      const name = `${FAMILY_LABEL[family]} · ${light ? 'Light' : 'Dark'}`;
-      tiles.push({
-        key: `${family}-${light}-pill`,
-        family,
-        light,
-        x: Math.round(x0 + colW * 0.02),
-        y: Math.round(y0 + (rowH - pillH) / 2),
-        w: pillW,
-        h: pillH,
-        r: pillH / 2,
-        label: name,
-      });
-      tiles.push({
-        key: `${family}-${light}-panel`,
-        family,
-        light,
-        x: Math.round(x0 + colW - panelW - colW * 0.02),
-        y: Math.round(y0 + (rowH - panelH) / 2),
-        w: panelW,
-        h: panelH,
-        r: Math.min(30, panelH / 2),
-        label: '08:10  Now Playing',
-        sub: name,
+  const pad = 18;
+  if (mode === 'families') {
+    const colW = (stageW - pad * 3) / 2;
+    const rowH = (stageH - pad * 5) / 4;
+    const tiles: Tile[] = [];
+    GLASS_MATERIAL_FAMILIES.forEach((family, row) => {
+      [false, true].forEach((light, col) => {
+        const x0 = pad + col * (colW + pad);
+        const y0 = pad + row * (rowH + pad);
+        const pillH = Math.round(Math.min(42 * size, rowH * 0.48));
+        const pillW = Math.round(Math.min(colW * 0.46, 210 * size));
+        const panelW = Math.round(Math.min(colW * 0.48, 240 * size));
+        const panelH = Math.round(Math.min(rowH - 4, 118 * size));
+        const name = `${MATERIAL_FAMILY_META[family].shortLabel} · ${light ? 'Light' : 'Dark'}`;
+        tiles.push({
+          key: `${family}-${light}-pill`,
+          family,
+          light,
+          backend: 'webgl',
+          source: 'preview',
+          x: Math.round(x0 + colW * 0.015),
+          y: Math.round(y0 + (rowH - pillH) / 2),
+          w: pillW,
+          h: pillH,
+          r: pillH / 2,
+          label: name,
+        });
+        tiles.push({
+          key: `${family}-${light}-panel`,
+          family,
+          light,
+          backend: 'webgl',
+          source: 'preview',
+          x: Math.round(x0 + colW - panelW - colW * 0.015),
+          y: Math.round(y0 + (rowH - panelH) / 2),
+          w: panelW,
+          h: panelH,
+          r: Math.min(26, panelH / 2),
+          label: '08:10  Now Playing',
+          sub: name,
+        });
       });
     });
-  });
-  return tiles;
+    return tiles;
+  }
+
+  if (mode === 'webgl-vs-fallback' || mode === 'before-after') {
+    const colW = (stageW - pad * 3) / 2;
+    const cardW = Math.round(Math.min(colW - 24, 340 * size));
+    const pillH = Math.round(46 * size);
+    const panelH = Math.round(170 * size);
+    const leftX = Math.round(pad + (colW - cardW) / 2);
+    const rightX = Math.round(pad * 2 + colW + (colW - cardW) / 2);
+    const leftTag = mode === 'webgl-vs-fallback' ? 'WebGL2 Lens' : 'Before · Persisted Theme';
+    const rightTag = mode === 'webgl-vs-fallback' ? 'CSS Fallback' : 'After · Preview Draft';
+    const rightBackend: 'webgl' | 'css-fallback' =
+      mode === 'webgl-vs-fallback' ? 'css-fallback' : 'webgl';
+    const leftSource: 'preview' | 'persisted' =
+      mode === 'before-after' ? 'persisted' : 'preview';
+
+    return [
+      {
+        key: 'cmp-left-dark-pill',
+        family: selectedFamily,
+        light: false,
+        backend: 'webgl',
+        source: leftSource,
+        x: leftX,
+        y: 52,
+        w: cardW,
+        h: pillH,
+        r: pillH / 2,
+        label: `${leftTag} · Dark Pill`,
+      },
+      {
+        key: 'cmp-right-dark-pill',
+        family: selectedFamily,
+        light: false,
+        backend: rightBackend,
+        source: 'preview',
+        x: rightX,
+        y: 52,
+        w: cardW,
+        h: pillH,
+        r: pillH / 2,
+        label: `${rightTag} · Dark Pill`,
+      },
+      {
+        key: 'cmp-left-dark-panel',
+        family: selectedFamily,
+        light: false,
+        backend: 'webgl',
+        source: leftSource,
+        x: leftX,
+        y: 126,
+        w: cardW,
+        h: panelH,
+        r: 26,
+        label: `${leftTag} · Panel`,
+        sub: `${MATERIAL_FAMILY_META[selectedFamily].label} · Dark`,
+      },
+      {
+        key: 'cmp-right-dark-panel',
+        family: selectedFamily,
+        light: false,
+        backend: rightBackend,
+        source: 'preview',
+        x: rightX,
+        y: 126,
+        w: cardW,
+        h: panelH,
+        r: 26,
+        label: `${rightTag} · Panel`,
+        sub: `${MATERIAL_FAMILY_META[selectedFamily].label} · Dark`,
+      },
+      {
+        key: 'cmp-left-light-panel',
+        family: selectedFamily,
+        light: true,
+        backend: 'webgl',
+        source: leftSource,
+        x: leftX,
+        y: 332,
+        w: cardW,
+        h: panelH,
+        r: 26,
+        label: `${leftTag} · Light`,
+        sub: `${MATERIAL_FAMILY_META[selectedFamily].label} · Light`,
+      },
+      {
+        key: 'cmp-right-light-panel',
+        family: selectedFamily,
+        light: true,
+        backend: rightBackend,
+        source: 'preview',
+        x: rightX,
+        y: 332,
+        w: cardW,
+        h: panelH,
+        r: 26,
+        label: `${rightTag} · Light`,
+        sub: `${MATERIAL_FAMILY_META[selectedFamily].label} · Light`,
+      },
+    ];
+  }
+
+  // Single Family Focus: Compact Pill + Expanded Island + Light Panel
+  const pillW = Math.round(Math.min(320 * size, stageW * 0.45));
+  const pillH = Math.round(44 * size);
+  const expW = Math.round(Math.min(440 * size, stageW * 0.56));
+  const expH = Math.round(210 * size);
+  const lightW = Math.round(Math.min(440 * size, stageW * 0.56));
+  const lightH = Math.round(160 * size);
+  return [
+    {
+      key: 'single-pill',
+      family: selectedFamily,
+      light: false,
+      backend: 'webgl',
+      source: 'preview',
+      x: Math.round((stageW - pillW) / 2),
+      y: 44,
+      w: pillW,
+      h: pillH,
+      r: pillH / 2,
+      label: `12°  |  08:10 PM  ·  ${MATERIAL_FAMILY_META[selectedFamily].shortLabel}`,
+    },
+    {
+      key: 'single-expanded',
+      family: selectedFamily,
+      light: false,
+      backend: 'webgl',
+      source: 'preview',
+      x: Math.round((stageW - expW) / 2),
+      y: 120,
+      w: expW,
+      h: expH,
+      r: 28,
+      label: `${MATERIAL_FAMILY_META[selectedFamily].label} · Expanded Surface`,
+      sub: MATERIAL_FAMILY_META[selectedFamily].recommendedFor,
+    },
+    {
+      key: 'single-light',
+      family: selectedFamily,
+      light: true,
+      backend: 'webgl',
+      source: 'preview',
+      x: Math.round((stageW - lightW) / 2),
+      y: 370,
+      w: lightW,
+      h: lightH,
+      r: 24,
+      label: `${MATERIAL_FAMILY_META[selectedFamily].label} · Light Polarity`,
+      sub: 'Balanced luminance & crisp dark ink readability',
+    },
+  ];
 }
 
-/** Synthetic backgrounds, drawn in CSS px; `t` (seconds) moves them. */
 function paintScene(g: CanvasRenderingContext2D, scene: Scene, W: number, H: number, t: number) {
   const ox = (t * 40) % 240;
   if (scene === 'colorful') {
@@ -481,36 +606,50 @@ function paintScene(g: CanvasRenderingContext2D, scene: Scene, W: number, H: num
       g.fillStyle = rg;
       g.fillRect(0, 0, W, H);
     }
-    g.font = '600 26px Segoe UI, sans-serif';
-    g.fillStyle = 'rgba(255,255,255,0.9)';
-    for (let y = 60; y < H; y += 92) g.fillText('Liquid Glass — the quick brown fox 0123456789', 24 - ox, y);
-  } else if (scene === 'light-ui' || scene === 'dark-ui') {
-    const light = scene === 'light-ui';
-    g.fillStyle = light ? '#e9ecf0' : '#16181d';
-    g.fillRect(0, 0, W, H);
-    g.fillStyle = light ? '#f8f9fb' : '#1f2228';
-    g.fillRect(W * 0.18, 0, W * 0.82, H);
-    for (let i = 0; i < 12; i++) {
-      const x = W * 0.2 + ((i % 4) * (W * 0.19)) - (ox % (W * 0.19));
-      const y = 40 + Math.floor(i / 4) * 190;
-      g.fillStyle = light ? '#d6dae0' : '#2a2e36';
-      g.fillRect(x, y, W * 0.17, 150);
-      g.fillStyle = ['#ff9f0a', '#0a84ff', '#30d158', '#bf5af2'][i % 4];
-      g.fillRect(x, y, W * 0.17, 70);
-    }
     g.font = '600 24px Segoe UI, sans-serif';
-    g.fillStyle = light ? '#7c818a' : '#9aa0aa';
-    g.fillText('Home', 20, 40);
-    g.font = '500 15px Segoe UI, sans-serif';
-    for (let y = 80; y < H; y += 26) g.fillText('About   Music   Library', 20, y);
-  } else if (scene === 'swatches') {
-    const cols = ['#ffffff', '#f2f2f7', '#8e8e93', '#1c1c1e', '#000000', '#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#007aff', '#5856d6', '#af52de'];
-    const bw = W / cols.length;
-    cols.forEach((c, i) => {
-      g.fillStyle = c;
-      g.fillRect(i * bw - (ox % bw), 0, bw + 1, H);
-      g.fillRect(i * bw - (ox % bw) + W, 0, bw + 1, H);
-    });
+    g.fillStyle = 'rgba(255,255,255,0.88)';
+    for (let y = 56; y < H; y += 92) g.fillText('Liquid Glass — Optical Material Engine 0123456789', 24 - ox, y);
+  } else if (scene === 'bright-desktop' || scene === 'dark-desktop') {
+    const light = scene === 'bright-desktop';
+    const grad = g.createLinearGradient(0, 0, W, H);
+    if (light) {
+      grad.addColorStop(0, '#dceeff');
+      grad.addColorStop(0.5, '#f4f7fb');
+      grad.addColorStop(1, '#fde8d7');
+    } else {
+      grad.addColorStop(0, '#090e1a');
+      grad.addColorStop(0.5, '#13203b');
+      grad.addColorStop(1, '#1d1536');
+    }
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 8; i++) {
+      const x = ((i * 140 - ox) % (W + 160)) + 20;
+      const y = 36 + (i % 3) * 185;
+      g.fillStyle = light ? 'rgba(255,255,255,0.75)' : 'rgba(30,41,59,0.75)';
+      g.fillRect(x, y, 190, 130);
+      g.fillStyle = ['#0ea5e9', '#8b5cf6', '#10b981', '#f59e0b'][i % 4];
+      g.fillRect(x, y, 190, 44);
+    }
+  } else if (scene === 'text-heavy') {
+    g.fillStyle = '#f8fafc';
+    g.fillRect(0, 0, W * 0.5, H);
+    g.fillStyle = '#0f172a';
+    g.fillRect(W * 0.5, 0, W * 0.5, H);
+    g.font = '500 13px Segoe UI, sans-serif';
+    const lines = [
+      'Liquid Glass combines linear-light transmission, beveled refraction, and crisp specular rims.',
+      'Typography adapts independently in OKLab so foreground contrast never darkens the glass.',
+      'Clear, Regular, Frosted, and Tinted families all resolve from one shared optical model.',
+      'function resolveLensParamsFromMaterial(material, env, shortSidePx) -> LensParams',
+    ];
+    for (let y = 26; y < H; y += 24) {
+      const line = lines[(Math.floor(y / 24) % lines.length)];
+      g.fillStyle = '#1e293b';
+      g.fillText(line, 16 - (ox % 80), y);
+      g.fillStyle = '#e2e8f0';
+      g.fillText(line, W * 0.5 + 16 - (ox % 80), y);
+    }
   } else if (scene === 'apps') {
     APP_BANDS.forEach((band, i) => band.paint(g, i * APP_BAND_H, W, APP_BAND_H));
   } else if (scene === 'contrast') {
@@ -520,55 +659,231 @@ function paintScene(g: CanvasRenderingContext2D, scene: Scene, W: number, H: num
     for (let x = -ox; x < W; x += 24) g.fillRect(x, 0, 12, H * 0.4);
     for (let y = H * 0.4; y < H * 0.7; y += 20)
       for (let x = ((y / 20) % 2) * 20 - ox; x < W; x += 40) g.fillRect(x, y, 20, 20);
-    g.font = '800 44px Segoe UI, sans-serif';
-    for (let y = H * 0.78; y < H + 40; y += 54) g.fillText('CONTRAST  Aa  0123  CONTRAST', 10 - ox, y);
+    g.font = '800 42px Segoe UI, sans-serif';
+    for (let y = H * 0.78; y < H + 40; y += 52) g.fillText('CONTRAST  Aa  0123  CONTRAST', 10 - ox, y);
   }
 }
 
+function themeFromMaterialDraft(
+  baseTheme: LiquidGlassThemeConfig,
+  draft: LiquidGlassMaterial
+): LiquidGlassThemeConfig {
+  const preset = MATERIAL_FAMILY_PRESETS[draft.family];
+  const materialIntensity = Math.min(
+    1.6,
+    Math.max(0.4, (1 - draft.transmission) / Math.max(0.08, 1 - preset.transmission))
+  );
+  const blurIntensity = Math.min(
+    1.6,
+    Math.max(0.4, draft.diffusion / Math.max(0.08, preset.diffusion))
+  );
+  const specularIntensity = Math.min(
+    1.5,
+    Math.max(0, draft.specular / Math.max(0.1, preset.specular))
+  );
+  const refractionIntensity = Math.min(
+    1.5,
+    Math.max(0, draft.refraction / Math.max(0.1, preset.refraction))
+  );
+  const depthIntensity = Math.min(
+    1.5,
+    Math.max(0, draft.depth / Math.max(0.1, preset.depth))
+  );
+  return {
+    ...baseTheme,
+    materialFamily: draft.family,
+    glassTint: draft.tint,
+    tintStrength: draft.tintStrength,
+    materialIntensity: Number(materialIntensity.toFixed(2)),
+    blurIntensity: Number(blurIntensity.toFixed(2)),
+    specularIntensity: Number(specularIntensity.toFixed(2)),
+    refractionIntensity: Number(refractionIntensity.toFixed(2)),
+    depthIntensity: Number(depthIntensity.toFixed(2)),
+    environmentAdaptation: { ...draft.environmentAdaptation },
+  };
+}
+
 export function GlassLabPage() {
-  const { theme } = useLiquidGlass();
+  const { theme: persistedTheme, setTheme: setPersistedTheme, resetTheme: resetPersistedTheme } =
+    useLiquidGlass();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bgRef = useRef<HTMLCanvasElement | null>(null);
   const glRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<LiquidGlassLensRenderer | null>(null);
+
   const [stageW, setStageW] = useState(900);
   const [scene, setScene] = useState<Scene>('colorful');
+  const [comparison, setComparison] = useState<ComparisonMode>('families');
   const [moving, setMoving] = useState(false);
-  const [tuning, setTuning] = useState<Tuning>(DEFAULT_TUNING);
+  const [sizeScale, setSizeScale] = useState(1);
+
+  // Preview Draft (decoupled from persisted global theme until user clicks "Apply to App Theme").
+  const [selectedFamily, setSelectedFamily] = useState<GlassMaterialFamily>(() =>
+    persistedTheme.materialFamily === 'auto' ? 'regular' : persistedTheme.materialFamily
+  );
+  const [draftMaterial, setDraftMaterial] = useState<LiquidGlassMaterial>(() =>
+    LiquidGlassEngine.resolveDescriptor(
+      { family: persistedTheme.materialFamily === 'auto' ? 'regular' : persistedTheme.materialFamily },
+      persistedTheme
+    )
+  );
+  const [hasUnsavedPreview, setHasUnsavedPreview] = useState(false);
+
   const [glOk, setGlOk] = useState(true);
   const [desktopState, setDesktopState] = useState<'off' | 'live' | 'unavailable'>('off');
   const [stats, setStats] = useState({ drawMs: 0, uploadMs: 0, fps: 0 });
   const statsRef = useRef({ draw: 0, upload: 0, frames: 0, since: performance.now() });
   const desktopReadyRef = useRef(false);
   const timeRef = useRef(0);
+  const [bandLightness, setBandLightness] = useState<Record<string, number>>({});
   const [labMaterialFilter, setLabMaterialFilter] = useState<'all' | GlassMaterialCategory>('all');
   const [labHighContrast, setLabHighContrast] = useState(false);
 
-  const tiles = useMemo(
-    () => (scene === 'apps' ? layoutAppTiles(stageW, tuning.size) : layoutTiles(stageW, STAGE_H, tuning.size)),
-    [scene, stageW, tuning.size]
-  );
-  // Desktop vs applications: the backdrop measured behind each island (from the uploaded pixels).
-  const [bandLightness, setBandLightness] = useState<Record<string, number>>({});
+  const selectFamily = (nextFamily: GlassMaterialFamily) => {
+    setSelectedFamily(nextFamily);
+    setDraftMaterial(createGlassMaterial(nextFamily));
+    setHasUnsavedPreview(true);
+  };
 
-  const tileForegrounds = useMemo(() => {
-    const out = new Map<string, ReturnType<typeof resolveLensForeground>>();
+  const patchDraft = (patch: Partial<LiquidGlassMaterial>) => {
+    setDraftMaterial((prev) =>
+      createGlassMaterial(patch.family ?? prev.family, {
+        ...prev,
+        ...patch,
+        environmentAdaptation: patch.environmentAdaptation
+          ? { ...prev.environmentAdaptation, ...patch.environmentAdaptation }
+          : prev.environmentAdaptation,
+      })
+    );
+    setHasUnsavedPreview(true);
+  };
+
+  const resetPreviewToDefaults = () => {
+    setDraftMaterial(createGlassMaterial(selectedFamily));
+    setSizeScale(1);
+    setHasUnsavedPreview(true);
+  };
+
+  const applyDraftToGlobalTheme = () => {
+    const nextTheme = themeFromMaterialDraft(persistedTheme, draftMaterial);
+    setPersistedTheme(nextTheme);
+    setHasUnsavedPreview(false);
+  };
+
+  const previewTheme = useMemo(
+    () => themeFromMaterialDraft(persistedTheme, draftMaterial),
+    [persistedTheme, draftMaterial]
+  );
+
+  const tiles = useMemo(
+    () => layoutTilesForMode(comparison, scene, selectedFamily, stageW, STAGE_H, sizeScale),
+    [comparison, scene, selectedFamily, stageW, sizeScale]
+  );
+
+  // Resolve canonical LiquidGlassMaterial + WebGL LensParams + CSS fallback for every tile
+  // through ONE shared LiquidGlassEngine.
+  const tileResolved = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        material: LiquidGlassMaterial;
+        lensParams: LensParams;
+        cssFallback: ReturnType<typeof LiquidGlassEngine.resolve>;
+        fg: ReturnType<typeof resolveLensForeground>;
+      }
+    >();
     for (const t of tiles) {
       const band = scene === 'apps' ? APP_BANDS.find((b) => `apps-${b.id}` === t.key) : undefined;
       const bgEst = band ? { luminance: band.luminance, color: band.color } : SCENE_BG_ESTIMATE[scene];
-      out.set(
-        t.key,
-        resolveLensForeground({
+
+      let material: LiquidGlassMaterial;
+      if (t.source === 'persisted') {
+        material = LiquidGlassEngine.resolveDescriptor(
+          { family: t.family, lockFamily: false },
+          persistedTheme
+        );
+      } else if (comparison === 'families' && t.family !== selectedFamily) {
+        // Show each foundational family with its authentic preset modulated by the draft's
+        // environment adaptation & tint color for true side-by-side comparison.
+        material = createGlassMaterial(t.family, {
+          ...(t.family === 'tinted' && draftMaterial.tint !== '#FFFFFF'
+            ? { tint: draftMaterial.tint, tintStrength: draftMaterial.tintStrength }
+            : {}),
+          environmentAdaptation: draftMaterial.environmentAdaptation,
+        });
+      } else {
+        material = createGlassMaterial(t.family, {
+          ...draftMaterial,
           family: t.family,
+        });
+      }
+
+      const lensParams = LiquidGlassEngine.resolveWebGLParams(
+        material,
+        {
           isLightSurface: t.light,
-          veilAlpha: tuning.tint * 0.45,
+          ambientHex: material.family === 'tinted' ? material.tint : null,
+        },
+        Math.min(t.w, t.h)
+      );
+
+      const cssFallback = LiquidGlassEngine.resolve(
+        {
+          family: material.family,
+          lockFamily: true,
+          appearance: t.light ? 'light' : 'dark',
+          borderRadius: t.r,
+          transmission: material.transmission,
+          refraction: material.refraction,
+          diffusion: material.diffusion,
+          specular: material.specular,
+          tint: material.tint,
+          tintStrength: material.tintStrength,
+          depth: material.depth,
+          environmentAdaptation: material.environmentAdaptation,
           backgroundLuminance: bgEst.luminance,
           backgroundColor: bgEst.color,
-        })
+          canSampleBackdrop: true,
+        },
+        t.source === 'persisted' ? persistedTheme : previewTheme
       );
+
+      const fg = resolveLensForeground({
+        family: material.family,
+        isLightSurface: t.light,
+        veilAlpha: lensVeilAmount(lensParams, bgEst.luminance),
+        backgroundLuminance: bgEst.luminance,
+        backgroundColor: bgEst.color,
+        tintColor: material.tint,
+        tintMix: lensParams.ambientMix,
+      });
+
+      map.set(t.key, { material, lensParams, cssFallback, fg });
     }
-    return out;
-  }, [tiles, scene, tuning.tint]);
+    return map;
+  }, [tiles, scene, comparison, selectedFamily, draftMaterial, persistedTheme, previewTheme]);
+
+  // Representative active diagnostics from the primary preview tile.
+  const activeDiag = useMemo(() => {
+    const first = tiles.find((t) => t.source === 'preview' && t.backend === 'webgl') ?? tiles[0];
+    const r = first ? tileResolved.get(first.key) : undefined;
+    const bgLum = SCENE_BG_ESTIMATE[scene].luminance;
+    const veilApplied = r ? lensVeilAmount(r.lensParams, bgLum) : 0;
+    return {
+      backend: glOk ? 'webgl-lens' : 'css-fallback',
+      family: r?.material.family ?? draftMaterial.family,
+      backdropSource:
+        scene === 'desktop'
+          ? desktopState === 'live'
+            ? 'desktop-capture'
+            : 'unavailable'
+          : 'synthetic-canvas',
+      captureStatus: scene === 'desktop' ? desktopState : 'synthetic',
+      lensParams: r?.lensParams ?? null,
+      veilApplied,
+      adaptation: draftMaterial.environmentAdaptation,
+    };
+  }, [tiles, tileResolved, scene, glOk, desktopState, draftMaterial]);
 
   const contrastLabResults = useMemo(() => {
     return CONTRAST_SURFACE_CASES.map((item) => {
@@ -581,6 +896,8 @@ export function GlassLabPage() {
       const resolved = LiquidGlassEngine.resolve(
         {
           preset,
+          family: materialCategory,
+          lockFamily: true,
           appearance: item.appearance,
           tint: item.tint,
           ...(item.opacityOverride !== undefined && labMaterialFilter === 'all'
@@ -592,53 +909,18 @@ export function GlassLabPage() {
           highContrast: labHighContrast,
           shadowIntensity: 0,
         },
-        theme
+        persistedTheme
       );
-      return {
-        item,
-        materialCategory,
-        resolved,
-      };
+      return { item, materialCategory, resolved };
     });
-  }, [labMaterialFilter, labHighContrast, theme]);
+  }, [labMaterialFilter, labHighContrast, persistedTheme]);
 
   const aaPassCount = useMemo(
     () => contrastLabResults.filter((r) => r.resolved.appearanceInfo.primaryContrast >= 4.5).length,
     [contrastLabResults]
   );
 
-  const params = useMemo(() => {
-    const cfg = materialConfigFromSettings(
-      {
-        opacity: tuning.tint,
-        blur: tuning.blur,
-        refraction: tuning.refraction,
-        thickness: tuning.thickness,
-        specular_intensity: tuning.specular,
-        edge_lighting_intensity: tuning.edge,
-      },
-      '#38BDF8'
-    );
-    const out = new Map<string, LensParams>();
-    for (const t of tiles) {
-      out.set(
-        t.key,
-        resolveLensParams(
-          cfg,
-          {
-            isLightSurface: t.light,
-            family: t.family,
-            transmission: tuning.transmission,
-            adaptation: tuning.adaptation,
-          },
-          Math.min(t.w, t.h)
-        )
-      );
-    }
-    return out;
-  }, [tiles, tuning]);
-
-  // Stage width follows the page.
+  // Stage width observer.
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -647,7 +929,7 @@ export function GlassLabPage() {
     return () => ro.disconnect();
   }, []);
 
-  // One renderer (one WebGL2 context) for every sample.
+  // Single WebGL2 renderer shared by all WebGL tiles on the stage.
   useEffect(() => {
     const canvas = glRef.current;
     if (!canvas) return;
@@ -664,7 +946,6 @@ export function GlassLabPage() {
     };
   }, []);
 
-  /** Paints the background (synthetic scenes) and the glass. */
   const render = useCallback(
     (uploadBackground: boolean) => {
       const r = rendererRef.current;
@@ -687,7 +968,6 @@ export function GlassLabPage() {
         statsRef.current.upload += performance.now() - t0;
       }
       if (scene === 'apps' && uploadBackground && !moving) {
-        // The backdrop each island actually sits on, measured like the island measures its capture.
         const g = bg.getContext('2d');
         const next: Record<string, number> = {};
         for (const t of tiles) {
@@ -704,15 +984,16 @@ export function GlassLabPage() {
       const t0 = performance.now();
       r.beginFrame(W * dpr, H * dpr);
       for (const t of tiles) {
-        const p = params.get(t.key);
-        if (!p) continue;
+        if (t.backend !== 'webgl') continue;
+        const entry = tileResolved.get(t.key);
+        if (!entry) continue;
         r.draw({
           width: t.w,
           height: t.h,
           dpr,
           margin: LENS_MARGIN_PX,
           shape: lensShapeFor(t.w, t.h, t.r, 0),
-          params: p,
+          params: entry.lensParams,
           reveal: 1,
           viewport: { x: t.x * dpr, y: t.y * dpr },
           texRect: {
@@ -737,14 +1018,11 @@ export function GlassLabPage() {
         statsRef.current = { draw: 0, upload: 0, frames: 0, since: now };
       }
     },
-    [stageW, scene, tiles, params, moving]
+    [stageW, scene, tiles, tileResolved, moving]
   );
-  // Effects that must not restart on every parameter change (the desktop capture loop) call
-  // the latest render through this ref.
   const renderRef = useRef(render);
   renderRef.current = render;
 
-  // On demand: redraw when anything changes; a moving background animates (and stops).
   useEffect(() => {
     if (scene === 'desktop') return;
     let raf = 0;
@@ -762,7 +1040,6 @@ export function GlassLabPage() {
     return () => cancelAnimationFrame(raf);
   }, [render, moving, scene]);
 
-  // Desktop (live): the island's own capture path, event-paced like the island's lens.
   useEffect(() => {
     if (scene !== 'desktop') return;
     desktopReadyRef.current = false;
@@ -803,7 +1080,11 @@ export function GlassLabPage() {
             statsRef.current.upload += performance.now() - t0;
             if (bg.width !== w) bg.width = w;
             if (bg.height !== h) bg.height = h;
-            bg.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(buf, 8, w * h * 4), w, h), 0, 0);
+            bg.getContext('2d')?.putImageData(
+              new ImageData(new Uint8ClampedArray(buf, 8, w * h * 4), w, h),
+              0,
+              0
+            );
             desktopReadyRef.current = true;
             setDesktopState('live');
             renderRef.current(false);
@@ -828,56 +1109,106 @@ export function GlassLabPage() {
     };
   }, [scene]);
 
-  // Desktop source: parameters changed while the desktop is still -> redraw from the texture.
   useEffect(() => {
     if (scene === 'desktop') render(false);
   }, [scene, render]);
-
-  const set = (k: keyof Tuning) => (v: number) => setTuning((t) => ({ ...t, [k]: v }));
 
   return (
     <div className="space-y-6">
       <StudioPageHeader
         title="Glass Test Lab"
-        description="The Dynamic Island's WebGL Liquid Glass engine, drawn with the same renderer and parameters over chosen backgrounds. Clear, Regular and Frosted, dark and light, side by side."
+        description="Unified LiquidGlassEngine workbench — tune Clear, Regular, Frosted, and Tinted optics, compare WebGL2 vs CSS fallback and persisted theme vs preview draft, and verify contrast telemetry."
         actions={
-          <StudioButton size="sm" onClick={() => setTuning(DEFAULT_TUNING)}>
-            Reset
-          </StudioButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <StudioBadge
+              active={!hasUnsavedPreview}
+              label={hasUnsavedPreview ? 'Preview Draft (Unsaved)' : 'Synced with App Theme'}
+            />
+            <StudioButton size="sm" variant="ghost" onClick={resetPreviewToDefaults}>
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset Preview
+            </StudioButton>
+            <StudioButton
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                resetPersistedTheme();
+                setSelectedFamily('regular');
+                setDraftMaterial(createGlassMaterial('regular'));
+                setHasUnsavedPreview(false);
+              }}
+            >
+              Reset App Theme
+            </StudioButton>
+            <StudioButton size="sm" onClick={applyDraftToGlobalTheme} data-glass-lab-apply>
+              <Save className="h-3.5 w-3.5" />
+              Apply to App Theme
+            </StudioButton>
+          </div>
         }
       />
 
+      {/* Scene & Comparison Toolbar */}
       <StudioSection
-        title="Background"
+        title="Environment & Comparison Mode"
         description={
           scene === 'desktop'
             ? desktopState === 'unavailable'
-              ? 'Live desktop capture needs the desktop app (Windows 10 2004 or later).'
-              : 'The real desktop behind this window, through the island’s native capture. This window is hidden from screenshots and screen sharing while this source is on.'
-            : 'Synthetic background input, uploaded to the same texture path as the desktop capture.'
+              ? 'Live desktop capture requires the desktop app on Windows 10 2004+.'
+              : 'Live native desktop capture behind this window via the shared overlay capture pipeline.'
+            : 'All surfaces render through the single shared LiquidGlassEngine over the active environment.'
         }
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <StudioSelect value={scene} onChange={(e) => setScene(e.target.value as Scene)}>
-            {SCENES.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </StudioSelect>
-          <StudioToggle
-            checked={moving}
-            onChange={setMoving}
-            disabled={scene === 'desktop'}
-            label="Moving background"
-            description="Animates the scene; the glass redraws only while it moves."
-          />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="space-y-1.5">
+            <label className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+              <Layers className="h-3.5 w-3.5" />
+              Environment Scene
+            </label>
+            <StudioSelect value={scene} onChange={(e) => setScene(e.target.value as Scene)}>
+              {SCENES.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </StudioSelect>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+              <SplitSquareHorizontal className="h-3.5 w-3.5" />
+              Comparison Tool
+            </label>
+            <StudioSelect
+              value={comparison}
+              disabled={scene === 'apps'}
+              onChange={(e) => setComparison(e.target.value as ComparisonMode)}
+            >
+              {COMPARISON_MODES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </StudioSelect>
+          </div>
+
+          <div className="flex items-end">
+            <StudioToggle
+              checked={moving}
+              onChange={setMoving}
+              disabled={scene === 'desktop'}
+              label="Moving background"
+              description="Continuously animates the scene to measure frame stability."
+            />
+          </div>
         </div>
       </StudioSection>
 
+      {/* Main Optical Stage */}
       <div
         ref={stageRef}
         data-glass-lab-stage
+        data-comparison-mode={comparison}
         className="relative w-full overflow-hidden rounded-2xl border border-[var(--border-default)]"
         style={{ height: STAGE_H }}
       >
@@ -887,9 +1218,12 @@ export function GlassLabPage() {
           className="absolute inset-0"
           style={{ width: stageW, height: STAGE_H }}
         />
+
+        {/* Light spill under WebGL tiles */}
         {tiles.map((t) => {
-          const p = params.get(t.key);
-          return p ? (
+          if (t.backend !== 'webgl') return null;
+          const entry = tileResolved.get(t.key);
+          return entry ? (
             <div
               key={`${t.key}-spill`}
               aria-hidden
@@ -900,11 +1234,13 @@ export function GlassLabPage() {
                 width: t.w * 0.76,
                 height: 18,
                 filter: 'blur(3px)',
-                ...lensSpillStyle(p),
+                ...lensSpillStyle(entry.lensParams),
               }}
             />
           ) : null;
         })}
+
+        {/* Shared single WebGL2 canvas */}
         <canvas
           ref={glRef}
           aria-hidden
@@ -912,96 +1248,335 @@ export function GlassLabPage() {
           className="pointer-events-none absolute inset-0"
           style={{ width: stageW, height: STAGE_H }}
         />
+
+        {/* CSS Fallback tiles (WebGL vs Fallback comparison mode, or when WebGL2 is unavailable) */}
         {tiles.map((t) => {
-          const fg = tileForegrounds.get(t.key);
+          const entry = tileResolved.get(t.key);
+          if (!entry) return null;
+          const useCssFallback = t.backend === 'css-fallback' || !glOk;
+          if (!useCssFallback) return null;
+          const res = entry.cssFallback;
           return (
             <div
-              key={`${t.key}-label`}
-              data-foreground-scheme={fg?.appearanceInfo.foregroundScheme}
-              className="pointer-events-none absolute flex flex-col items-center justify-center text-center"
+              key={`${t.key}-css`}
+              data-lab-backend="css-fallback"
+              data-glass-family={res.family}
+              className="lg-surface pointer-events-none absolute overflow-hidden"
               style={{
-                ...(fg?.cssVars as React.CSSProperties),
+                ...res.containerStyle,
+                position: 'absolute',
                 left: t.x,
                 top: t.y,
                 width: t.w,
                 height: t.h,
-                color: fg?.tokens.primary ?? (t.light ? '#0F172A' : '#F8FAFC'),
-                textShadow: lensLabelShadow(fg ? fg.appearanceInfo.foregroundScheme === 'dark-content' : t.light),
+                borderRadius: t.r,
               }}
             >
-              <span className="text-[13px] font-semibold leading-tight text-fg-primary">
+              {res.renderSpecularLayer && (
+                <div aria-hidden className="lg-specular-layer" style={res.specularStyle} />
+              )}
+              {res.renderEdgeRing && (
+                <div aria-hidden className="lg-edge-ring" style={res.edgeRingStyle} />
+              )}
+            </div>
+          );
+        })}
+
+        {/* Foreground Typography & Labels */}
+        {tiles.map((t) => {
+          const entry = tileResolved.get(t.key);
+          if (!entry) return null;
+          const useCssFallback = t.backend === 'css-fallback' || !glOk;
+          const fg = useCssFallback ? entry.cssFallback.appearanceInfo : entry.fg.appearanceInfo;
+          const cssVars = useCssFallback ? entry.cssFallback.foregroundCssVars : entry.fg.cssVars;
+          const primaryColor = useCssFallback
+            ? entry.cssFallback.foregroundTokens.primary
+            : entry.fg.tokens.primary;
+          const isDarkInk = fg.foregroundScheme === 'dark-content';
+          return (
+            <div
+              key={`${t.key}-label`}
+              data-foreground-scheme={fg.foregroundScheme}
+              data-glass-family={entry.material.family}
+              data-tile-backend={useCssFallback ? 'css-fallback' : 'webgl-lens'}
+              className="pointer-events-none absolute flex flex-col items-center justify-center px-3 text-center"
+              style={{
+                ...(cssVars as React.CSSProperties),
+                left: t.x,
+                top: t.y,
+                width: t.w,
+                height: t.h,
+                color: primaryColor,
+                textShadow: useCssFallback ? undefined : lensLabelShadow(isDarkInk),
+              }}
+            >
+              <span className="text-[12.5px] font-semibold leading-tight text-fg-primary">
                 {t.label}
               </span>
               {t.sub && (
-                <span className="mt-1 text-[11px] font-medium text-fg-secondary">
-                  {t.sub}
-                  {fg ? ` · ${fg.appearanceInfo.primaryContrast.toFixed(1)}:1` : ''}
+                <span className="mt-1 text-[10.5px] font-medium text-fg-secondary">
+                  {t.sub} · {fg.primaryContrast.toFixed(1)}:1
                 </span>
               )}
             </div>
           );
         })}
+
+        {/* Per-band telemetry in Application Environments scene */}
         {scene === 'apps' &&
           tiles.map((t, i) => {
             const band = APP_BANDS[i];
-            const p = params.get(t.key);
-            if (!band || !p) return null;
+            const entry = tileResolved.get(t.key);
+            if (!band || !entry) return null;
             const lightness = bandLightness[t.key];
-            const veil = lensVeilAmount(p, lightness ?? band.luminance);
+            const veil = lensVeilAmount(entry.lensParams, lightness ?? band.luminance);
             return (
               <div
                 key={`${t.key}-diag`}
                 data-glass-lab-diag={band.id}
                 data-veil-applied={veil.toFixed(4)}
-                className="pointer-events-none absolute rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] leading-snug text-white"
-                style={{ left: 12, top: i * APP_BAND_H + APP_BAND_H - 40 }}
+                className="pointer-events-none absolute rounded-md bg-black/65 px-2 py-1 font-mono text-[10px] leading-snug text-white"
+                style={{ left: 12, top: i * APP_BAND_H + APP_BAND_H - 42 }}
               >
                 <span className="font-sans text-[11px] font-semibold">{band.label}</span>
-                {` · backdrop L ${lightness !== undefined ? lightness.toFixed(2) : '—'}`}
+                {` · L ${lightness !== undefined ? lightness.toFixed(2) : band.luminance.toFixed(2)}`}
                 <br />
-                {`clear/dark · veil ${(veil * 100).toFixed(1)}% · blur ${p.blurPx.toFixed(1)} · sat ${p.saturation} · path webgl-lens`}
+                {`${entry.material.family} · veil ${(veil * 100).toFixed(1)}% · blur ${entry.lensParams.blurPx.toFixed(1)} · sat ${entry.lensParams.saturation} · webgl-lens`}
               </div>
             );
           })}
-        {!glOk && (
-          <div className="absolute inset-0 grid place-items-center bg-black/60 text-sm text-white">
-            WebGL2 is unavailable: the glass falls back to its CSS look.
-          </div>
-        )}
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <StudioSection title="Optics" description="Shared material settings, applied to every family.">
-          <div className="space-y-3.5">
-            <StudioSlider label="Transmission" value={tuning.transmission} min={0} max={1} step={0.01} onChange={set('transmission')} valueLabel={`${Math.round(tuning.transmission * 100)}%`} />
-            <StudioSlider label="Tint intensity" value={tuning.tint} min={0} max={1} step={0.01} onChange={set('tint')} valueLabel={tuning.tint.toFixed(2)} />
-            <StudioSlider label="Blur radius" value={tuning.blur} min={0} max={40} step={1} onChange={set('blur')} valueLabel={`${tuning.blur}`} />
-            <StudioSlider label="Refraction strength" value={tuning.refraction} min={0} max={1} step={0.01} onChange={set('refraction')} valueLabel={tuning.refraction.toFixed(2)} />
-            <StudioSlider label="Lens thickness" value={tuning.thickness} min={0} max={1} step={0.01} onChange={set('thickness')} valueLabel={tuning.thickness.toFixed(2)} />
+      {/* Live Engine Diagnostics Strip */}
+      <StudioSection
+        title="Engine Diagnostics"
+        description="Live runtime inspection of the active shared LiquidGlassEngine backend, optical outputs, and frame performance."
+      >
+        <div
+          data-glass-lab-diagnostics
+          className="grid grid-cols-2 gap-3 text-[11px] sm:grid-cols-4 xl:grid-cols-7"
+        >
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Backend</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">{activeDiag.backend}</p>
           </div>
-        </StudioSection>
-        <StudioSection title="Light & adaptation" description="Reflections. Brightness adaptation is off by default: the material must not change with what is behind it.">
-          <div className="space-y-3.5">
-            <StudioSlider label="Specular intensity" value={tuning.specular} min={0} max={1} step={0.01} onChange={set('specular')} valueLabel={tuning.specular.toFixed(2)} />
-            <StudioSlider label="Edge lighting" value={tuning.edge} min={0} max={1} step={0.01} onChange={set('edge')} valueLabel={tuning.edge.toFixed(2)} />
-            <StudioSlider label="Background brightness adaptation" value={tuning.adaptation} min={0} max={2} step={0.05} onChange={set('adaptation')} valueLabel={`${Math.round(tuning.adaptation * 100)}%`} />
-            <StudioSlider label="Component size" value={tuning.size} min={0.7} max={1.4} step={0.05} onChange={set('size')} valueLabel={`${Math.round(tuning.size * 100)}%`} />
-            <p className="pt-1 text-[11px] text-[var(--text-tertiary)]" data-glass-lab-stats>
-              {tiles.length} surfaces, 1 WebGL2 context · draw {stats.drawMs.toFixed(2)} ms · upload{' '}
-              {stats.uploadMs.toFixed(2)} ms · {stats.fps.toFixed(0)} frames/s
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Material Family</p>
+            <p className="mt-0.5 font-mono font-semibold capitalize text-white">{activeDiag.family}</p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Backdrop / Capture</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">
+              {activeDiag.backdropSource} ({activeDiag.captureStatus})
             </p>
           </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Frame Perf</p>
+            <p className="mt-0.5 font-mono font-semibold text-white" data-glass-lab-stats>
+              {stats.drawMs.toFixed(2)}ms · {stats.fps.toFixed(0)} fps
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Veil / Scatter</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">
+              {(activeDiag.veilApplied * 100).toFixed(1)}% /{' '}
+              {((activeDiag.lensParams?.scatter ?? 0) * 100).toFixed(0)}%
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Blur / Refraction</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">
+              {(activeDiag.lensParams?.blurPx ?? 0).toFixed(1)}px /{' '}
+              {(activeDiag.lensParams?.pullPx ?? 0).toFixed(1)}px
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-2.5">
+            <p className="text-[10px] uppercase tracking-wider text-[var(--text-tertiary)]">Env Adaptation</p>
+            <p className="mt-0.5 font-mono font-semibold text-white">
+              {activeDiag.adaptation.enabled
+                ? `ON (${Math.round(activeDiag.adaptation.intensity * 100)}%)`
+                : 'OFF (Invariant)'}
+            </p>
+          </div>
+        </div>
+      </StudioSection>
+
+      {/* Unified Material Controls */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <StudioSection
+          title="Material Family & Optical Properties"
+          description="Drives the canonical LiquidGlassMaterial descriptor shared across WebGL2 and CSS fallback."
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {GLASS_MATERIAL_FAMILIES.map((fam) => {
+                const active = selectedFamily === fam;
+                return (
+                  <button
+                    key={fam}
+                    type="button"
+                    data-lab-family={fam}
+                    onClick={() => selectFamily(fam)}
+                    className={`rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-white bg-[var(--surface-2)] text-white'
+                        : 'border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] hover:border-[var(--border-default)] hover:text-white'
+                    }`}
+                  >
+                    <p className="text-xs font-semibold">{MATERIAL_FAMILY_META[fam].shortLabel}</p>
+                    <p className="mt-0.5 truncate text-[10px] opacity-70">
+                      T {Math.round(MATERIAL_FAMILY_PRESETS[fam].transmission * 100)}% · D{' '}
+                      {Math.round(MATERIAL_FAMILY_PRESETS[fam].diffusion * 100)}%
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <StudioSlider
+              label="Transmission"
+              value={draftMaterial.transmission}
+              min={0.1}
+              max={1}
+              step={0.01}
+              onChange={(v) => patchDraft({ transmission: v })}
+              valueLabel={`${Math.round(draftMaterial.transmission * 100)}%`}
+            />
+            <StudioSlider
+              label="Refraction"
+              value={draftMaterial.refraction}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => patchDraft({ refraction: v })}
+              valueLabel={`${Math.round(draftMaterial.refraction * 100)}%`}
+            />
+            <StudioSlider
+              label="Diffusion (Frosting)"
+              value={draftMaterial.diffusion}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => patchDraft({ diffusion: v })}
+              valueLabel={`${Math.round(draftMaterial.diffusion * 100)}%`}
+            />
+            <StudioSlider
+              label="Specular Intensity"
+              value={draftMaterial.specular}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => patchDraft({ specular: v })}
+              valueLabel={`${Math.round(draftMaterial.specular * 100)}%`}
+            />
+          </div>
+        </StudioSection>
+
+        <StudioSection
+          title="Tint, Depth & Environment Adaptation"
+          description="Adaptive Typography adapts independently; keep material brightness adaptation OFF to preserve invariant glass identity."
+        >
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--app-bg)] px-3 py-2">
+              <div>
+                <p className="text-xs font-medium text-white">Material Tint</p>
+                <p className="text-[10.5px] text-[var(--text-secondary)]">
+                  Neutral or chromatic tint contribution (bounded to preserve transparency).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {['#FFFFFF', '#38BDF8', '#A855F7', '#10B981', '#F59E0B'].map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Tint ${hex}`}
+                    onClick={() => patchDraft({ tint: hex })}
+                    className={`h-5 w-5 rounded-full border ${
+                      draftMaterial.tint.toUpperCase() === hex
+                        ? 'scale-110 border-white ring-2 ring-white/40'
+                        : 'border-white/25'
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  aria-label="Custom material tint"
+                  value={draftMaterial.tint}
+                  onChange={(e) => patchDraft({ tint: e.target.value.toUpperCase() })}
+                  className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+              </div>
+            </div>
+
+            <StudioSlider
+              label="Tint Strength"
+              value={draftMaterial.tintStrength}
+              min={0}
+              max={0.65}
+              step={0.01}
+              onChange={(v) => patchDraft({ tintStrength: v })}
+              valueLabel={`${Math.round(draftMaterial.tintStrength * 100)}%`}
+            />
+            <StudioSlider
+              label="Optical Depth"
+              value={draftMaterial.depth}
+              min={0}
+              max={1}
+              step={0.01}
+              onChange={(v) => patchDraft({ depth: v })}
+              valueLabel={`${Math.round(draftMaterial.depth * 100)}%`}
+            />
+            <StudioToggle
+              checked={draftMaterial.environmentAdaptation.enabled}
+              onChange={(enabled) =>
+                patchDraft({
+                  environmentAdaptation: {
+                    enabled,
+                    intensity: enabled
+                      ? Math.max(0.25, draftMaterial.environmentAdaptation.intensity || 0.5)
+                      : 0,
+                  },
+                })
+              }
+              label="Environment Veil Adaptation (Experimental)"
+              description="Off by default so the glass never darkens unexpectedly over bright apps."
+            />
+            {draftMaterial.environmentAdaptation.enabled && (
+              <StudioSlider
+                label="Adaptation Intensity"
+                value={draftMaterial.environmentAdaptation.intensity}
+                min={0}
+                max={1}
+                step={0.05}
+                onChange={(intensity) =>
+                  patchDraft({ environmentAdaptation: { enabled: true, intensity } })
+                }
+                valueLabel={`${Math.round(draftMaterial.environmentAdaptation.intensity * 100)}%`}
+              />
+            )}
+            <StudioSlider
+              label="Preview Surface Scale"
+              value={sizeScale}
+              min={0.75}
+              max={1.3}
+              step={0.05}
+              onChange={setSizeScale}
+              valueLabel={`${Math.round(sizeScale * 100)}%`}
+            />
+          </div>
         </StudioSection>
       </div>
 
+      {/* Adaptive Typography & WCAG Contrast Matrix */}
       <StudioSection
         title="Typography & Adaptive Contrast Lab"
-        description="Live verification using LiquidGlassEngine.resolve() and semantic CSS tokens across white, black, gray, colorful, wallpaper, and Clear/Regular/Frosted glass surfaces."
+        description="Live verification using LiquidGlassEngine.resolve() across Clear, Regular, Frosted, and Tinted materials — confirming Adaptive Typography stays independent from material opacity."
       >
         <div data-contrast-lab className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--app-bg)] p-1">
-              {(['all', 'clear', 'regular', 'frosted'] as const).map((mat) => {
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--app-bg)] p-1">
+              {(['all', 'clear', 'regular', 'frosted', 'tinted'] as const).map((mat) => {
                 const active = labMaterialFilter === mat;
                 return (
                   <button
@@ -1015,7 +1590,7 @@ export function GlassLabPage() {
                         : 'text-[var(--text-secondary)] hover:text-white'
                     }`}
                   >
-                    {mat === 'all' ? 'All Materials (Spec Matrix)' : `${mat} Over All Surfaces`}
+                    {mat === 'all' ? 'All 4 Families (Matrix)' : `${mat} Glass`}
                   </button>
                 );
               })}
@@ -1029,7 +1604,7 @@ export function GlassLabPage() {
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {aaPassCount}/{contrastLabResults.length} WCAG AA Pass (&gt;= 4.5:1)
               </span>
-              <div className="min-w-[180px]">
+              <div className="min-w-[160px]">
                 <StudioToggle
                   checked={labHighContrast}
                   onChange={setLabHighContrast}
@@ -1058,7 +1633,6 @@ export function GlassLabPage() {
                     style={resolved.containerStyle}
                     className="relative space-y-2.5 p-3.5"
                   >
-                    {/* Specimen 1 & 2 & 6: Primary Heading, Secondary Heading, Icon */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h4 className="text-[13px] font-bold leading-tight text-fg-primary">
@@ -1073,7 +1647,6 @@ export function GlassLabPage() {
                       </span>
                     </div>
 
-                    {/* Specimen 3, 4, 5: Body text, Description, Metadata */}
                     <div className="space-y-1">
                       <p className="text-[12px] font-medium leading-snug text-fg-primary">
                         Primary body text remains crisp on every surface.
@@ -1082,11 +1655,12 @@ export function GlassLabPage() {
                         {item.description}
                       </p>
                       <p className="text-[10px] font-medium text-fg-tertiary">
-                        Metadata · Lum {info.effectiveLuminance.toFixed(2)} · {info.contrastMode} contrast
+                        Lum {info.effectiveLuminance.toFixed(2)} · Trans{' '}
+                        {Math.round(resolved.material.transmission * 100)}% · Diff{' '}
+                        {Math.round(resolved.material.diffusion * 100)}%
                       </p>
                     </div>
 
-                    {/* Specimen 7, 8, 9: Button, Selected Item, Disabled Item */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       <button
                         type="button"
@@ -1107,7 +1681,6 @@ export function GlassLabPage() {
                       </span>
                     </div>
 
-                    {/* Live WCAG Contrast Telemetry Bar */}
                     <div className="flex items-center justify-between gap-2 border-t border-glass-border pt-2 text-[10px] font-tabular">
                       <span className="inline-flex items-center gap-1 font-semibold text-fg-primary">
                         {passPrimary ? (

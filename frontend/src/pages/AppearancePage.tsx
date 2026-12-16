@@ -34,8 +34,10 @@ import {
 
 const APPEARANCE_MODES: IslandAppearanceMode[] = ['notch', 'dynamic_island', 'adaptive'];
 const MATERIAL_VARIANTS: Array<{ value: GlassMaterialVariant; label: string }> = [
-  { value: 'regular', label: 'Regular Liquid Glass' },
-  { value: 'clear', label: 'Clear Liquid Glass' },
+  { value: 'clear', label: 'Clear Glass' },
+  { value: 'regular', label: 'Regular Glass' },
+  { value: 'frosted', label: 'Frosted Glass' },
+  { value: 'tinted', label: 'Tinted Glass' },
   { value: 'thin', label: 'Thin Glass' },
   { value: 'ultra-thin', label: 'Ultra Thin Glass' },
   { value: 'thick', label: 'Thick Glass' },
@@ -391,6 +393,67 @@ export function AppearancePage() {
                 }
               />
 
+              <StudioRow
+                label="Global Material Family"
+                description="Controls the shared material family across subscribed glass surfaces."
+                control={
+                  <div className="w-44">
+                    <StudioSelect
+                      value={glassTheme.materialFamily}
+                      onChange={(e) =>
+                        setGlassTheme({
+                          materialFamily: e.target.value as typeof glassTheme.materialFamily,
+                        })
+                      }
+                    >
+                      <option value="auto">Auto (By Surface Role)</option>
+                      <option value="clear">Clear Glass</option>
+                      <option value="regular">Regular Glass</option>
+                      <option value="frosted">Frosted Glass</option>
+                      <option value="tinted">Tinted Glass</option>
+                    </StudioSelect>
+                  </div>
+                }
+              />
+
+              <StudioRow
+                label="Glass Tint"
+                description="Shared tint color propagated across glass surfaces."
+                control={
+                  <div className="flex items-center gap-2">
+                    <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)] px-2 py-1">
+                      <input
+                        type="color"
+                        value={glassTheme.glassTint}
+                        onChange={(e) => setGlassTheme({ glassTint: e.target.value.toUpperCase() })}
+                        aria-label="Global glass tint"
+                        className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                      <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                        {glassTheme.glassTint}
+                      </span>
+                    </label>
+                    {glassTheme.glassTint.toUpperCase() !== '#FFFFFF' && (
+                      <StudioButton
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setGlassTheme({ glassTint: '#FFFFFF' })}
+                        title="Reset neutral tint"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                      </StudioButton>
+                    )}
+                  </div>
+                }
+              />
+
+              <StudioToggle
+                checked={glassTheme.transparency}
+                onChange={(checked) => setGlassTheme({ transparency: checked })}
+                label="Transparency"
+                description="Disable for near-opaque surfaces while preserving adaptive typography."
+              />
+
               <StudioSlider
                 label={t('settings:liquidGlass.opacity')}
                 valueLabel={`${Math.round(glassTheme.materialIntensity * 100)}%`}
@@ -399,6 +462,36 @@ export function AppearancePage() {
                 step={0.05}
                 value={glassTheme.materialIntensity}
                 onChange={(v) => setGlassTheme({ materialIntensity: v })}
+              />
+
+              <StudioSlider
+                label="Blur & Diffusion Intensity"
+                valueLabel={`${Math.round(glassTheme.blurIntensity * 100)}%`}
+                min={0.4}
+                max={1.6}
+                step={0.05}
+                value={glassTheme.blurIntensity}
+                onChange={(v) => setGlassTheme({ blurIntensity: v })}
+              />
+
+              <StudioSlider
+                label="Specular Intensity"
+                valueLabel={`${Math.round(glassTheme.specularIntensity * 100)}%`}
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={glassTheme.specularIntensity}
+                onChange={(v) => setGlassTheme({ specularIntensity: v })}
+              />
+
+              <StudioSlider
+                label="Optical Depth"
+                valueLabel={`${Math.round(glassTheme.depthIntensity * 100)}%`}
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={glassTheme.depthIntensity}
+                onChange={(v) => setGlassTheme({ depthIntensity: v })}
               />
             </div>
           </StudioSection>

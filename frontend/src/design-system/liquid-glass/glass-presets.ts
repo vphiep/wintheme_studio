@@ -1,8 +1,11 @@
 import type { GlassMaterialVariant } from '../../types/liquidGlass';
+import type { GlassMaterialFamily } from './LiquidGlassMaterialModel';
 
 export type GlassSurfaceRole =
   | 'dynamic-island'
   | 'status-bar'
+  | 'floating-pill'
+  | 'hud-toast'
   | 'quick-menu'
   | 'control-center'
   | 'notification-center'
@@ -11,92 +14,146 @@ export type GlassSurfaceRole =
   | 'popover'
   | 'context-menu'
   | 'dock'
-  | 'panel';
+  | 'panel'
+  | 'themed-surface';
 
 export interface GlassRolePreset {
   role: GlassSurfaceRole;
+  /** Canonical foundational family for this surface role. */
+  family: GlassMaterialFamily;
+  /** Backward-compatible variant alias aligned with `family`. */
   variant: GlassMaterialVariant;
   radiusPx: number;
   elevated: boolean;
+  shadowIntensity: number;
   specularStrength: number;
 }
 
 export const GLASS_ROLE_PRESETS: Record<GlassSurfaceRole, GlassRolePreset> = {
   'dynamic-island': {
     role: 'dynamic-island',
-    variant: 'regular',
+    family: 'clear',
+    variant: 'clear',
     radiusPx: 32,
     elevated: true,
+    shadowIntensity: 0,
     specularStrength: 1.0,
   },
   'status-bar': {
     role: 'status-bar',
-    variant: 'thin',
+    family: 'clear',
+    variant: 'clear',
     radiusPx: 9999,
     elevated: false,
-    specularStrength: 0.75,
+    shadowIntensity: 0,
+    specularStrength: 0.78,
+  },
+  'floating-pill': {
+    role: 'floating-pill',
+    family: 'clear',
+    variant: 'clear',
+    radiusPx: 999,
+    elevated: false,
+    shadowIntensity: 0,
+    specularStrength: 0.85,
+  },
+  'hud-toast': {
+    role: 'hud-toast',
+    family: 'regular',
+    variant: 'regular',
+    radiusPx: 24,
+    elevated: false,
+    shadowIntensity: 0.16,
+    specularStrength: 0.78,
   },
   'quick-menu': {
     role: 'quick-menu',
-    variant: 'thick',
+    family: 'frosted',
+    variant: 'frosted',
     radiusPx: 20,
     elevated: true,
-    specularStrength: 0.85,
+    shadowIntensity: 0.34,
+    specularStrength: 0.76,
   },
   'control-center': {
     role: 'control-center',
-    variant: 'thick',
-    radiusPx: 26,
-    elevated: true,
-    specularStrength: 0.9,
-  },
-  'notification-center': {
-    role: 'notification-center',
+    family: 'regular',
     variant: 'regular',
     radiusPx: 24,
     elevated: true,
-    specularStrength: 0.85,
+    shadowIntensity: 0.36,
+    specularStrength: 0.84,
+  },
+  'notification-center': {
+    role: 'notification-center',
+    family: 'regular',
+    variant: 'regular',
+    radiusPx: 24,
+    elevated: true,
+    shadowIntensity: 0.28,
+    specularStrength: 0.82,
   },
   widget: {
     role: 'widget',
-    variant: 'thin',
+    family: 'regular',
+    variant: 'regular',
     radiusPx: 22,
     elevated: false,
-    specularStrength: 0.8,
+    shadowIntensity: 0.18,
+    specularStrength: 0.78,
   },
   launcher: {
     role: 'launcher',
-    variant: 'thick',
+    family: 'frosted',
+    variant: 'frosted',
     radiusPx: 28,
     elevated: true,
-    specularStrength: 0.9,
+    shadowIntensity: 0.38,
+    specularStrength: 0.82,
   },
   popover: {
     role: 'popover',
-    variant: 'thick',
+    family: 'regular',
+    variant: 'regular',
     radiusPx: 18,
     elevated: true,
-    specularStrength: 0.85,
+    shadowIntensity: 0.34,
+    specularStrength: 0.8,
   },
   'context-menu': {
     role: 'context-menu',
-    variant: 'thick',
+    family: 'frosted',
+    variant: 'frosted',
     radiusPx: 14,
     elevated: true,
-    specularStrength: 0.8,
+    shadowIntensity: 0.34,
+    specularStrength: 0.74,
   },
   dock: {
     role: 'dock',
-    variant: 'thin',
-    radiusPx: 28,
-    elevated: true,
-    specularStrength: 0.95,
+    family: 'regular',
+    variant: 'regular',
+    radiusPx: 24,
+    elevated: false,
+    shadowIntensity: 0.22,
+    specularStrength: 0.86,
   },
   panel: {
     role: 'panel',
-    variant: 'regular',
+    family: 'frosted',
+    variant: 'frosted',
     radiusPx: 18,
     elevated: false,
-    specularStrength: 0.7,
+    shadowIntensity: 0.2,
+    specularStrength: 0.68,
+  },
+  'themed-surface': {
+    role: 'themed-surface',
+    family: 'tinted',
+    variant: 'tinted',
+    radiusPx: 24,
+    elevated: true,
+    shadowIntensity: 0.28,
+    specularStrength: 0.84,
   },
 };

@@ -44,6 +44,7 @@ export interface MusicControlRowProps {
   pinnedMedia?: IslandPinnedMediaSettings;
   onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
   pinPlacement?: 'up' | 'down';
+  tone?: 'dark' | 'light' | 'adaptive';
   /** Fill of the play button; white when omitted. */
   accent?: string;
   size?: MusicControlSize;
@@ -69,6 +70,7 @@ export function MusicControlRow({
   pinnedMedia,
   onChangePinnedMedia,
   pinPlacement = 'up',
+  tone,
   accent,
   size = 'sm',
   justify = 'between',
@@ -187,6 +189,7 @@ export function MusicControlRow({
             onChange={onChangePinnedMedia}
             onActivity={onActivity}
             placement={pinPlacement}
+            tone={tone}
             className={`flex shrink-0 items-center justify-center [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:p-0 ${s.pin}`}
           />
         ) : (

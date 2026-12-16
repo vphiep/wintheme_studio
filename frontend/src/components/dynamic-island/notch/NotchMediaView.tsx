@@ -50,6 +50,7 @@ interface NotchMediaViewProps {
   onActivity: () => void;
   pinnedMedia?: IslandPinnedMediaSettings;
   onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
+  tone?: 'dark' | 'light' | 'adaptive';
 }
 
 /**
@@ -78,6 +79,7 @@ export function NotchMediaView({
   onActivity,
   pinnedMedia,
   onChangePinnedMedia,
+  tone,
   liked,
   onToggleLike,
 }: NotchMediaViewProps) {
@@ -376,6 +378,7 @@ export function NotchMediaView({
             canSkipNext={canSkipNext}
             pinnedMedia={pinnedMedia}
             onChangePinnedMedia={onChangePinnedMedia}
+            tone={tone}
             pinPlacement="down"
             size="md"
             justify="center"
@@ -394,6 +397,7 @@ export function NotchMediaView({
                   visible={hovered}
                   compact
                   accentHex={activeColor}
+                  tone={tone}
                   onOpenQueue={onOpenQueue}
                   onActivity={onActivity}
                 />

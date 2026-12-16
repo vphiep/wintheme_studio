@@ -9,7 +9,12 @@
  * Everything here is pure math (no DOM), so it is unit-testable and cheap to recompute.
  */
 
-import { hexToRgbTuple, isValidHexColor } from './LiquidGlassEngine.ts';
+import {
+  hexToRgbTuple,
+  isValidHexColor,
+  validateLiquidGlassMaterial,
+  type LiquidGlassMaterial,
+} from './LiquidGlassMaterialModel.ts';
 import {
   resolveGlassAppearance,
   type ResolvedGlassAppearance,
@@ -251,11 +256,20 @@ export function applyVariantToGlassSettings(
         refraction: clamp01(settings.refraction * 1.08),
       };
     case 'thick':
+    case 'frosted':
       return {
         ...settings,
         opacity: clamp01(settings.opacity * 1.32 + 0.08),
         thickness: clamp01(settings.thickness * 1.2 + 0.1),
         blur: clamp(settings.blur * 1.3, 0, 40, settings.blur),
+      };
+    case 'tinted':
+      return {
+        ...settings,
+        opacity: clamp01(settings.opacity * 0.96),
+        blur: clamp(settings.blur * 1.05, 0, 40, settings.blur),
+        refraction: clamp01(settings.refraction * 0.92),
+        ambient_tint: clamp01(Math.max(settings.ambient_tint, 0.72)),
       };
     case 'dark':
       return {
@@ -296,6 +310,47 @@ export function materialConfigFromSettings(
     ambientTint: s.ambient_tint,
     fluidMotion: s.fluid_motion,
     lightDirection: lightDirectionFromAngle(s.light_angle),
+  };
+}
+
+/**
+ * Projects the canonical `LiquidGlassMaterial` model into `LiquidGlassMaterialConfig` so the
+ * SVG/CSS overlay optics path stays synchronized with the WebGL2 and CSS component backends.
+ */
+export function materialConfigFromUnified(
+  rawMaterial: LiquidGlassMaterial,
+  baseSettings?: Partial<IslandGlassMaterialSettings> | null,
+  ambientOverride?: string | null
+): LiquidGlassMaterialConfig {
+  const m = validateLiquidGlassMaterial(rawMaterial);
+  const base = normalizeIslandGlassSettings(baseSettings);
+  const opacity = clamp(1 - m.transmission * 0.85, 0.06, 0.82, base.opacity);
+  const blur = clamp(Math.round(m.diffusion * 36), 0, 40, base.blur);
+  const color =
+    ambientOverride && isValidHexColor(ambientOverride)
+      ? ambientOverride
+      : isValidHexColor(m.tint) && m.tint !== '#FFFFFF' && m.tint !== '#F8FAFC'
+      ? m.tint
+      : '#38BDF8';
+  const ambientTint =
+    m.family === 'tinted'
+      ? clamp(Math.max(base.ambient_tint, m.tintStrength * 2.2), 0, 1, 0.72)
+      : clamp(m.tintStrength * 2.2, 0, 1, base.ambient_tint);
+
+  return {
+    thickness: clamp(0.32 + m.depth * 0.62, 0, 1, base.thickness),
+    opacity,
+    blur,
+    refraction: m.refraction,
+    specularIntensity: m.specular,
+    edgeLightingIntensity: clamp(0.35 + m.specular * 0.65, 0, 1, base.edge_lighting_intensity),
+    innerShadowIntensity: clamp(0.12 + m.depth * 0.42, 0, 1, base.inner_shadow_intensity),
+    dispersion: clamp(base.dispersion * (0.45 + m.refraction * 0.75), 0, 1, base.dispersion),
+    depth: m.depth,
+    ambientColor: color,
+    ambientTint,
+    fluidMotion: base.fluid_motion,
+    lightDirection: lightDirectionFromAngle(base.light_angle),
   };
 }
 

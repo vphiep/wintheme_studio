@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::errors::AppResult;
 use crate::models::settings::AppPreferences;
 use crate::platform::startup::StartupManager;
+use crate::platform::win32::Win32Platform;
 use crate::windows::island_window::{IslandWindowManager, DYNAMIC_ISLAND_LABEL};
 use crate::windows::lifecycle::WindowLifecycleManager;
 use crate::windows::tray_manager::{SystemTrayManager, TrayAction};
@@ -19,23 +20,26 @@ pub struct ApplicationStateManager;
 impl ApplicationStateManager {
     /// Initializes startup state, lifecycle flags, initial window visibility, and native System Tray.
     pub fn initialize(app: &AppHandle, prefs: &AppPreferences) {
+        let isolated_debug = Win32Platform::debug_instance_id().is_some();
         WindowLifecycleManager::configure_from_preferences(prefs);
 
-        if prefs.start_with_windows {
+        if prefs.start_with_windows && !isolated_debug {
             if let Err(err) = StartupManager::sync_from_preferences(prefs) {
                 tracing::warn!("Could not synchronize Windows startup entry: {}", err);
             }
         }
 
-        let start_hidden = StartupManager::launched_hidden(prefs);
+        let start_hidden = !isolated_debug && StartupManager::launched_hidden(prefs);
         WindowLifecycleManager::apply_startup_visibility(app, start_hidden);
 
-        SystemTrayManager::start(
-            app.clone(),
-            prefs.show_tray_icon,
-            |handle| Self::is_dynamic_island_active(handle),
-            |handle, action| Self::handle_tray_action(handle, action),
-        );
+        if !isolated_debug {
+            SystemTrayManager::start(
+                app.clone(),
+                prefs.show_tray_icon,
+                |handle| Self::is_dynamic_island_active(handle),
+                |handle, action| Self::handle_tray_action(handle, action),
+            );
+        }
     }
 
     pub fn is_dynamic_island_active(app: &AppHandle) -> bool {

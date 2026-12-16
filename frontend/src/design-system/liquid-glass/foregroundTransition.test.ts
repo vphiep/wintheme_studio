@@ -138,3 +138,72 @@ test('scheme hysteresis: a backdrop near the boundary does not flip the labels b
   // Without history the decision is unchanged.
   assert.equal(just(edge + 0.01), just(edge + 0.01, undefined));
 });
+
+test('transition: transparent scrim fades in/out without passing through black', () => {
+  const ft = new ForegroundTransition({ '--glass-scrim-bg': 'transparent' });
+  assert.equal(ft.retarget({ '--glass-scrim-bg': 'rgba(255, 255, 255, 0.26)' }, 0), true);
+  for (const t of [24, 64, 120, 180]) {
+    const c = parseCssColor(ft.sample(t).values['--glass-scrim-bg'])!;
+    assert.ok(c[0] >= 245 && c[1] >= 245 && c[2] >= 245, `t=${t} stayed white (${c.join(',')})`);
+    assert.ok(c[3] > 0 && c[3] <= 0.261, `t=${t} alpha=${c[3]}`);
+  }
+  ft.retarget({ '--glass-scrim-bg': 'transparent' }, 500);
+  const fading = parseCssColor(ft.sample(560).values['--glass-scrim-bg'])!;
+  assert.ok(fading[0] >= 245 && fading[1] >= 245 && fading[2] >= 245, 'fade-out keeps white hue');
+  assert.equal(ft.sample(1000).values['--glass-scrim-bg'], 'transparent');
+});
+
+test('transition: rapid 5-app Alt+Tab sequence keeps hierarchy aligned and settles on latest target', () => {
+  const desktop = resolveGlassAppearance({
+    material: 'clear',
+    explicitSurfaceMode: 'dark',
+    backgroundLuminance: 0.16,
+    backgroundColor: '#1E293B',
+  });
+  const browserLight = resolveGlassAppearance({
+    material: 'clear',
+    explicitSurfaceMode: 'dark',
+    backgroundLuminance: 0.96,
+    backgroundColor: '#FFFFFF',
+  });
+  const vscode = resolveGlassAppearance({
+    material: 'clear',
+    explicitSurfaceMode: 'dark',
+    backgroundLuminance: 0.12,
+    backgroundColor: '#1E1E1E',
+  });
+  const explorer = resolveGlassAppearance({
+    material: 'clear',
+    explicitSurfaceMode: 'dark',
+    backgroundLuminance: 0.94,
+    backgroundColor: '#F3F3F3',
+  });
+  const colorful = resolveGlassAppearance({
+    material: 'clear',
+    explicitSurfaceMode: 'dark',
+    backgroundLuminance: 0.32,
+    backgroundColor: '#6D28D9',
+  });
+
+  const ft = new ForegroundTransition(desktop.cssVars);
+  const sequence = [browserLight, vscode, explorer, colorful, browserLight];
+  let now = 0;
+  for (const bundle of sequence) {
+    ft.retarget(bundle.cssVars, now);
+    // Interrupt well before the 260 ms settle time (80 ms per Alt+Tab hop).
+    for (let step = 0; step < 5; step++) {
+      now += 16;
+      const v = ft.sample(now).values;
+      const p = parseCssColor(v['--foreground-primary'])!;
+      const s = parseCssColor(v['--foreground-secondary'])!;
+      const icon = parseCssColor(v['--foreground-icon'])!;
+      // Primary, secondary, and icon stay synchronized on the same clock.
+      assert.ok(Math.abs(relativeLuminance([p[0], p[1], p[2]]) - relativeLuminance([icon[0], icon[1], icon[2]])) < 0.08);
+      assert.ok(s[3] <= p[3] + 0.01);
+    }
+  }
+  const settled = ft.sample(now + 600);
+  assert.equal(settled.settled, true);
+  assert.equal(settled.values['--foreground-primary'], browserLight.tokens.primary);
+  assert.equal(settled.values['--foreground-icon'], browserLight.tokens.icon);
+});

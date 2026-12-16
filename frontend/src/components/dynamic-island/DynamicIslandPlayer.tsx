@@ -22,6 +22,7 @@ import {
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
 import { useAmbientColor } from '../../design-system/ambient-color';
+import { useGlassSurface } from '../../design-system/liquid-glass';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import { useI18n } from '../../localization';
 import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
@@ -45,7 +46,7 @@ import { RadialMediaStudioView } from './RadialMediaStudioView';
 import { MusicControlRow } from './MusicControlRow';
 import type { IslandPinnedMediaSettings } from '../../types/liquidGlass';
 import { MarqueeText } from './MarqueeText';
-import { QueueShortcutButton, UpNextHoverChip } from '../queue/UpNextHoverChip';
+import { QueueShortcutButton } from '../queue/UpNextHoverChip';
 
 export type MusicViewMode =
   | 'compact_pill'
@@ -94,6 +95,7 @@ interface DynamicIslandPlayerProps {
   onSetVolume?: (percent: number) => void;
   onSelectSession?: (sessionId: string | null) => void;
   onOverrideType?: (type: MediaContentType | null) => void;
+  tone?: 'dark' | 'light' | 'adaptive';
   onMediaAction?: (action: 'play' | 'pause' | 'toggle' | 'next' | 'previous') => void;
   onUpdateMedia?: (media: MediaSessionInfo) => void;
   onSeekMedia?: (positionSeconds: number) => Promise<boolean> | void;
@@ -130,6 +132,7 @@ export function DynamicIslandPlayer({
   onSetVolume,
   onSelectSession,
   onOverrideType,
+  tone,
   onMediaAction,
   onUpdateMedia,
   onSeekMedia,
@@ -179,6 +182,11 @@ export function DynamicIslandPlayer({
 
   const sessions = state.media.sessions ?? [];
   const hasMultipleSessions = sessions.length > 1;
+  const popupGlass = useGlassSurface({
+    role: 'popover',
+    appearance: tone && tone !== 'adaptive' ? tone : undefined,
+    borderRadius: 16,
+  });
 
   // Expose only the controls the session actually supports (GSMTC capability flags).
   const realControl = Boolean(onMediaAction) && state.media.has_session;
@@ -248,53 +256,65 @@ export function DynamicIslandPlayer({
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              data-foreground-scheme="light-content"
-              className="absolute right-0 top-8 z-50 max-h-[132px] w-52 space-y-1 overflow-y-auto rounded-2xl border border-glass-border-strong bg-[var(--app-bg,#0b101b)]/95 p-1.5 text-[11px] text-fg-primary shadow-2xl backdrop-blur-xl"
+              data-media-dropdown="session"
+              data-foreground-scheme={popupGlass.appearanceInfo.foregroundScheme}
+              data-glass-material={popupGlass.family}
+              data-glass-backend={popupGlass.backend}
+              style={popupGlass.containerStyle}
+              className="lg-surface absolute right-0 top-8 z-50 w-52 text-[11px] text-fg-primary"
             >
-              <p className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
-                {t('media:sessions')}
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectSession?.(null);
-                  setSessionMenuOpen(false);
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-fg-primary transition ${
-                  !state.media.selected_session_id ? 'bg-glass-active font-semibold' : 'hover:bg-glass-hover'
-                }`}
-              >
-                <span className="truncate">{t('media:allSessionsAuto')}</span>
-              </button>
-              {sessions.map((s) => {
-                const selected = state.media.active_session_id === s.session_id;
-                return (
-                  <button
-                    key={s.session_id}
-                    type="button"
-                    onClick={() => {
-                      onSelectSession?.(s.session_id);
-                      setSessionMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition ${
-                      selected
-                        ? 'bg-glass-active font-semibold text-fg-primary'
-                        : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-[11px]">{s.title}</p>
-                      <p className="truncate text-[9px] text-fg-muted">{s.source_app_name}</p>
-                    </div>
-                    {s.is_playing && (
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: activeColor }}
-                      />
-                    )}
-                  </button>
-                );
-              })}
+              {popupGlass.renderSpecularLayer && (
+                <div aria-hidden className="lg-specular-layer" style={popupGlass.specularStyle} />
+              )}
+              {popupGlass.renderEdgeRing && (
+                <div aria-hidden className="lg-edge-ring" style={popupGlass.edgeRingStyle} />
+              )}
+              <div className="relative z-10 max-h-[132px] space-y-1 overflow-y-auto p-1.5">
+                <p className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
+                  {t('media:sessions')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSession?.(null);
+                    setSessionMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-fg-primary transition ${
+                    !state.media.selected_session_id ? 'bg-glass-active font-semibold' : 'hover:bg-glass-hover'
+                  }`}
+                >
+                  <span className="truncate">{t('media:allSessionsAuto')}</span>
+                </button>
+                {sessions.map((s) => {
+                  const selected = state.media.active_session_id === s.session_id;
+                  return (
+                    <button
+                      key={s.session_id}
+                      type="button"
+                      onClick={() => {
+                        onSelectSession?.(s.session_id);
+                        setSessionMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition ${
+                        selected
+                          ? 'bg-glass-active font-semibold text-fg-primary'
+                          : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px]">{s.title}</p>
+                        <p className="truncate text-[9px] text-fg-muted">{s.source_app_name}</p>
+                      </div>
+                      {s.is_playing && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: activeColor }}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -335,40 +355,52 @@ export function DynamicIslandPlayer({
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              data-foreground-scheme="light-content"
-              className="absolute right-0 top-8 z-50 max-h-[144px] w-40 space-y-1 overflow-y-auto rounded-2xl border border-glass-border-strong bg-[var(--app-bg,#0b101b)]/95 p-1.5 text-[11px] text-fg-primary shadow-2xl backdrop-blur-xl"
+              data-media-dropdown="type"
+              data-foreground-scheme={popupGlass.appearanceInfo.foregroundScheme}
+              data-glass-material={popupGlass.family}
+              data-glass-backend={popupGlass.backend}
+              style={popupGlass.containerStyle}
+              className="lg-surface absolute right-0 top-8 z-50 w-40 text-[11px] text-fg-primary"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  onOverrideType(null);
-                  setTypeMenuOpen(false);
-                }}
-                className={`w-full rounded-xl px-2.5 py-1 text-left transition ${
-                  !classification.isManualOverride
-                    ? 'bg-glass-active font-semibold text-fg-primary'
-                    : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
-                }`}
-              >
-                {t('media:typeAuto')}
-              </button>
-              {(['music', 'video', 'livestream', 'unknown'] as MediaContentType[]).map((kind) => (
+              {popupGlass.renderSpecularLayer && (
+                <div aria-hidden className="lg-specular-layer" style={popupGlass.specularStyle} />
+              )}
+              {popupGlass.renderEdgeRing && (
+                <div aria-hidden className="lg-edge-ring" style={popupGlass.edgeRingStyle} />
+              )}
+              <div className="relative z-10 max-h-[144px] space-y-1 overflow-y-auto p-1.5">
                 <button
-                  key={kind}
                   type="button"
                   onClick={() => {
-                    onOverrideType(kind);
+                    onOverrideType(null);
                     setTypeMenuOpen(false);
                   }}
                   className={`w-full rounded-xl px-2.5 py-1 text-left transition ${
-                    classification.isManualOverride && classification.type === kind
+                    !classification.isManualOverride
                       ? 'bg-glass-active font-semibold text-fg-primary'
                       : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                   }`}
                 >
-                  {t(`media:types.${kind}`)}
+                  {t('media:typeAuto')}
                 </button>
-              ))}
+                {(['music', 'video', 'livestream', 'unknown'] as MediaContentType[]).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => {
+                      onOverrideType(kind);
+                      setTypeMenuOpen(false);
+                    }}
+                    className={`w-full rounded-xl px-2.5 py-1 text-left transition ${
+                      classification.isManualOverride && classification.type === kind
+                        ? 'bg-glass-active font-semibold text-fg-primary'
+                        : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
+                    }`}
+                  >
+                    {t(`media:types.${kind}`)}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -505,6 +537,7 @@ export function DynamicIslandPlayer({
         onToggleLike={onToggleLike}
         pinnedMedia={pinnedMedia}
         onChangePinnedMedia={onChangePinnedMedia}
+        tone={tone}
       />
     );
   }
@@ -727,6 +760,7 @@ export function DynamicIslandPlayer({
         onActivity={onActivity}
         pinnedMedia={pinnedMedia}
         onChangePinnedMedia={onChangePinnedMedia}
+        tone={tone}
       />
     );
   }
@@ -809,8 +843,8 @@ export function DynamicIslandPlayer({
           onActivity={onActivity}
         />
 
-        {/* BOTTOM: Up Next Hover Chip + shared music control row */}
-        <div className="relative z-10 flex items-center justify-between gap-2">
+        {/* BOTTOM: shared music control row (Up Next pill lives on the Island's external right rail) */}
+        <div className="relative z-10 flex items-center justify-center">
           <div className="min-w-0 flex-1">
             <MusicControlRow
               media={state.media}
@@ -822,21 +856,11 @@ export function DynamicIslandPlayer({
               canSkipNext={canSkipNext}
               pinnedMedia={pinnedMedia}
               onChangePinnedMedia={onChangePinnedMedia}
+              tone={tone}
               size="md"
               justify="center"
             />
           </div>
-          {hovered && (
-            <div className="max-w-[175px] shrink-0">
-              <UpNextHoverChip
-                visible={hovered}
-                compact
-                accentHex={activeColor}
-                onOpenQueue={onOpenQueue}
-                onActivity={onActivity}
-              />
-            </div>
-          )}
         </div>
       </div>
     );
@@ -930,6 +954,7 @@ export function DynamicIslandPlayer({
             canSkipNext={canSkipNext}
             pinnedMedia={pinnedMedia}
             onChangePinnedMedia={onChangePinnedMedia}
+            tone={tone}
             size="sm"
             justify="center"
           />
@@ -1026,6 +1051,7 @@ export function DynamicIslandPlayer({
             canSkipNext={canSkipNext}
             pinnedMedia={pinnedMedia}
             onChangePinnedMedia={onChangePinnedMedia}
+            tone={tone}
             size="sm"
             justify="center"
             className="pt-0.5"

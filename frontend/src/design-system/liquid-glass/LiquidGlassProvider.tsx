@@ -10,16 +10,26 @@ import { useAppStore } from '../../stores/useAppStore';
 import {
   DEFAULT_LIQUID_GLASS_THEME,
   LiquidGlassEngine,
+  normalizeLiquidGlassTheme,
   type GlassMaterialInput,
+  type LiquidGlassMaterial,
   type LiquidGlassThemeConfig,
   type ResolvedLiquidGlass,
 } from './LiquidGlassEngine';
+import { GLASS_ROLE_PRESETS, type GlassSurfaceRole } from './glass-presets';
+import type { LensMaterialEnvironment, LensParams } from './liquidGlassLens';
 
 export interface LiquidGlassContextValue {
   theme: LiquidGlassThemeConfig;
   setTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
   resetTheme: () => void;
   resolveMaterial: (input?: GlassMaterialInput) => ResolvedLiquidGlass;
+  resolveDescriptor: (input?: GlassMaterialInput) => LiquidGlassMaterial;
+  resolveWebGLParams: (
+    material: LiquidGlassMaterial,
+    env: LensMaterialEnvironment,
+    shortSidePx: number
+  ) => LensParams;
 }
 
 const LiquidGlassContext = createContext<LiquidGlassContextValue | null>(null);
@@ -51,14 +61,19 @@ export function LiquidGlassProvider({
   }, [setLiquidGlassTheme]);
 
   const mergedTheme = useMemo<LiquidGlassThemeConfig>(
-    () => ({
-      ...storeTheme,
-      ...overrideTheme,
-      globalOverrides: {
-        ...storeTheme.globalOverrides,
-        ...overrideTheme?.globalOverrides,
-      },
-    }),
+    () =>
+      normalizeLiquidGlassTheme({
+        ...storeTheme,
+        ...overrideTheme,
+        environmentAdaptation: {
+          ...storeTheme.environmentAdaptation,
+          ...overrideTheme?.environmentAdaptation,
+        },
+        globalOverrides: {
+          ...storeTheme.globalOverrides,
+          ...overrideTheme?.globalOverrides,
+        },
+      }),
     [storeTheme, overrideTheme]
   );
 
@@ -68,11 +83,14 @@ export function LiquidGlassProvider({
       setTheme: setLiquidGlassTheme,
       resetTheme: resetLiquidGlassTheme,
       resolveMaterial: (input) => LiquidGlassEngine.resolve(input, mergedTheme),
+      resolveDescriptor: (input) => LiquidGlassEngine.resolveDescriptor(input, mergedTheme),
+      resolveWebGLParams: (material, env, shortSidePx) =>
+        LiquidGlassEngine.resolveWebGLParams(material, env, shortSidePx),
     }),
     [mergedTheme, setLiquidGlassTheme, resetLiquidGlassTheme]
   );
 
-  // Sync root theme attributes cleanly with merged LiquidGlassThemeConfig appearance
+  // Sync root theme attributes & global material tokens so all subscribed surfaces stay coherent.
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
@@ -83,7 +101,16 @@ export function LiquidGlassProvider({
           : 'dark'
         : mergedTheme.appearance;
     root.dataset.appearance = effective;
-  }, [mergedTheme.appearance, mergedTheme.desktopLuminance]);
+    root.dataset.glassFamily = mergedTheme.materialFamily;
+    root.style.setProperty('--lg-material-family', mergedTheme.materialFamily);
+    root.style.setProperty('--lg-material-intensity', String(mergedTheme.materialIntensity));
+    root.style.setProperty('--lg-blur-intensity', String(mergedTheme.blurIntensity));
+    root.style.setProperty('--lg-specular-intensity', String(mergedTheme.specularIntensity));
+    root.style.setProperty('--lg-refraction-intensity', String(mergedTheme.refractionIntensity));
+    root.style.setProperty('--lg-depth-intensity', String(mergedTheme.depthIntensity));
+    root.style.setProperty('--lg-glass-tint', mergedTheme.glassTint);
+    root.style.setProperty('--lg-tint-strength', String(mergedTheme.tintStrength));
+  }, [mergedTheme]);
 
   return createElement(LiquidGlassContext.Provider, { value }, children);
 }
@@ -97,6 +124,10 @@ export function useLiquidGlass(): LiquidGlassContextValue {
       resetTheme: () => {},
       resolveMaterial: (input) =>
         LiquidGlassEngine.resolve(input, DEFAULT_LIQUID_GLASS_THEME),
+      resolveDescriptor: (input) =>
+        LiquidGlassEngine.resolveDescriptor(input, DEFAULT_LIQUID_GLASS_THEME),
+      resolveWebGLParams: (material, env, shortSidePx) =>
+        LiquidGlassEngine.resolveWebGLParams(material, env, shortSidePx),
     };
   }
   return ctx;
@@ -105,4 +136,67 @@ export function useLiquidGlass(): LiquidGlassContextValue {
 export function useResolvedGlassMaterial(input?: GlassMaterialInput): ResolvedLiquidGlass {
   const { resolveMaterial } = useLiquidGlass();
   return useMemo(() => resolveMaterial(input), [resolveMaterial, input]);
+}
+
+export interface UseGlassSurfaceOptions {
+  role: GlassSurfaceRole;
+  preset?: Extract<GlassMaterialInput, object>['preset'];
+  family?: Extract<GlassMaterialInput, object>['family'];
+  lockFamily?: boolean;
+  appearance?: Extract<GlassMaterialInput, object>['appearance'];
+  borderRadius?: number;
+  tint?: string;
+  tintStrength?: number;
+  shadowIntensity?: number;
+  backgroundLuminance?: number;
+  backgroundColor?: string;
+  /** True when rendered inside a transparent desktop overlay HWND (honest fallback behavior). */
+  isDesktopOverlay?: boolean;
+}
+
+/**
+ * Resolves a role-based Liquid Glass surface from the single shared `LiquidGlassEngine` without
+ * component-level duplicated opacity/highlight/border overrides. Global theme properties
+ * (`materialFamily`, `glassTint`, `materialIntensity`, `blurIntensity`, `specularIntensity`,
+ * `depthIntensity`, `performanceQuality`) propagate automatically.
+ */
+export function useGlassSurface(options: UseGlassSurfaceOptions): ResolvedLiquidGlass {
+  const { resolveMaterial } = useLiquidGlass();
+  const rolePreset = GLASS_ROLE_PRESETS[options.role];
+
+  return useMemo(
+    () =>
+      resolveMaterial({
+        preset: options.preset ?? rolePreset.variant,
+        ...(options.family ? { family: options.family } : {}),
+        ...(options.lockFamily ? { lockFamily: true } : {}),
+        ...(options.appearance ? { appearance: options.appearance } : {}),
+        borderRadius: options.borderRadius ?? rolePreset.radiusPx,
+        shadowIntensity: options.shadowIntensity ?? rolePreset.shadowIntensity,
+        ...(options.tint ? { tint: options.tint } : {}),
+        ...(options.tintStrength !== undefined ? { tintStrength: options.tintStrength } : {}),
+        ...(options.backgroundLuminance !== undefined
+          ? { backgroundLuminance: options.backgroundLuminance }
+          : {}),
+        ...(options.backgroundColor ? { backgroundColor: options.backgroundColor } : {}),
+        canSampleBackdrop: !options.isDesktopOverlay,
+      }),
+    [
+      resolveMaterial,
+      rolePreset.variant,
+      rolePreset.radiusPx,
+      rolePreset.shadowIntensity,
+      options.preset,
+      options.family,
+      options.lockFamily,
+      options.appearance,
+      options.borderRadius,
+      options.shadowIntensity,
+      options.tint,
+      options.tintStrength,
+      options.backgroundLuminance,
+      options.backgroundColor,
+      options.isDesktopOverlay,
+    ]
+  );
 }

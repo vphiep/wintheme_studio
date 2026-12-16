@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, ArrowRight, LocateFixed } from 'lucide-react';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { accessibleSpring } from '../../../animations/reduced-motion';
-import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
+import { useForegroundTransition, useGlassSurface } from '../../../design-system/liquid-glass';
 import { useI18n } from '../../../localization';
 import type {
   GlassMaterialVariant,
@@ -44,26 +44,29 @@ export function SmartRecenterPill({
   const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
   const themeOverride = resolveAccessoryThemeOverrides(themeId);
   const [hovered, setHovered] = useState(false);
+  const surfaceRef = useRef<HTMLButtonElement | null>(null);
 
-  const glass = useResolvedGlassMaterial({
+  const glass = useGlassSurface({
+    role: 'floating-pill',
     preset: variant,
     appearance: themeOverride.toneOverride ?? tone,
     borderRadius: 999,
     tint: accentHex,
-    opacity: isDesktopOverlay ? 0.38 : undefined,
-    highlightIntensity: 0.78,
-    reflectionIntensity: 0.6,
-    borderOpacity: 0.48,
-    shadowIntensity: 0,
+    isDesktopOverlay,
   });
+  useForegroundTransition(surfaceRef, glass.foregroundCssVars, undefined, reducedMotion);
 
   const label = t('dynamic-island:smart.recenter');
 
   return (
     <motion.button
+      ref={surfaceRef}
       type="button"
       data-smart-recenter-pill
       data-smart-pos={position}
+      data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
+      data-glass-material={glass.family}
+      data-glass-backend={glass.backend}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78, x: -8 }}
       animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, x: 0 }}
       exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78, x: -8 }}
@@ -80,16 +83,19 @@ export function SmartRecenterPill({
       title={t('dynamic-island:smart.recenterHint')}
       aria-label={label}
       style={{
-        ...glass.containerStyle,
+        ...glass.surfaceStyle,
         ...themeOverride.style,
         height,
         minWidth: height,
-        color: themeOverride.style?.color ?? glass.textColor,
+        color: themeOverride.style?.color ?? 'var(--foreground-primary)',
       }}
-      className="pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
+      className="lg-surface pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
       {glass.renderSpecularLayer && !themeOverride.isMatte && (
         <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+      )}
+      {glass.renderEdgeRing && !themeOverride.isMatte && (
+        <div aria-hidden className="lg-edge-ring" style={glass.edgeRingStyle} />
       )}
 
       <span className="relative z-10 flex items-center justify-center">

@@ -3,9 +3,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GlassMaterialVariant {
+    Clear,
     UltraThin,
     Thin,
     Regular,
+    Frosted,
+    Tinted,
     Thick,
     Dark,
     Light,
@@ -1253,5 +1256,26 @@ mod tests {
         assert_eq!(parsed.color_mode, VisualizerColorMode::AutoAdaptive);
         assert!(parsed.ambient_sync_enabled);
         assert!(parsed.custom_contrast_protection);
+    }
+
+    #[test]
+    fn glass_material_variant_supports_all_four_families_and_legacy_aliases() {
+        use super::GlassMaterialVariant;
+        for (raw, expected) in [
+            ("\"clear\"", GlassMaterialVariant::Clear),
+            ("\"regular\"", GlassMaterialVariant::Regular),
+            ("\"frosted\"", GlassMaterialVariant::Frosted),
+            ("\"tinted\"", GlassMaterialVariant::Tinted),
+            ("\"ultra-thin\"", GlassMaterialVariant::UltraThin),
+            ("\"thin\"", GlassMaterialVariant::Thin),
+            ("\"thick\"", GlassMaterialVariant::Thick),
+            ("\"dark\"", GlassMaterialVariant::Dark),
+            ("\"light\"", GlassMaterialVariant::Light),
+        ] {
+            let parsed: GlassMaterialVariant =
+                serde_json::from_str(raw).expect("glass material variant deserializes");
+            assert_eq!(parsed, expected);
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), raw);
+        }
     }
 }

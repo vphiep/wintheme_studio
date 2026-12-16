@@ -199,18 +199,22 @@ pub fn run() {
                 paths.db_path.parent().map(|p| p.to_path_buf()),
             );
 
+            let isolated_debug = Win32Platform::debug_instance_id().is_some();
+
             let osd = OsdWatcher::start(
                 app.handle().clone(),
                 workspace.island.system_hud_enabled,
-                workspace.island.hide_windows_osd,
+                workspace.island.hide_windows_osd && !isolated_debug,
             );
 
-            crate::windows::hotkey_manager::GlobalHotkeyManager::start(
-                app.handle().clone(),
-                workspace.island.global_hotkey_enabled,
-                &workspace.island.global_hotkey_shortcut,
-                &workspace.island.global_hotkey_action,
-            );
+            if !isolated_debug {
+                crate::windows::hotkey_manager::GlobalHotkeyManager::start(
+                    app.handle().clone(),
+                    workspace.island.global_hotkey_enabled,
+                    &workspace.island.global_hotkey_shortcut,
+                    &workspace.island.global_hotkey_action,
+                );
+            }
 
             // Event-driven GSMTC media + Queue watcher with adaptive reconciliation interval.
             let gsmtc_handle = app.handle().clone();

@@ -135,6 +135,10 @@ export class ForegroundTransition {
     }
   }
 
+  setSettleMs(settleMs: number): void {
+    this.omega = omegaFor(settleMs);
+  }
+
   /** Displacement and velocity of a channel at time `now`. */
   private stateAt(ch: Channel, now: number): { d: Lab4; v: Lab4 } {
     const t = Math.max(0, (now - this.t0) / 1000);
@@ -182,12 +186,37 @@ export class ForegroundTransition {
       }
       if (cur.raw === v) continue;
       // Continue from the colour on screen now, with its velocity.
-      rebased.set(k, {
-        target,
-        raw: v,
-        d0: [0, 1, 2, 3].map((i) => cur.target[i] + cur.d0[i] - target[i]) as Lab4,
-        v0: cur.v0,
-      });
+      // When one endpoint is transparent, keep the opaque endpoint's hue/lightness and animate
+      // only alpha so fading a light scrim in/out never passes through muddy black.
+      const curPos: Lab4 = [
+        cur.target[0] + cur.d0[0],
+        cur.target[1] + cur.d0[1],
+        cur.target[2] + cur.d0[2],
+        cur.target[3] + cur.d0[3],
+      ];
+      if (curPos[3] <= 0.002 && target[3] > 0.002) {
+        rebased.set(k, {
+          target,
+          raw: v,
+          d0: [0, 0, 0, curPos[3] - target[3]],
+          v0: [0, 0, 0, cur.v0[3]],
+        });
+      } else if (target[3] <= 0.002 && curPos[3] > 0.002) {
+        const fadeTarget: Lab4 = [curPos[0], curPos[1], curPos[2], 0];
+        rebased.set(k, {
+          target: fadeTarget,
+          raw: v,
+          d0: [0, 0, 0, curPos[3]],
+          v0: [0, 0, 0, cur.v0[3]],
+        });
+      } else {
+        rebased.set(k, {
+          target,
+          raw: v,
+          d0: [0, 1, 2, 3].map((i) => curPos[i] - target[i]) as Lab4,
+          v0: cur.v0,
+        });
+      }
     }
     this.channels = rebased;
     this.t0 = now;

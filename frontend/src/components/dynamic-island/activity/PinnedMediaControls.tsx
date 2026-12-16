@@ -3,7 +3,8 @@ import { tauriClient } from '../../../services/tauriClient';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
+import { useMotionEngine } from '../../../animations/motion-provider';
+import { useForegroundTransition, useGlassSurface } from '../../../design-system/liquid-glass';
 import { useI18n } from '../../../localization';
 import type { IslandPinnedMediaSettings, MediaSessionInfo } from '../../../types/liquidGlass';
 import {
@@ -40,6 +41,8 @@ interface PinMediaButtonProps {
   className?: string;
   /** Where the scope menu opens; 'down' for controls at the top of a clipped surface. */
   placement?: 'up' | 'down';
+  tone?: 'dark' | 'light' | 'adaptive';
+  isDesktopOverlay?: boolean;
 }
 
 /** Pin / Unpin control for the expanded player with the two pin scopes. */
@@ -50,12 +53,20 @@ export function PinMediaButton({
   onActivity,
   className = '',
   placement = 'up',
+  tone,
+  isDesktopOverlay,
 }: PinMediaButtonProps) {
   const { t } = useI18n();
-  const menuGlass = useResolvedGlassMaterial({
-    preset: 'thick',
+  const { reducedMotion } = useMotionEngine();
+  const resolvedOverlay =
+    isDesktopOverlay ??
+    (typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('window') === 'dynamic-island');
+  const menuGlass = useGlassSurface({
+    role: 'context-menu',
+    appearance: tone && tone !== 'adaptive' ? tone : undefined,
     borderRadius: 12,
-    shadowIntensity: 0.48,
+    isDesktopOverlay: resolvedOverlay,
   });
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -63,6 +74,13 @@ export function PinMediaButton({
   // The menu is portalled to <body>: inside the island it was clipped by the glass shell
   // (overflow hidden + transforms), which hid the last items.
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  useForegroundTransition(
+    menuRef,
+    menuGlass.foregroundCssVars,
+    undefined,
+    reducedMotion,
+    Boolean(open && anchor)
+  );
   useLayoutEffect(() => {
     if (!open) return;
     const update = () => setAnchor(rootRef.current?.getBoundingClientRect() ?? null);
@@ -169,21 +187,31 @@ export function PinMediaButton({
                 data-island-portal
                 data-island-hit
                 data-foreground-scheme={menuGlass.appearanceInfo.foregroundScheme}
-                data-glass-material={menuGlass.appearanceInfo.material}
-                initial={{
-                  opacity: 0,
-                  y: placement === 'up' ? 4 : -4,
-                  scale: 0.96,
-                }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{
-                  opacity: 0,
-                  y: placement === 'up' ? 4 : -4,
-                  scale: 0.96,
-                }}
-                transition={{ duration: 0.14 }}
+                data-glass-material={menuGlass.family}
+                data-glass-backend={menuGlass.backend}
+                initial={
+                  reducedMotion
+                    ? { opacity: 0 }
+                    : {
+                        opacity: 0,
+                        y: placement === 'up' ? 4 : -4,
+                        scale: 0.96,
+                      }
+                }
+                animate={reducedMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
+                exit={
+                  reducedMotion
+                    ? { opacity: 0 }
+                    : {
+                        opacity: 0,
+                        y: placement === 'up' ? 4 : -4,
+                        scale: 0.96,
+                      }
+                }
+                transition={{ duration: reducedMotion ? 0.01 : 0.14 }}
                 style={{
-                  ...menuGlass.containerStyle,
+                  ...menuGlass.surfaceStyle,
+                  color: 'var(--foreground-primary)',
                   ...(anchor
                     ? {
                         position: 'fixed',
@@ -191,57 +219,72 @@ export function PinMediaButton({
                         ...(placement === 'up'
                           ? { bottom: window.innerHeight - anchor.top + 8 }
                           : { top: anchor.bottom + 8 }),
-                        // Never cut off by the overlay window: scroll instead of hiding the last items.
-                        maxHeight: Math.max(
-                          96,
-                          placement === 'up' ? anchor.top - 14 : window.innerHeight - anchor.bottom - 14
-                        ),
-                        overflowY: 'auto',
                       }
                     : {}),
                 }}
-                className="z-[9999] w-56 rounded-xl p-1 text-fg-primary shadow-2xl"
+                className="lg-surface z-[9999] w-56 rounded-xl text-fg-primary"
               >
-                <span className="block px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
-                  {t('dynamic-island:interaction.pinGroupIsland')}
-                </span>
-                {item(
-                  'activity',
-                  t('dynamic-island:interaction.pinActivity'),
-                  scope === 'activity',
-                  t('dynamic-island:interaction.pinActivityShort'),
-                  t('dynamic-island:interaction.pinActivityHint')
+                {menuGlass.renderSpecularLayer && (
+                  <div aria-hidden className="lg-specular-layer" style={menuGlass.specularStyle} />
                 )}
-                {item(
-                  'always',
-                  t('dynamic-island:interaction.pinAlways'),
-                  scope === 'always',
-                  t('dynamic-island:interaction.pinAlwaysShort'),
-                  t('dynamic-island:interaction.pinAlwaysHint')
+                {menuGlass.renderEdgeRing && (
+                  <div aria-hidden className="lg-edge-ring" style={menuGlass.edgeRingStyle} />
                 )}
-                {pinOpen &&
-                  item(
-                    'player',
-                    t('dynamic-island:interaction.pinPlayer'),
-                    scope === 'player',
-                    t('dynamic-island:interaction.pinPlayerShort'),
-                    t('dynamic-island:interaction.pinPlayerHint')
-                  )}
-                {anyPin && item('unpin', t('dynamic-island:interaction.unpin'), false)}
-                <span className="my-1 block h-px bg-glass-border" />
-                <button
-                  type="button"
-                  data-pin-fullscreen
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openFullscreen();
-                  }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-fg-primary hover:bg-glass-hover"
+                <div
+                  className="relative z-10 overflow-y-auto p-1"
+                  style={
+                    anchor
+                      ? {
+                          // Never cut off by the overlay window: scroll instead of hiding the last items.
+                          maxHeight: Math.max(
+                            96,
+                            placement === 'up' ? anchor.top - 14 : window.innerHeight - anchor.bottom - 14
+                          ),
+                        }
+                      : undefined
+                  }
                 >
-                  <Maximize2 className="h-3.5 w-3.5 text-fg-icon" />
-                  {t('dynamic-island:interaction.pinFullscreen')}
-                </button>
+                  <span className="block px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
+                    {t('dynamic-island:interaction.pinGroupIsland')}
+                  </span>
+                  {item(
+                    'activity',
+                    t('dynamic-island:interaction.pinActivity'),
+                    scope === 'activity',
+                    t('dynamic-island:interaction.pinActivityShort'),
+                    t('dynamic-island:interaction.pinActivityHint')
+                  )}
+                  {item(
+                    'always',
+                    t('dynamic-island:interaction.pinAlways'),
+                    scope === 'always',
+                    t('dynamic-island:interaction.pinAlwaysShort'),
+                    t('dynamic-island:interaction.pinAlwaysHint')
+                  )}
+                  {pinOpen &&
+                    item(
+                      'player',
+                      t('dynamic-island:interaction.pinPlayer'),
+                      scope === 'player',
+                      t('dynamic-island:interaction.pinPlayerShort'),
+                      t('dynamic-island:interaction.pinPlayerHint')
+                    )}
+                  {anyPin && item('unpin', t('dynamic-island:interaction.unpin'), false)}
+                  <span className="my-1 block h-px bg-glass-border" />
+                  <button
+                    type="button"
+                    data-pin-fullscreen
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openFullscreen();
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-fg-primary hover:bg-glass-hover"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 text-fg-icon" />
+                    {t('dynamic-island:interaction.pinFullscreen')}
+                  </button>
+                </div>
               </motion.div>
             )}
           </AnimatePresence>,

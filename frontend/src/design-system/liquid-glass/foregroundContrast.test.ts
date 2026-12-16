@@ -221,6 +221,11 @@ test('Page Dock & migrated overlay components contain zero unapproved hardcoded 
   const extraMigrated = [
     join(SRC_ROOT, 'components', 'dynamic-island', 'QuickLightingPopover.tsx'),
     join(SRC_ROOT, 'components', 'dynamic-island', 'SideHudPill.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'MinimalActivityPill.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'smart', 'SmartRecenterPill.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'activity', 'PinnedMediaControls.tsx'),
+    join(SRC_ROOT, 'components', 'queue', 'UpNextHoverChip.tsx'),
+    join(SRC_ROOT, 'components', 'motion', 'SpringPanel.tsx'),
     join(SRC_ROOT, 'components', 'dynamic-island', 'MusicControlRow.tsx'),
     join(SRC_ROOT, 'components', 'dynamic-island', 'LyricsPanel.tsx'),
     join(SRC_ROOT, 'components', 'dynamic-island', 'CompactVinylTimeline.tsx'),
@@ -262,4 +267,39 @@ test('Page Dock & migrated overlay components contain zero unapproved hardcoded 
       }
     });
   }
+});
+
+test('final seven migrated components comply with shared LiquidGlassEngine & transient lifecycle guards', () => {
+  const sevenComponents = [
+    join(SRC_ROOT, 'components', 'dynamic-island', 'SideHudPill.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'notch', 'IslandSystemHud.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'DynamicIslandPlayer.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'RadialMediaStudioView.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'activity', 'PinnedMediaControls.tsx'),
+    join(SRC_ROOT, 'components', 'queue', 'UpNextHoverChip.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'MinimalActivityPill.tsx'),
+    join(SRC_ROOT, 'components', 'dynamic-island', 'smart', 'SmartRecenterPill.tsx'),
+    join(SRC_ROOT, 'components', 'motion', 'SpringPanel.tsx'),
+  ];
+
+  for (const filePath of sevenComponents) {
+    const src = readFileSync(filePath, 'utf8');
+    assert.match(src, /\buseGlassSurface\s*\(/, `${filePath} must resolve surfaces via useGlassSurface`);
+    assert.match(src, /data-glass-material=/, `${filePath} must expose data-glass-material`);
+    assert.match(src, /data-glass-backend=/, `${filePath} must expose data-glass-backend`);
+    assert.doesNotMatch(src, /data-pin-menu[\s\S]{0,600}shadow-2xl/, `${filePath} must not override glass shadow with shadow-2xl`);
+  }
+
+  const glassCss = readFileSync(join(SRC_ROOT, 'design-system', 'liquid-glass', 'liquid-glass.css'), 'utf8');
+  assert.match(glassCss, /:where\(\.lg-surface\)/, 'liquid-glass.css must keep .lg-surface at zero specificity');
+  assert.match(glassCss, /\.lg-specular-layer[\s\S]*?margin:\s*0\s*!important/, '.lg-specular-layer must resist space-y-* margins');
+  assert.match(glassCss, /\.lg-edge-ring[\s\S]*?margin:\s*0\s*!important/, '.lg-edge-ring must resist space-y-* margins');
+
+  const hudHook = readFileSync(join(SRC_ROOT, 'components', 'dynamic-island', 'notch', 'useIslandHud.ts'), 'utf8');
+  assert.match(hudHook, /let cancelled = false;/, 'useIslandHud must guard async Tauri listen against unmount');
+  assert.match(hudHook, /cancelled = true;/, 'useIslandHud cleanup must mark cancelled');
+
+  const fgHook = readFileSync(join(SRC_ROOT, 'design-system', 'liquid-glass', 'useForegroundTransition.ts'), 'utf8');
+  assert.match(fgHook, /active = true/, 'useForegroundTransition must support active lifecycle flag for AnimatePresence surfaces');
+  assert.match(fgHook, /appliedRef\.current = null/, 'useForegroundTransition must release detached element refs on unmount');
 });

@@ -32,7 +32,11 @@ import {
   type AmbientModePreset,
   useAmbientColor,
 } from '../../design-system/ambient-color';
-import { useLiquidGlass, useResolvedGlassMaterial } from '../../design-system/liquid-glass';
+import {
+  useForegroundTransition,
+  useGlassSurface,
+  useLiquidGlass,
+} from '../../design-system/liquid-glass';
 import { useI18n } from '../../localization';
 import { formatIpcError, isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import type {
@@ -165,13 +169,15 @@ export function QuickLightingPopover({
   };
 
   const themeOverride = resolveAccessoryThemeOverrides(themeId);
-  const glass = useResolvedGlassMaterial({
-    preset: 'thick',
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const glass = useGlassSurface({
+    role: 'control-center',
     appearance: themeOverride.toneOverride,
     borderRadius: POPOVER_RADIUS,
     tint: ambient.palette.primary,
-    shadowIntensity: 0.56,
+    isDesktopOverlay,
   });
+  useForegroundTransition(surfaceRef, glass.foregroundCssVars, undefined, reducedMotion);
 
   const usePortal = !isDesktopOverlay && typeof document !== 'undefined' && Boolean(anchorRef);
 
@@ -317,7 +323,7 @@ export function QuickLightingPopover({
     backdropFilter: innerBackdrop,
     WebkitBackdropFilter: innerWebkitBackdrop,
     ...surfacePaintStyles
-  } = glass.containerStyle;
+  } = glass.surfaceStyle;
 
   // On tall vertical cards (>280px, e.g. Artwork Hero or Hub), open centered cleanly near the top of the card
   // so the popover never overflows past the bottom of 125%/150% DPI laptop monitors.
@@ -374,16 +380,17 @@ export function QuickLightingPopover({
         >
           {/* Inner rounded surface isolates backdrop-filter & clip-path cleanly on all 4 corners */}
           <div
+            ref={surfaceRef}
             data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
-            data-glass-material={glass.appearanceInfo.material}
+            data-glass-material={glass.family}
+            data-glass-backend={glass.backend}
             data-contrast-mode={glass.appearanceInfo.contrastMode}
             style={{
               ...surfacePaintStyles,
-              ...glass.foregroundCssVars,
               ...themeOverride.style,
               backdropFilter: themeOverride.style?.backdropFilter ?? innerBackdrop,
               WebkitBackdropFilter: themeOverride.style?.WebkitBackdropFilter ?? innerWebkitBackdrop,
-              color: themeOverride.style?.color ?? glass.textColor,
+              color: themeOverride.style?.color ?? 'var(--foreground-primary)',
               borderRadius: POPOVER_RADIUS,
               clipPath: `inset(0 round ${POPOVER_RADIUS}px)`,
               overflowY: 'auto',
@@ -394,13 +401,23 @@ export function QuickLightingPopover({
             }}
             className="relative p-3"
           >
-            {glass.renderSpecularLayer && (
+            {glass.renderSpecularLayer && !themeOverride.isMatte && (
               <div
                 aria-hidden
                 className="lg-specular-layer"
                 style={{
                   ...glass.specularStyle,
                   borderRadius: POPOVER_RADIUS,
+                }}
+              />
+            )}
+            {glass.renderEdgeRing && !themeOverride.isMatte && (
+              <div
+                aria-hidden
+                className="lg-edge-ring"
+                style={{
+                  ...glass.edgeRingStyle,
+                  borderRadius: Math.max(8, POPOVER_RADIUS - 1),
                 }}
               />
             )}

@@ -8,6 +8,14 @@ export const OVERLAY_BOTTOM_PAD = 26;
 export const ACCESSORY_GAP = 10;
 /** Extra halo reserved around an accessory pill for its glass shadow. */
 export const ACCESSORY_SHADOW = 8;
+/**
+ * Stable expanded-hub envelope (CSS DIP) covering all Page Dock hub tabs (widest: queue 536px;
+ * tallest: utilities 336 + 36px top dock = 372px). Holding this transparent HWND envelope while
+ * expanded eliminates mid-spring Win32 `SetWindowPos` / swapchain reallocations across tab
+ * switches; everything outside the live visual pill stays click-through via `WM_NCHITTEST`.
+ */
+export const EXPANDED_HUB_MIN_WIDTH = 536;
+export const EXPANDED_HUB_MIN_HEIGHT = 372;
 
 export type IslandWindowStateHint = 'idle' | 'hover' | 'expanded' | 'closing';
 
@@ -56,13 +64,24 @@ export function computeStableLayoutBounds(input: StableLayoutInputs): {
     !input.inLightingStudio &&
     (input.hovered || input.hoverExpandedVisual);
 
+  const expandedHubActive =
+    (input.effectiveMode === 'expanded' || input.effectiveMode === 'interactive') &&
+    !input.smartCompactActive &&
+    !input.inLightingStudio;
+
   const stableBodyW = hoverActive
     ? Math.max(input.dimsWidth, input.compactHoverWidth)
+    : expandedHubActive
+    ? Math.max(input.dimsWidth, EXPANDED_HUB_MIN_WIDTH)
     : input.dimsWidth;
+
+  const stableBodyH = expandedHubActive
+    ? Math.max(input.dimsHeight, EXPANDED_HUB_MIN_HEIGHT)
+    : input.dimsHeight;
 
   return {
     width: stableBodyW + sideHudExtra + notchEarExtra + 2 * sideReserve,
-    height: input.dimsHeight,
+    height: stableBodyH,
   };
 }
 

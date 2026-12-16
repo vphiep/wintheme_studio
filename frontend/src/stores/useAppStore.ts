@@ -2,6 +2,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 import {
   DEFAULT_LIQUID_GLASS_THEME,
+  normalizeLiquidGlassTheme,
   type LiquidGlassThemeConfig,
 } from '../design-system/liquid-glass/LiquidGlassEngine';
 import { acceptNewestIslandState } from '../media/playbackTimelineStore';
@@ -74,14 +75,7 @@ function loadStoredLiquidGlassTheme(): LiquidGlassThemeConfig {
     const raw = window.localStorage.getItem(LG_THEME_STORAGE_KEY);
     if (!raw) return DEFAULT_LIQUID_GLASS_THEME;
     const parsed = JSON.parse(raw) as Partial<LiquidGlassThemeConfig>;
-    return {
-      ...DEFAULT_LIQUID_GLASS_THEME,
-      ...parsed,
-      globalOverrides: {
-        ...DEFAULT_LIQUID_GLASS_THEME.globalOverrides,
-        ...parsed.globalOverrides,
-      },
-    };
+    return normalizeLiquidGlassTheme(parsed);
   } catch {
     return DEFAULT_LIQUID_GLASS_THEME;
   }
@@ -335,14 +329,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setLiquidGlassTheme: (patch) => {
     const cur = get().liquidGlassTheme;
-    const next: LiquidGlassThemeConfig = {
+    const next = normalizeLiquidGlassTheme({
       ...cur,
       ...patch,
+      environmentAdaptation:
+        patch.environmentAdaptation !== undefined
+          ? { ...cur.environmentAdaptation, ...patch.environmentAdaptation }
+          : cur.environmentAdaptation,
       globalOverrides:
         patch.globalOverrides !== undefined
           ? patch.globalOverrides
           : cur.globalOverrides,
-    };
+    });
     persistLiquidGlassTheme(next);
     set({ liquidGlassTheme: next });
   },

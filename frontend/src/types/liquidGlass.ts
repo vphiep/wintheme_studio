@@ -1,8 +1,10 @@
 export type GlassMaterialVariant =
   | 'clear'
+  | 'regular'
+  | 'frosted'
+  | 'tinted'
   | 'ultra-thin'
   | 'thin'
-  | 'regular'
   | 'thick'
   | 'dark'
   | 'light';

@@ -20,12 +20,14 @@ export function useIslandHud(levelsEnabled = true): ActiveIslandHud | null {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let cancelled = false;
     let seq = 0;
     let timer: number | undefined;
     let current: IslandHudEvent | null = null;
     let queue: IslandHudEvent[] = [];
 
     const show = (next: IslandHudEvent | null) => {
+      if (cancelled) return;
       window.clearTimeout(timer);
       current = next;
       if (!next) {
@@ -38,6 +40,7 @@ export function useIslandHud(levelsEnabled = true): ActiveIslandHud | null {
     };
 
     const pending = listen<IslandHudEvent>('island:hud', (ev) => {
+      if (cancelled) return;
       const next = ev.payload;
       if (next.kind !== 'status') {
         if (levelsRef.current) show(next);
@@ -47,7 +50,10 @@ export function useIslandHud(levelsEnabled = true): ActiveIslandHud | null {
       else show(next);
     });
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
+      queue = [];
+      current = null;
       void pending.then((fn) => fn()).catch(() => undefined);
     };
   }, []);

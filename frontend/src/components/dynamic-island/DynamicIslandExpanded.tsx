@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
+import { useMotionEngine } from '../../animations/motion-provider';
 import {
   BatteryCharging,
   Bell,
@@ -37,7 +39,7 @@ import { CalendarPanel } from './notch/CalendarPanel';
 import { QuickControlsPanel } from './notch/QuickControlsPanel';
 import { ScreenTimePanel } from './notch/ScreenTimePanel';
 import { SystemMonitorPanel } from './notch/SystemMonitorPanel';
-import { type NotchHubPage } from './notch/NotchChrome';
+import { NOTCH_HUB_PAGES, type NotchHubPage } from './notch/NotchChrome';
 import { NotchAppsView } from './notch/NotchAppsView';
 import { NotchAudioStudioView } from './notch/NotchAudioStudioView';
 import { NotchClipboardView } from './notch/NotchClipboardView';
@@ -93,6 +95,8 @@ interface DynamicIslandExpandedProps {
   onOpenFullLightingStudio?: () => void;
   onActiveTabChange?: (tab: HubTab) => void;
   onActivity: () => void;
+  /** Authoritative active tab owned by DynamicIsland (prevents stale useEffect bounce races). */
+  activeTab?: HubTab;
   /** Ask the hub to jump to a tab (e.g. Shelf after a file drop). `nonce` re-triggers. */
   requestedTab?: { tab: HubTab; nonce: number } | null;
   /** Persistence flag for keeping Expanded open across pointer-leave / auto-collapse. */
@@ -134,21 +138,39 @@ export function DynamicIslandExpanded({
   onOpenFullLightingStudio,
   onActiveTabChange,
   onActivity,
+  activeTab,
   requestedTab,
   pinned = false,
   onTogglePinned,
   notificationGroupCount = 0,
 }: DynamicIslandExpandedProps) {
   const { t, formatTime } = useI18n();
-  const [hubTab, setHubTab] = useState<HubTab>(
-    requestedTab?.tab ?? (state.media.has_session ? 'media' : 'widgets')
+  const { reducedMotion } = useMotionEngine();
+  const [internalHubTab, setInternalHubTab] = useState<HubTab>(
+    activeTab ?? requestedTab?.tab ?? (state.media.has_session ? 'media' : 'widgets')
   );
   useEffect(() => {
-    if (requestedTab) setHubTab(requestedTab.tab);
-  }, [requestedTab]);
-  useEffect(() => {
-    onActiveTabChange?.(hubTab);
-  }, [hubTab, onActiveTabChange]);
+    if (activeTab === undefined && requestedTab) {
+      setInternalHubTab(requestedTab.tab);
+    }
+  }, [activeTab, requestedTab]);
+
+  // Single authoritative active tab: controlled by DynamicIsland when `activeTab` is provided,
+  // eliminating the stale useEffect bounce race (`old -> new -> old -> new`) on rapid switching.
+  const hubTab: HubTab = activeTab ?? internalHubTab;
+
+  // Track navigation direction along the dock rail for a subtle GPU-only crossfade slide.
+  const prevTabRef = useRef<HubTab>(hubTab);
+  const slideDirRef = useRef<number>(1);
+  if (prevTabRef.current !== hubTab) {
+    const prevIdx = NOTCH_HUB_PAGES.indexOf(prevTabRef.current as NotchHubPage);
+    const nextIdx = NOTCH_HUB_PAGES.indexOf(hubTab as NotchHubPage);
+    if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
+      slideDirRef.current = nextIdx > prevIdx ? 1 : -1;
+    }
+    prevTabRef.current = hubTab;
+  }
+
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
   const aCfg = ambient.config;
   const activeTone = getQuickActiveTone(state.config.quick_active_color);
@@ -159,8 +181,31 @@ export function DynamicIslandExpanded({
       onModeChange('media');
       return;
     }
-    setHubTab(page);
+    if (activeTab === undefined) {
+      setInternalHubTab(page);
+    }
+    onActiveTabChange?.(page);
   };
+
+  const wrapPageMotion = (node: ReactNode) => (
+    <motion.div
+      key={hubTab}
+      initial={
+        reducedMotion
+          ? { opacity: 0.92 }
+          : { opacity: 0, x: slideDirRef.current * 8 }
+      }
+      animate={{ opacity: 1, x: 0 }}
+      transition={
+        reducedMotion
+          ? { duration: 0.06, ease: 'linear' }
+          : { duration: 0.15, ease: [0.22, 1, 0.36, 1] }
+      }
+      className="h-full w-full min-w-0"
+    >
+      {node}
+    </motion.div>
+  );
 
   if (state.mode === 'system_status') {
     return (
@@ -305,7 +350,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'utilities') {
-    return (
+    return wrapPageMotion(
       <NotchUtilitiesView
         state={state}
         clockText={clockText}
@@ -320,7 +365,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'widgets') {
-    return (
+    return wrapPageMotion(
       <NotchWidgetsView
         state={state}
         clockText={clockText}
@@ -335,7 +380,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'apps') {
-    return (
+    return wrapPageMotion(
       <NotchAppsView
         accentHex={accentHex}
         activeColor={state.config.quick_active_color}
@@ -354,7 +399,7 @@ export function DynamicIslandExpanded({
     for (const q of state.notification_queue ?? []) {
       if (!queued.some((x) => x.id === q.id)) queued.push(q);
     }
-    return (
+    return wrapPageMotion(
       <NotificationCenterView
         variant="island"
         activeColor={state.config.quick_active_color}
@@ -366,7 +411,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'calendar') {
-    return (
+    return wrapPageMotion(
       <CalendarPanel
         accentHex={accentHex}
         activeColor={state.config.quick_active_color}
@@ -376,7 +421,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'system') {
-    return (
+    return wrapPageMotion(
       <SystemMonitorPanel
         initialTelemetry={state.telemetry}
         activeColor={state.config.quick_active_color}
@@ -386,7 +431,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'screen_time') {
-    return (
+    return wrapPageMotion(
       <ScreenTimePanel
         activeColor={state.config.quick_active_color}
         onActivity={onActivity}
@@ -395,7 +440,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'quick') {
-    return (
+    return wrapPageMotion(
       <QuickControlsPanel
         localVol={localVol}
         localMuted={localMuted}
@@ -416,7 +461,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'queue') {
-    return (
+    return wrapPageMotion(
       <PlaybackQueuePanel
         density="island"
         accentHex={accentHex}
@@ -426,7 +471,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'clipboard') {
-    return (
+    return wrapPageMotion(
       <NotchClipboardView
         state={state}
         accentHex={accentHex}
@@ -441,7 +486,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'audio_studio') {
-    return (
+    return wrapPageMotion(
       <NotchAudioStudioView
         state={state}
         localMic={localMic}
@@ -457,7 +502,7 @@ export function DynamicIslandExpanded({
   }
 
   if (hubTab === 'todolist') {
-    return (
+    return wrapPageMotion(
       <NotchTodoView
         state={state}
         clockText={clockText}
@@ -489,7 +534,7 @@ export function DynamicIslandExpanded({
     hubHeaderMeta[hubTab as keyof typeof hubHeaderMeta] ?? hubHeaderMeta.quick;
   const ActiveHeaderIcon = activeMeta.icon;
 
-  return (
+  return wrapPageMotion(
     <div
       className="flex h-full flex-col justify-between px-4 pb-2.5 pt-3"
       onClick={(e) => {

@@ -1,6 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { ForegroundTransition, FOREGROUND_TRANSITION_MS } from './foregroundTransition.ts';
+
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+
+function readMediaReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
 
 /**
  * Owns the adaptive foreground CSS variables (`--foreground-*`, `--glass-*`, `--text-*`) of one
@@ -10,22 +17,49 @@ import { ForegroundTransition, FOREGROUND_TRANSITION_MS } from './foregroundTran
  * and the element's `style` prop must NOT also set these variables (it would snap them back).
  * Use `color: var(--foreground-primary)` there instead of a literal colour.
  *
- * Reduced motion: the colours switch at once.
+ * Reduced motion: the colours switch at once, including when the OS preference toggles live.
  */
 export function useForegroundTransition(
   ref: RefObject<HTMLElement | null>,
   vars: Record<string, string>,
-  settleMs = FOREGROUND_TRANSITION_MS
+  settleMs = FOREGROUND_TRANSITION_MS,
+  reducedMotionOverride = false,
+  active = true
 ): void {
-  const reduced = Boolean(useReducedMotion());
+  const fmReduced = Boolean(useReducedMotion());
+  const [mediaReduced, setMediaReduced] = useState<boolean>(readMediaReducedMotion);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(REDUCED_MOTION_QUERY);
+    const update = () => setMediaReduced(mq.matches);
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    mq.addListener(update);
+    return () => mq.removeListener(update);
+  }, []);
+
+  const reduced = Boolean(reducedMotionOverride || mediaReduced || fmReduced);
   const ctrlRef = useRef<ForegroundTransition | null>(null);
   const rafRef = useRef(0);
   const appliedRef = useRef<HTMLElement | null>(null);
 
   // Layout effect: the first colours are on the element before the first paint.
+  // Passing `active` lets conditionally mounted AnimatePresence surfaces re-seed immediately on mount
+  // and cancel any in-flight rAF immediately on unmount without retaining detached DOM nodes.
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
+    const el = active ? ref.current : null;
+    if (!el) {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      appliedRef.current = null;
+      return;
+    }
     const now = performance.now();
     const write = (values: Record<string, string>) => {
       for (const [k, v] of Object.entries(values)) el.style.setProperty(k, v);
@@ -38,6 +72,7 @@ export function useForegroundTransition(
       write(vars);
       return;
     }
+    ctrl.setSettleMs(settleMs);
     const changed = ctrl.retarget(vars, now, reduced);
     if (reduced) {
       cancelAnimationFrame(rafRef.current);
@@ -59,7 +94,7 @@ export function useForegroundTransition(
       rafRef.current = settled ? 0 : requestAnimationFrame(step);
     };
     rafRef.current = requestAnimationFrame(step);
-  }, [ref, vars, reduced, settleMs]);
+  }, [ref, vars, reduced, settleMs, active]);
 
   useEffect(
     () => () => {

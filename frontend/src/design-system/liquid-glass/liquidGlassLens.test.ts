@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GLASS_FAMILY_OPTICS,
+  backdropSampleFromFrame,
   lensVeilAmount,
   glassFamilyFor,
   lensShapeDistance,
   lensShapeFor,
+  resolveLensForeground,
   resolveLensParams,
   roundBoxDistance,
 } from './liquidGlassLens.ts';
@@ -172,4 +174,45 @@ test('material identity: the backdrop-driven veil exists only when explicitly op
   const base = materialConfigFromSettings(null, '#38BDF8');
   const p = resolveLensParams(base, { isLightSurface: false, family: 'clear', adaptation: 1 }, 44);
   assert.ok(lensVeilAmount(p, 0.97) > lensVeilAmount(p, 0.18) + 0.3);
+});
+
+test('backdropSampleFromFrame measures lightness and mean colour for behind-glass typography', () => {
+  const solid = (r: number, g: number, b: number) => {
+    const px = new Uint8Array(32 * 32 * 4);
+    for (let i = 0; i < px.length; i += 4) {
+      px[i] = r;
+      px[i + 1] = g;
+      px[i + 2] = b;
+      px[i + 3] = 255;
+    }
+    return backdropSampleFromFrame(px, 32, 32);
+  };
+  const white = solid(245, 247, 250);
+  const dark = solid(24, 28, 36);
+  assert.ok(white.lightness > 0.95);
+  assert.equal(white.color, '#F5F7FA');
+  assert.ok(dark.lightness < 0.15);
+  assert.equal(dark.color, '#181C24');
+});
+
+test('resolveLensForeground preserves hysteresis while flipping cleanly across desktop vs bright app', () => {
+  const onDesktop = resolveLensForeground({
+    family: 'clear',
+    isLightSurface: false,
+    veilAlpha: 0.02,
+    backgroundLuminance: 0.18,
+    backgroundColor: '#1E293B',
+  });
+  assert.equal(onDesktop.appearanceInfo.foregroundScheme, 'light-content');
+
+  const onBrowser = resolveLensForeground({
+    family: 'clear',
+    isLightSurface: false,
+    veilAlpha: 0.02,
+    backgroundLuminance: 0.96,
+    backgroundColor: '#F8FAFC',
+    previousScheme: 'light-content',
+  });
+  assert.equal(onBrowser.appearanceInfo.foregroundScheme, 'dark-content');
+  assert.ok(onBrowser.appearanceInfo.primaryContrast >= 4.5);
 });

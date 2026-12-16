@@ -172,7 +172,7 @@ pub struct PhysicalWindowRect {
     pub top_reserve_dip: f64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct HitState {
     regions: Vec<RoundedHitRect>,
     state_hint: String,
@@ -183,6 +183,24 @@ struct HitState {
     last_region_boxes: Vec<(i32, i32, i32, i32, i32)>,
     capture_locked_inside: bool,
     mouse_was_down: bool,
+}
+
+impl Default for HitState {
+    fn default() -> Self {
+        Self {
+            regions: Vec::new(),
+            state_hint: String::new(),
+            notch_mode: false,
+            animating_geometry: false,
+            last_decision: None,
+            // Matches `OVERLAY_CLICK_THROUGH = true` on initial HWND creation so
+            // diagnostics stay truthful before the first cursor hit-test tick.
+            last_pass_through: true,
+            last_region_boxes: Vec::new(),
+            capture_locked_inside: false,
+            mouse_was_down: false,
+        }
+    }
 }
 
 static QUICK_POPOVER_OPEN: AtomicBool = AtomicBool::new(false);
@@ -361,7 +379,7 @@ pub fn derive_window_state(
     if hidden {
         return IslandWindowState::Hidden;
     }
-    if closing {
+    if closing || frontend_hint == "closing" {
         return IslandWindowState::Closing;
     }
     if popover_open
@@ -1689,10 +1707,11 @@ impl DynamicWindowManager {
             }
 
             unsafe {
-                let first_flags = if EXIT_PENDING.load(Ordering::SeqCst)
+                let suppressed_or_hidden = EXIT_PENDING.load(Ordering::SeqCst)
                     || FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
                     || PARKED.load(Ordering::SeqCst)
-                {
+                    || TEMP_HIDDEN.load(Ordering::SeqCst);
+                let first_flags = if suppressed_or_hidden {
                     SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
                 } else {
                     SWP_NOACTIVATE
@@ -1725,18 +1744,20 @@ impl DynamicWindowManager {
                         rect.py,
                         rect.pw,
                         rect.ph,
-                        SWP_NOACTIVATE,
+                        first_flags,
                     );
                 }
-                let _ = SetWindowPos(
-                    hwnd_win,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
+                if !suppressed_or_hidden {
+                    let _ = SetWindowPos(
+                        hwnd_win,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
             Self::sync_region_for_current_window(hwnd_raw, rect.scale, rect.pw, rect.ph);
         }
@@ -1985,6 +2006,10 @@ mod tests {
         );
         assert_eq!(
             derive_window_state(false, true, false, false, None, "hover"),
+            IslandWindowState::Closing
+        );
+        assert_eq!(
+            derive_window_state(false, false, false, false, Some(DynamicIslandMode::Compact), "closing"),
             IslandWindowState::Closing
         );
         assert_eq!(

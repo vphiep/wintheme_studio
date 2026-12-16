@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronsUp, EyeOff, Hourglass, Palette, Pin, RotateCcw } from 'lucide-react';
 import { NAV_ITEMS } from './notch/NotchIconNavBar';
-import { NOTCH_HUB_PAGES } from './notch/NotchChrome';
+import { NOTCH_HUB_PAGES, type NotchHubPage } from './notch/NotchChrome';
 import { IslandPageDock, normalizePageDock } from './notch/IslandPageDock';
 import { MinimalActivityPill } from './MinimalActivityPill';
 import { DynamicIslandGlass } from './DynamicIslandGlass';
@@ -60,9 +60,17 @@ export function IslandInteractionPanel({
   const dock = normalizePageDock(config.page_dock);
   const [simDismissed, setSimDismissed] = useState(false);
   const [previewDockOpen, setPreviewDockOpen] = useState(dock.open_by_default);
+  const [previewActivePage, setPreviewActivePage] = useState<NotchHubPage>(
+    () => (dock.items[0] as NotchHubPage | undefined) ?? 'media'
+  );
   useEffect(() => {
     setPreviewDockOpen(dock.open_by_default);
   }, [dock.open_by_default]);
+  useEffect(() => {
+    if (dock.items.length > 0 && !dock.items.includes(previewActivePage)) {
+      setPreviewActivePage(dock.items[0] as NotchHubPage);
+    }
+  }, [dock.items, previewActivePage]);
   const themeOverride = resolveAccessoryThemeOverrides(config.theme_id);
   const noop = () => undefined;
   const setDock = (patch: Partial<IslandPageDockSettings>) =>
@@ -370,8 +378,8 @@ export function IslandInteractionPanel({
             settings={{ ...dock, enabled: true }}
             open={previewDockOpen}
             onToggle={() => setPreviewDockOpen((v) => !v)}
-            activePage="media"
-            onSelectPage={noop}
+            activePage={previewActivePage}
+            onSelectPage={setPreviewActivePage}
             onToggleQuickSettings={noop}
             onCollapse={noop}
             variant={config.material}
@@ -379,6 +387,7 @@ export function IslandInteractionPanel({
             tone="dark"
             accentHex="#38BDF8"
             quickActiveColor={config.quick_active_color}
+            animationSpeed={config.animation_speed ?? 1}
             placement="preview"
           />
         </div>

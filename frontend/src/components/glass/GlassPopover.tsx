@@ -31,7 +31,7 @@ const ORIGIN_BY_PLACEMENT: Record<'top' | 'bottom' | 'left' | 'right', string> =
 export function GlassPopover({
   open,
   children,
-  material = 'thick',
+  material = 'frosted',
   placement = 'bottom',
   className = '',
   style,
@@ -45,6 +45,9 @@ export function GlassPopover({
       {open && (
         <motion.div
           role="dialog"
+          data-foreground-scheme={resolved.appearanceInfo.foregroundScheme}
+          data-glass-material={resolved.family}
+          data-glass-backend={resolved.backend}
           variants={popoverVariants}
           initial={reducedMotion ? { opacity: 0 } : 'initial'}
           animate={reducedMotion ? { opacity: 1 } : 'animate'}

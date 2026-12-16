@@ -245,6 +245,8 @@ export interface LensDrawOptions {
 
 export class LiquidGlassLensRenderer {
   readonly ok: boolean;
+  /** Called when the WebGL2 context is lost so the owner can fall back without blanking the glass. */
+  onContextLost: (() => void) | null = null;
   /** Called after a lost context was rebuilt: the owner uploads a frame and draws again. */
   onRestored: (() => void) | null = null;
   private gl: WebGL2RenderingContext | null = null;
@@ -336,6 +338,7 @@ export class LiquidGlassLensRenderer {
   private onLost = (e: Event) => {
     e.preventDefault();
     this.lost = true;
+    this.onContextLost?.();
   };
 
   private onRestore = () => {
@@ -346,6 +349,11 @@ export class LiquidGlassLensRenderer {
   /** True while the renderer can draw (context alive). */
   get usable(): boolean {
     return this.ok && !this.lost && !!this.gl && !!this.program;
+  }
+
+  /** True once at least one backdrop frame has been uploaded to the GPU texture. */
+  get hasBackdrop(): boolean {
+    return this.hasBack;
   }
 
   /** New background pixels (8-bit sRGB RGBA, top row first). */
@@ -466,6 +474,7 @@ export class LiquidGlassLensRenderer {
     const gl = this.gl;
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onRestore);
+    this.onContextLost = null;
     this.onRestored = null;
     if (!gl) return;
     if (this.texture) gl.deleteTexture(this.texture);

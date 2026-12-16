@@ -22,9 +22,17 @@
  */
 
 import type { LiquidGlassMaterialConfig } from './LiquidGlassOptics.ts';
-import { hexToRgbTuple, isValidHexColor } from './LiquidGlassEngine.ts';
+import {
+  hexToRgbTuple,
+  isValidHexColor,
+  MATERIAL_FAMILY_PRESETS,
+  validateLiquidGlassMaterial,
+  type GlassMaterialFamily,
+  type LiquidGlassMaterial,
+} from './LiquidGlassMaterialModel.ts';
 import {
   resolveGlassAppearance,
+  type ForegroundScheme,
   type ResolvedGlassForegroundBundle,
 } from './foregroundContrast.ts';
 
@@ -53,15 +61,18 @@ export interface LensShape {
 }
 
 /**
- * Material families (each has its own optics, not just another blur radius):
- * - clear: maximum transmission, sharp face, strong but restrained bevel; Dynamic Island and
- *   small floating controls over rich backdrops.
- * - regular: moderate diffusion, controlled tint, ambient colour kept; dock, popovers,
- *   navigation surfaces.
- * - frosted: diffuse transmission (light scattered from a wide area, not a white coat), a soft
- *   wide bevel with little bend and a fine frost grain; panels that must stay readable.
+ * Four foundational material families (each is a configuration of the same engine, not a
+ * separate renderer):
+ * - clear:   maximum transmission, sharp face, strong but restrained bevel; Dynamic Island and
+ *            small floating controls over rich backdrops.
+ * - regular: balanced transmission and diffusion, moderate optical depth; expanded Island,
+ *            Control Center, docks, popovers.
+ * - frosted: diffuse transmission (light scattered from a wide area, not a dark/white coat),
+ *            soft wide bevel with gentle bend and fine frost grain; panels & settings.
+ * - tinted:  controlled chromatic tint with preserved transparency, subtle reflections and
+ *            environment-aware contrast; themed surfaces, media & Lighting Studio.
  */
-export type GlassFamily = 'clear' | 'regular' | 'frosted';
+export type GlassFamily = GlassMaterialFamily;
 
 export interface GlassFamilyOptics {
   /** Frost at the default blur setting (CSS px gaussian deviation) and its cap. */
@@ -74,6 +85,8 @@ export interface GlassFamilyOptics {
   scatter: number;
   /** Environment tint: share of the backdrop's own average colour the glass takes on. */
   envTint: number;
+  /** Controlled chromatic tint wash baseline for tinted materials (0 for neutral clear/frosted). */
+  tintMix: number;
   /** Legibility veil over a backdrop that already contrasts with the labels / that does not. */
   veilBaseDark: number;
   veilBaseLight: number;
@@ -95,9 +108,10 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     pull: 0.82,
     scatter: 0,
     envTint: 0.04,
+    tintMix: 0.03,
     veilBaseDark: 0.02,
     veilBaseLight: 0.04,
-    // HIG: clear glass over bright content takes a ~35 % dimming layer, there and only there.
+    // HIG: clear glass over bright content takes a ~35 % dimming layer ONLY when opted in.
     veilMax: 0.35,
     saturation: 1.14,
     shine: 0.9,
@@ -112,6 +126,7 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     pull: 0.62,
     scatter: 0.1,
     envTint: 0.1,
+    tintMix: 0.08,
     veilBaseDark: 0.06,
     veilBaseLight: 0.08,
     veilMax: 0.28,
@@ -128,6 +143,7 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     pull: 0.3,
     scatter: 0.32,
     envTint: 0.14,
+    tintMix: 0.1,
     veilBaseDark: 0.08,
     veilBaseLight: 0.1,
     veilMax: 0.3,
@@ -137,11 +153,29 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     specular: 0.6,
     grain: 0.014,
   },
+  tinted: {
+    blurPx: 4.8,
+    blurMaxPx: 12,
+    bevelShare: 0.19,
+    pull: 0.56,
+    scatter: 0.14,
+    envTint: 0.12,
+    tintMix: 0.22,
+    veilBaseDark: 0.05,
+    veilBaseLight: 0.07,
+    veilMax: 0.26,
+    saturation: 1.22,
+    shine: 0.78,
+    rim: 0.44,
+    specular: 0.86,
+    grain: 0.004,
+  },
 };
 
 /**
  * The family a surface uses. Dark / Light are appearances of Clear glass (the label polarity is
- * resolved separately); Thick is Frosted; a theme whose surface style is frosted is Frosted.
+ * resolved separately); Thick is Frosted; Tinted is Tinted; a theme whose surface style is frosted
+ * is Frosted.
  */
 export function glassFamilyFor(variant?: string | null, surfaceStyle?: string | null): GlassFamily {
   if (surfaceStyle === 'frosted') return 'frosted';
@@ -151,6 +185,8 @@ export function glassFamilyFor(variant?: string | null, surfaceStyle?: string | 
     case 'thick':
     case 'frosted':
       return 'frosted';
+    case 'tinted':
+      return 'tinted';
     default:
       return 'clear';
   }
@@ -331,7 +367,14 @@ export function resolveLensParams(
 
   const ambientOk = !!env.ambientHex && isValidHexColor(env.ambientHex);
   const ambient = ambientOk ? (hexToRgbTuple(env.ambientHex!).map((c) => c / 255) as Rgb) : ([0, 0, 0] as Rgb);
-  const ambientMix = ambientOk ? clamp01(cfg.ambientTint) * (family === 'clear' ? 0.06 : 0.12) : 0;
+  const ambientMix = ambientOk
+    ? clamp(
+        clamp01(cfg.ambientTint) *
+          (family === 'clear' ? 0.06 : family === 'tinted' ? f.tintMix * 1.45 : 0.12),
+        0,
+        family === 'tinted' ? 0.28 : 0.18
+      )
+    : 0;
 
   // Opacity setting 0.34 by default: it nudges the veil, it is never a fixed coat of paint.
   const opacityK = clamp01(cfg.opacity) / 0.34;
@@ -376,6 +419,115 @@ export function resolveLensParams(
   };
 }
 
+export interface LensMaterialEnvironment {
+  isLightSurface: boolean;
+  /** Optional dynamic ambient colour (e.g., artwork / lighting); overrides neutral tint gently. */
+  ambientHex?: string | null;
+  hovered?: boolean;
+  pressed?: boolean;
+  reducedTransparency?: boolean;
+  lightDirection?: { x: number; y: number };
+  dispersion?: number;
+  edgeAlphaScale?: number;
+  specularAlphaScale?: number;
+  dispersionBoost?: number;
+}
+
+/**
+ * Resolves WebGL2 shader `LensParams` directly from the canonical `LiquidGlassMaterial` model.
+ * Keeps WebGL2 optics and CSS fallback strictly synchronized on the same optical parameters.
+ */
+export function resolveLensParamsFromMaterial(
+  rawMaterial: LiquidGlassMaterial,
+  env: LensMaterialEnvironment,
+  shortSidePx: number
+): LensParams {
+  const m = validateLiquidGlassMaterial(rawMaterial);
+  const f = GLASS_FAMILY_OPTICS[m.family];
+  const preset = MATERIAL_FAMILY_PRESETS[m.family];
+  const isLight = env.isLightSurface;
+  const hover = env.hovered ? 1 : 0;
+  const press = env.pressed ? 1 : 0;
+  const reduced = !!env.reducedTransparency;
+  const short = Math.max(8, shortSidePx);
+
+  // Diffusion 0..1 scales blur around the family's optical character without collapsing clear/frosted.
+  const diffRatio = m.diffusion / Math.max(0.08, preset.diffusion);
+  const blurPx = clamp(f.blurPx * clamp(diffRatio, 0, 2.2), 0, f.blurMaxPx);
+
+  // Depth drives bevel thickness (never > 25% of short side so labels stay undistorted).
+  const bevelPx = Math.max(3, Math.min(short * f.bevelShare + 2, 4 + m.depth * 14, short * 0.25));
+  const refRatio = m.refraction / Math.max(0.1, preset.refraction);
+  const pullFactor = clamp(f.pull * clamp(0.45 + refRatio * 0.55, 0, 1.35) * (1 + press * 0.05), 0, 0.95);
+  const pullPx = reduced ? 0 : bevelPx * pullFactor;
+
+  const baseDisp = env.dispersion ?? 0.48;
+  const dispersion = reduced
+    ? 0
+    : clamp(baseDisp * 0.28 * (m.family === 'frosted' ? 0.4 : 1) * clamp(m.refraction / 0.72, 0.2, 1.4) * (env.dispersionBoost ?? 1), 0, 0.45);
+
+  // Transmission 1 -> clearest glass; lower transmission adds controlled veil & scatter (never solid).
+  const densityK = 1 + (1 - clamp01(m.transmission)) * 1.4;
+  const adapt = m.environmentAdaptation.enabled ? clamp(m.environmentAdaptation.intensity * 1.2, 0, 2) : 0;
+
+  const veilBase = reduced
+    ? 0.92
+    : clamp((isLight ? f.veilBaseLight : f.veilBaseDark) * densityK, 0, 0.42);
+  const veilMax = reduced ? 0 : clamp(f.veilMax * adapt, 0, 0.6);
+  const scatter = reduced
+    ? 0
+    : clamp((f.scatter + m.diffusion * 0.14) * clamp(1 + (1 - m.transmission) * 0.6, 0.75, 1.65), 0, 0.65);
+
+  // Controlled tint contribution: Tinted Glass uses material.tint directly; neutral families use
+  // tint only if chromatic or when dynamic ambientHex is provided, bounded <= 0.28.
+  const tintHex =
+    env.ambientHex && isValidHexColor(env.ambientHex)
+      ? env.ambientHex
+      : isValidHexColor(m.tint)
+      ? m.tint
+      : null;
+  const isNeutralTint = tintHex === '#FFFFFF' || tintHex === '#F8FAFC' || tintHex === '#0F172A';
+  const ambient = tintHex ? (hexToRgbTuple(tintHex).map((c) => c / 255) as Rgb) : ([0, 0, 0] as Rgb);
+  const rawTintMix =
+    m.family === 'tinted'
+      ? m.tintStrength * 0.72
+      : isNeutralTint
+      ? 0
+      : m.tintStrength * (m.family === 'clear' ? 0.22 : 0.4);
+  const ambientMix = tintHex ? clamp(rawTintMix, 0, 0.28) : 0;
+
+  const rimScale = env.edgeAlphaScale ?? 1;
+  const specScale = env.specularAlphaScale ?? 1;
+  const lightDir = env.lightDirection ?? { x: -0.5736, y: -0.8192 };
+  const len = Math.hypot(lightDir.x, lightDir.y) || 1;
+  const spec = clamp(m.specular * f.specular * specScale * (1 + hover * 0.2 + press * 0.1), 0, 1.4);
+
+  return {
+    family: m.family,
+    blurPx,
+    bevelPx,
+    pullPx,
+    dispersion,
+    saturation: f.saturation,
+    brightness: 1.02 + hover * 0.03 + press * 0.04,
+    scatter,
+    envTint: reduced ? 0 : f.envTint,
+    veil: isLight ? [0.98, 0.98, 0.99] : [0.04, 0.04, 0.05],
+    veilBase,
+    veilMax,
+    veilMode: isLight ? -1 : 1,
+    ambient,
+    ambientMix,
+    light: [lightDir.x / len, lightDir.y / len],
+    shine: clamp(f.shine * (0.45 + m.specular * 0.65) * rimScale * (1 + hover * 0.1), 0, 1),
+    rimIntensity: clamp(f.rim * (0.4 + m.specular * 0.7) * rimScale, 0, 1),
+    specular: spec,
+    innerShadow: clamp01(0.14 + m.depth * 0.36),
+    caustic: clamp(0.3 * spec, 0, 0.5),
+    grain: reduced ? 0 : clamp(f.grain * (0.6 + m.diffusion * 0.8), 0, 0.022),
+  };
+}
+
 /**
  * Light that passed through the glass and lands just below its bottom edge (drawn by CSS outside
  * the clipped glass, so it can spill). Shared by the island and the Glass Test Lab.
@@ -384,7 +536,12 @@ export function lensSpillStyle(params: Pick<LensParams, 'specular' | 'family'>):
   background: string;
   opacity: number;
 } {
-  const k = params.family === 'frosted' ? 0.5 : params.family === 'regular' ? 0.75 : 1;
+  const k =
+    params.family === 'frosted'
+      ? 0.5
+      : params.family === 'regular' || params.family === 'tinted'
+      ? 0.75
+      : 1;
   return {
     background:
       'radial-gradient(50% 100% at 50% 0%, rgba(232, 242, 255, 0.55) 0%, rgba(232, 242, 255, 0.18) 45%, rgba(232, 242, 255, 0) 100%)',
@@ -407,18 +564,38 @@ export function resolveLensForeground(opts: {
   veilAlpha: number;
   backgroundLuminance: number;
   backgroundColor?: string | null;
+  tintColor?: string | null;
+  tintMix?: number;
   hovered?: boolean;
+  active?: boolean;
+  previousScheme?: ForegroundScheme;
 }): ResolvedGlassForegroundBundle {
+  const surfaceColor =
+    opts.family === 'tinted' && opts.tintColor && isValidHexColor(opts.tintColor)
+      ? opts.tintColor
+      : opts.isLightSurface
+      ? '#F4F7FC'
+      : '#121826';
+  const surfaceAlpha =
+    opts.family === 'clear'
+      ? 0.08
+      : opts.family === 'frosted'
+      ? 0.52
+      : opts.family === 'tinted'
+      ? Math.max(0.12, Math.min(0.28, opts.tintMix ?? 0.2))
+      : 0.24;
   return resolveGlassAppearance({
     material: opts.family,
     explicitSurfaceMode: opts.isLightSurface ? 'light' : 'dark',
     backgroundLuminance: opts.backgroundLuminance,
     backgroundColor: opts.backgroundColor,
-    surfaceColor: opts.isLightSurface ? '#F4F7FC' : '#121826',
-    surfaceAlpha: opts.family === 'clear' ? 0.08 : opts.family === 'frosted' ? 0.52 : 0.24,
+    surfaceColor,
+    surfaceAlpha,
     veilColor: opts.isLightSurface ? '#FAFBFC' : '#0A0C10',
     veilAlpha: opts.veilAlpha,
     hovered: opts.hovered,
+    active: opts.active,
+    previousScheme: opts.previousScheme,
   });
 }
 
@@ -456,6 +633,22 @@ export interface GlassRenderDiagnostics {
   renderPath: 'webgl-lens' | 'canvas-lens' | 'css-fallback' | 'matte';
   backgroundSource: 'desktop-capture' | 'perimeter-probe' | 'none';
   fallbackActive: boolean;
+  /** Live backdrop capture lifecycle telemetry. */
+  captureStatus: 'disabled' | 'starting' | 'active' | 'retrying' | 'unsupported';
+  captureFailureCount: number;
+  retryState: 'idle' | 'backoff' | 'stopped';
+  retryIntervalMs: number;
+  /** WebGL2 renderer lifecycle status. */
+  webglStatus: 'disabled' | 'active' | 'context-lost' | 'unavailable';
+  /** Active material settings snapshot. */
+  materialConfig: {
+    opacity: number;
+    blur: number;
+    thickness: number;
+    refraction: number;
+    adaptiveBackdrop: boolean;
+    backdropLensing: boolean;
+  };
   /** Resolved material (constant for a given material, whatever is behind the glass). */
   veilBase: number;
   veilMax: number;
@@ -468,25 +661,65 @@ export interface GlassRenderDiagnostics {
   /** Measured backdrop: perimeter probe and the captured frame behind the glass (0..1). */
   probeLuminance: number | null;
   frameLightness: number | null;
+  frameColor: string | null;
 }
 
-/** Mean perceptual lightness of an RGBA frame from ~256 evenly spread pixels (cheap). */
-export function backdropLightness(px: Uint8Array | Uint8ClampedArray, w: number, h: number): number {
+export interface FrameBackdropSample {
+  /** Mean perceptual lightness (0..1) of the captured frame. */
+  lightness: number;
+  /** Mean sRGB hex colour of the captured frame. */
+  color: string;
+  r: number;
+  g: number;
+  b: number;
+}
+
+/** Mean perceptual lightness + average RGB of an RGBA frame from ~256 evenly spread pixels (cheap). */
+export function backdropSampleFromFrame(
+  px: Uint8Array | Uint8ClampedArray,
+  w: number,
+  h: number
+): FrameBackdropSample {
   const lin = (c: number) => {
     const v = c / 255;
     return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
   };
-  let sum = 0;
+  let sumY = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
   let n = 0;
   const sx = Math.max(1, Math.floor(w / 16));
   const sy = Math.max(1, Math.floor(h / 16));
   for (let y = Math.floor(sy / 2); y < h; y += sy) {
     for (let x = Math.floor(sx / 2); x < w; x += sx) {
       const i = (y * w + x) * 4;
-      sum += 0.2126 * lin(px[i]) + 0.7152 * lin(px[i + 1]) + 0.0722 * lin(px[i + 2]);
+      const r = px[i];
+      const g = px[i + 1];
+      const b = px[i + 2];
+      sumR += r;
+      sumG += g;
+      sumB += b;
+      sumY += 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
       n += 1;
     }
   }
-  const y = n ? sum / n : 0;
-  return y <= 0.0031308 ? y * 12.92 : 1.055 * Math.pow(y, 1 / 2.4) - 0.055;
+  const y = n ? sumY / n : 0;
+  const lightness = y <= 0.0031308 ? y * 12.92 : 1.055 * Math.pow(y, 1 / 2.4) - 0.055;
+  const mr = n ? Math.round(sumR / n) : 0;
+  const mg = n ? Math.round(sumG / n) : 0;
+  const mb = n ? Math.round(sumB / n) : 0;
+  const toHex = (v: number) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
+  return {
+    lightness,
+    color: `#${toHex(mr)}${toHex(mg)}${toHex(mb)}`.toUpperCase(),
+    r: mr,
+    g: mg,
+    b: mb,
+  };
+}
+
+/** Mean perceptual lightness of an RGBA frame from ~256 evenly spread pixels (cheap). */
+export function backdropLightness(px: Uint8Array | Uint8ClampedArray, w: number, h: number): number {
+  return backdropSampleFromFrame(px, w, h).lightness;
 }

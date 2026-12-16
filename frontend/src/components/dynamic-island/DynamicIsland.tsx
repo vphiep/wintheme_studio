@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -406,8 +406,11 @@ function DynamicIslandView({
       setQuickSettingsOpen(false);
     }
   }, [quickSettingsOpen, ctrl.presentation]);
-  // Page dock below the island: derived strictly from interaction + open mode (no out-of-sync state).
-  const pageDock = normalizePageDock(state.config.page_dock);
+  // Page dock inside the island: derived strictly from interaction + open mode (stable ref for memo).
+  const pageDock = useMemo(
+    () => normalizePageDock(state.config.page_dock),
+    [state.config.page_dock]
+  );
   const islandOpenMode =
     effectiveMode === 'media' || effectiveMode === 'expanded' || effectiveMode === 'interactive';
 
@@ -1246,10 +1249,14 @@ function DynamicIslandView({
       hoverExpandedVisual,
     });
     const notch = silhouette === 'notch';
-    const animUntilMs = performance.now() + 340;
+    const animUntilMs = performance.now() + 380;
+    let pollTimer = 0;
     let rafId = 0;
+    let lastSyncAt = 0;
+    const HIT_SYNC_ANIM_INTERVAL_MS = 68;
 
     const syncNow = (animating: boolean) => {
+      lastSyncAt = performance.now();
       const elements = getInteractiveHitElements();
       const { regions, popoverHeight, signature } = measureInteractiveHitShapes(
         elements,
@@ -1275,21 +1282,40 @@ function DynamicIslandView({
     }
     syncNow(true);
 
-    const tick = () => {
+    // Avoid forced synchronous layout thrashing at 120-200Hz: instead of reading
+    // getBoundingClientRect() + getComputedStyle() on every rAF frame right after spring DOM
+    // writes, sample hit-regions at ~15Hz during motion and always land with one final settle sync.
+    const scheduleTick = () => {
       const now = performance.now();
-      const stillAnimating = entranceStage !== 'COMPLETE' || now < animUntilMs;
-      syncNow(stillAnimating);
-      if (stillAnimating) {
-        rafId = window.requestAnimationFrame(tick);
+      const remaining = animUntilMs - now;
+      const stillAnimating = entranceStage !== 'COMPLETE' || remaining > 0;
+      if (!stillAnimating) {
+        syncNow(false);
+        return;
       }
+      const delay = entranceStage !== 'COMPLETE'
+        ? HIT_SYNC_ANIM_INTERVAL_MS
+        : Math.min(HIT_SYNC_ANIM_INTERVAL_MS, Math.max(16, remaining));
+      pollTimer = window.setTimeout(() => {
+        pollTimer = 0;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          const t = performance.now();
+          const active = entranceStage !== 'COMPLETE' || t < animUntilMs;
+          syncNow(active);
+          if (active) scheduleTick();
+        });
+      }, delay);
     };
-    if (entranceActive || performance.now() < animUntilMs) {
-      rafId = window.requestAnimationFrame(tick);
-    }
+    scheduleTick();
 
     const ro =
       typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => syncNow(performance.now() < animUntilMs))
+        ? new ResizeObserver(() => {
+            const now = performance.now();
+            if (now < animUntilMs || now - lastSyncAt < HIT_SYNC_ANIM_INTERVAL_MS) return;
+            syncNow(false);
+          })
         : null;
     if (ro) {
       for (const el of getInteractiveHitElements()) {
@@ -1298,6 +1324,7 @@ function DynamicIslandView({
     }
 
     return () => {
+      if (pollTimer) window.clearTimeout(pollTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
     };
@@ -1345,12 +1372,30 @@ function DynamicIslandView({
     return isDomHovered();
   };
 
-  const bumpActivity = () => {
-    // Activity inside expanded content keeps hover/idle timers alive without unnecessary re-renders.
-    if (ctrl.interaction.collapsePending) {
-      dispatchController({ type: 'POINTER_ENTER', enableHoverExpansion: state.config.enable_hover_expansion !== false });
-    }
+  const enableHoverExpansionRef = useRef(state.config.enable_hover_expansion !== false);
+  enableHoverExpansionRef.current = state.config.enable_hover_expansion !== false;
+  const collapsePendingRef = useRef(ctrl.interaction.collapsePending);
+  collapsePendingRef.current = ctrl.interaction.collapsePending;
+  const hasMediaSessionRef = useRef(state.media.has_session);
+  hasMediaSessionRef.current = state.media.has_session;
+  const ctrlExpandedRef = useRef({
+    presentation: ctrl.presentation,
+    activeExpandedView: ctrl.activeExpandedView,
+  });
+  ctrlExpandedRef.current = {
+    presentation: ctrl.presentation,
+    activeExpandedView: ctrl.activeExpandedView,
   };
+
+  const bumpActivity = useCallback(() => {
+    // Activity inside expanded content keeps hover/idle timers alive without unnecessary re-renders.
+    if (collapsePendingRef.current) {
+      dispatchController({
+        type: 'POINTER_ENTER',
+        enableHoverExpansion: enableHoverExpansionRef.current,
+      });
+    }
+  }, [dispatchController]);
   const fade = {
     duration: reducedMotion ? 0.08 : motionTokens.opacityDuration.fast,
     ease: motionTokens.easing.standard,
@@ -1590,33 +1635,51 @@ function DynamicIslandView({
     onSelectSession?.(sessionId);
   };
 
-  const toggleQuickSettingsFromDock = () => {
-    const nextOpen = !quickSettingsOpen;
-    setQuickSettingsOpen(nextOpen);
-    dispatchController({
-      type: nextOpen ? 'OPEN_QUICK_CONTROLS' : 'CLOSE_QUICK_CONTROLS',
+  const toggleQuickSettingsFromDock = useCallback(() => {
+    setQuickSettingsOpen((prev) => {
+      const nextOpen = !prev;
+      dispatchController({
+        type: nextOpen ? 'OPEN_QUICK_CONTROLS' : 'CLOSE_QUICK_CONTROLS',
+      });
+      return nextOpen;
     });
-  };
+  }, [dispatchController]);
 
-  const handleDockSelectPage = (page: NotchHubPage) => {
-    setQuickSettingsOpen(false);
-    if (page === 'media' && state.media.has_session) {
-      dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
-      return;
-    }
-    setActiveHubTab(page as HubTab);
-    setRequestedHubTab({ tab: page as HubTab, nonce: Date.now() });
-    dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: page });
-  };
+  const handleDockSelectPage = useCallback(
+    (page: NotchHubPage) => {
+      setQuickSettingsOpen(false);
+      if (page === 'media' && hasMediaSessionRef.current) {
+        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
+        return;
+      }
+      setActiveHubTab(page as HubTab);
+      setRequestedHubTab({ tab: page as HubTab, nonce: Date.now() });
+      dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: page });
+    },
+    [dispatchController]
+  );
 
-  const collapseFromDock = () => {
+  const collapseFromDock = useCallback(() => {
     setQuickSettingsOpen(false);
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof HTMLElement && rootWrapperRef.current?.contains(activeEl)) {
       activeEl.blur();
     }
     dispatchController({ type: 'COLLAPSE' });
-  };
+  }, [dispatchController]);
+
+  const handleActiveTabChange = useCallback(
+    (tab: HubTab) => {
+      setActiveHubTab(tab);
+      if (
+        ctrlExpandedRef.current.presentation === 'EXPANDED' &&
+        tab !== ctrlExpandedRef.current.activeExpandedView
+      ) {
+        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: tab });
+      }
+    },
+    [dispatchController]
+  );
 
   const openTimerPanel = () => {
     setQuickSettingsOpen(false);
@@ -1751,6 +1814,7 @@ function DynamicIslandView({
             icon={<Sun className="h-3.5 w-3.5" />}
             value={localBrightness}
             label={t('media:brightness')}
+            variant={state.config.material}
             tintHex={sideHudTint}
             themeId={state.config.theme_id}
             isLightSurface={sideHudIsLight}
@@ -1813,8 +1877,15 @@ function DynamicIslandView({
           }}
         >
           <div
+            data-island-content-host
             onMouseDown={() => dispatchController({ type: 'POINTER_DOWN' })}
             onMouseUp={() => dispatchController({ type: 'POINTER_UP' })}
+            aria-hidden={Boolean(shownHud) || undefined}
+            style={{
+              opacity: shownHud ? 0 : 1,
+              pointerEvents: shownHud ? 'none' : undefined,
+              transition: reducedMotion ? undefined : 'opacity 140ms ease',
+            }}
             className="flex h-full w-full flex-col overflow-hidden"
           >
             {showPageDock && (
@@ -1831,6 +1902,7 @@ function DynamicIslandView({
                 tone={overlayPillTone}
                 accentHex={accentHex}
                 quickActiveColor={state.config.quick_active_color}
+                animationSpeed={state.config.animation_speed ?? 1}
                 isDesktopOverlay={isDesktopOverlay}
               />
             )}
@@ -2010,6 +2082,7 @@ function DynamicIslandView({
                     pinnedMedia={onUpdatePinnedMedia ? pinSettings : undefined}
                     onChangePinnedMedia={onUpdatePinnedMedia}
                     onOverrideType={setClassificationOverride}
+                    tone={overlayPillTone}
                     onMediaAction={onMediaAction}
                     onUpdateMedia={onUpdateMedia}
                     onSeekMedia={onSeekMedia}
@@ -2055,12 +2128,8 @@ function DynamicIslandView({
                         dispatchController({ type: 'CLICK' });
                       }
                     }}
-                    onActiveTabChange={(tab) => {
-                      setActiveHubTab(tab);
-                      if (ctrl.presentation === 'EXPANDED' && tab !== ctrl.activeExpandedView) {
-                        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: tab });
-                      }
-                    }}
+                    activeTab={activeHubTab}
+                    onActiveTabChange={handleActiveTabChange}
                     onVolumeChange={handleVolumeChange}
                     onBrightnessChange={handleBrightnessChange}
                     onToggleMute={() => {
@@ -2147,6 +2216,8 @@ function DynamicIslandView({
                 <UpNextHoverChip
                   visible
                   accentHex={accentHex}
+                  tone={overlayPillTone}
+                  isDesktopOverlay={isDesktopOverlay}
                   onOpenQueue={openQueuePanel}
                   onActivity={bumpActivity}
                 />
@@ -2160,6 +2231,9 @@ function DynamicIslandView({
           radius={dims.radius}
           accentHex={accentHex}
           themeId={state.config.theme_id}
+          tone={overlayPillTone}
+          silhouette={silhouette}
+          isDesktopOverlay={isDesktopOverlay}
         />
 
         {fileDragActive && (
@@ -2231,6 +2305,7 @@ function DynamicIslandView({
             }
             value={localMuted ? 0 : localVol}
             label={t('media:volume')}
+            variant={state.config.material}
             tintHex={sideHudTint}
             themeId={state.config.theme_id}
             isLightSurface={sideHudIsLight}

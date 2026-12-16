@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useI18n } from '../../localization';
+import { useGlassSurface } from '../../design-system/liquid-glass';
 import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
 import { MusicControlRow } from './MusicControlRow';
@@ -46,6 +47,7 @@ interface RadialMediaStudioViewProps {
   onToggleLike: () => void;
   pinnedMedia?: IslandPinnedMediaSettings;
   onChangePinnedMedia?: (next: IslandPinnedMediaSettings) => void;
+  tone?: 'dark' | 'light' | 'adaptive';
 }
 
 const RADIAL_RAY_COUNT = 52;
@@ -76,9 +78,15 @@ export function RadialMediaStudioView({
   onToggleLike,
   pinnedMedia,
   onChangePinnedMedia,
+  tone,
 }: RadialMediaStudioViewProps) {
   const { t } = useI18n();
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const popupGlass = useGlassSurface({
+    role: 'popover',
+    appearance: tone && tone !== 'adaptive' ? tone : undefined,
+    borderRadius: 12,
+  });
 
   const lyrics = useSyncedLyrics(state.media, true);
   const vizActive = state.media.is_playing && lighting.audio_reactivity_enabled;
@@ -329,6 +337,7 @@ export function RadialMediaStudioView({
             onActivity={onActivity}
             pinnedMedia={pinnedMedia}
             onChangePinnedMedia={onChangePinnedMedia}
+            tone={tone}
             accent={warmAccent}
             size="sm"
             justify="center"
@@ -388,36 +397,49 @@ export function RadialMediaStudioView({
             {sessionMenuOpen && sessions.length > 0 && onSelectSession && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                data-foreground-scheme="light-content"
-                className="absolute bottom-9 right-0 z-40 w-48 space-y-1 rounded-xl border border-glass-border-strong bg-[var(--app-bg,#0b101b)]/95 p-1.5 text-[11px] text-fg-primary shadow-2xl backdrop-blur-xl"
+                onPointerDown={(e) => e.stopPropagation()}
+                data-media-dropdown="radial-session"
+                data-foreground-scheme={popupGlass.appearanceInfo.foregroundScheme}
+                data-glass-material={popupGlass.family}
+                data-glass-backend={popupGlass.backend}
+                style={popupGlass.containerStyle}
+                className="lg-surface absolute bottom-9 right-0 z-40 w-48 text-[11px] text-fg-primary"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSession(null);
-                    setSessionMenuOpen(false);
-                  }}
-                  className="block w-full rounded-lg px-2 py-1 text-left text-fg-secondary hover:bg-glass-hover hover:text-fg-primary"
-                >
-                  {t('media:allSessionsAuto')}
-                </button>
-                {sessions.map((sess) => (
+                {popupGlass.renderSpecularLayer && (
+                  <div aria-hidden className="lg-specular-layer" style={popupGlass.specularStyle} />
+                )}
+                {popupGlass.renderEdgeRing && (
+                  <div aria-hidden className="lg-edge-ring" style={popupGlass.edgeRingStyle} />
+                )}
+                <div className="relative z-10 max-h-[144px] space-y-1 overflow-y-auto p-1.5">
                   <button
-                    key={sess.session_id}
                     type="button"
                     onClick={() => {
-                      onSelectSession(sess.session_id);
+                      onSelectSession(null);
                       setSessionMenuOpen(false);
                     }}
-                    className={`block w-full truncate rounded-lg px-2 py-1 text-left ${
-                      sess.session_id === state.media.active_session_id
-                        ? 'bg-glass-active font-semibold text-fg-primary'
-                        : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
-                    }`}
+                    className="block w-full rounded-lg px-2 py-1 text-left text-fg-secondary hover:bg-glass-hover hover:text-fg-primary"
                   >
-                    {sess.source_app_name || sess.title}
+                    {t('media:allSessionsAuto')}
                   </button>
-                ))}
+                  {sessions.map((sess) => (
+                    <button
+                      key={sess.session_id}
+                      type="button"
+                      onClick={() => {
+                        onSelectSession(sess.session_id);
+                        setSessionMenuOpen(false);
+                      }}
+                      className={`block w-full truncate rounded-lg px-2 py-1 text-left ${
+                        sess.session_id === state.media.active_session_id
+                          ? 'bg-glass-active font-semibold text-fg-primary'
+                          : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
+                      }`}
+                    >
+                      {sess.source_app_name || sess.title}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { accessibleSpring } from '../../../animations/reduced-motion';
-import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
+import { useGlassSurface } from '../../../design-system/liquid-glass';
 import type { GlassMaterialVariant, IslandThemeId } from '../../../types/liquidGlass';
 import { resolveAccessoryThemeOverrides } from '../islandThemes';
 
@@ -76,16 +76,13 @@ export function IslandDismissButton({
     return () => window.clearTimeout(id);
   }, [visible]);
 
-  const glass = useResolvedGlassMaterial({
+  const glass = useGlassSurface({
+    role: 'floating-pill',
     preset: variant,
     appearance: themeOverride.toneOverride ?? tone,
     borderRadius: 999,
     tint: accentHex,
-    opacity: isDesktopOverlay ? 0.36 : undefined,
-    highlightIntensity: 0.78,
-    reflectionIntensity: 0.6,
-    borderOpacity: 0.46,
-    shadowIntensity: 0,
+    isDesktopOverlay,
   });
 
   return (

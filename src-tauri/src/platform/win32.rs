@@ -1081,6 +1081,48 @@ impl Win32Platform {
         Ok(())
     }
 
+    /// Optional opt-in instance identifier used solely in debug builds (`WINTHEME_DEBUG_INSTANCE_ID`)
+    /// so an isolated debug process can run alongside a release instance without colliding on the
+    /// single-instance mutex, data directory, tray icon, startup registry, or global hotkeys.
+    /// Compiled out completely in release builds.
+    pub fn debug_instance_id() -> Option<String> {
+        #[cfg(debug_assertions)]
+        {
+            let raw = std::env::var("WINTHEME_DEBUG_INSTANCE_ID").ok()?;
+            Self::sanitize_debug_instance_id(&raw)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            None
+        }
+    }
+
+    pub fn sanitize_debug_instance_id(raw: &str) -> Option<String> {
+        let clean: String = raw
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(32)
+            .collect();
+        if clean.is_empty() {
+            None
+        } else {
+            Some(clean)
+        }
+    }
+
+    pub fn single_instance_names(debug_id: Option<&str>) -> (String, String) {
+        match debug_id {
+            Some(id) => (
+                format!("Local\\WinThemeStudio_SingleInstance_Mutex_v1_debug_{id}"),
+                format!("Local\\WinThemeStudio_ShowMain_Event_v1_debug_{id}"),
+            ),
+            None => (
+                "Local\\WinThemeStudio_SingleInstance_Mutex_v1".to_string(),
+                "Local\\WinThemeStudio_ShowMain_Event_v1".to_string(),
+            ),
+        }
+    }
+
     #[cfg(target_os = "windows")]
     pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
         use std::ffi::OsStr;
@@ -1091,11 +1133,13 @@ impl Win32Platform {
             CreateEventW, CreateMutexW, OpenEventW, SetEvent, EVENT_MODIFY_STATE,
         };
 
-        let mutex_name: Vec<u16> = OsStr::new("Local\\WinThemeStudio_SingleInstance_Mutex_v1")
+        let debug_id = Self::debug_instance_id();
+        let (mutex_str, event_str) = Self::single_instance_names(debug_id.as_deref());
+        let mutex_name: Vec<u16> = OsStr::new(&mutex_str)
             .encode_wide()
             .chain(Some(0))
             .collect();
-        let event_name: Vec<u16> = OsStr::new("Local\\WinThemeStudio_ShowMain_Event_v1")
+        let event_name: Vec<u16> = OsStr::new(&event_str)
             .encode_wide()
             .chain(Some(0))
             .collect();

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   computeIslandWindowStateHint,
   computeStableLayoutBounds,
+  EXPANDED_HUB_MIN_HEIGHT,
+  EXPANDED_HUB_MIN_WIDTH,
   OVERLAY_SIDE_PAD,
   shouldShowPageDock,
 } from './windowGeometry.ts';
@@ -143,4 +145,44 @@ test('iPhone Dynamic Island hides page dock items on mouse leave and when smartC
     false
   );
   assert.equal(shouldShowPageDock({ ...base, silhouette: 'notch', pinnedOpen: true }), true);
+});
+
+test('Expanded hub holds a stable transparent HWND envelope across Page Dock tabs without bloating compact mode', () => {
+  const base = {
+    compactHoverWidth: 352,
+    effectiveMode: 'expanded' as const,
+    hovered: true,
+    hoverExpandedVisual: false,
+    smartCompactActive: false,
+    inLightingStudio: false,
+    showMusicSideHuds: false,
+    musicSideHudExtra: 184,
+    silhouette: 'dynamic_island' as const,
+    dismissVisible: false,
+    accessoryOffset: 10,
+    capsuleHeight: 34,
+    pillsAllowed: false,
+    pillRailWidth: 0,
+  };
+
+  const apps = computeStableLayoutBounds({ ...base, dimsWidth: 484, dimsHeight: 272 });
+  const calendar = computeStableLayoutBounds({ ...base, dimsWidth: 504, dimsHeight: 250 });
+  const utilities = computeStableLayoutBounds({ ...base, dimsWidth: 404, dimsHeight: 372 });
+  const queue = computeStableLayoutBounds({ ...base, dimsWidth: 536, dimsHeight: 356 });
+
+  for (const b of [apps, calendar, utilities, queue]) {
+    assert.equal(b.width, EXPANDED_HUB_MIN_WIDTH);
+    assert.equal(b.height, EXPANDED_HUB_MIN_HEIGHT);
+  }
+
+  // Collapsing back to compact restores the exact tight footprint (no leftover reservation).
+  const compact = computeStableLayoutBounds({
+    ...base,
+    effectiveMode: 'compact',
+    hovered: false,
+    dimsWidth: 264,
+    dimsHeight: 42,
+  });
+  assert.equal(compact.width, 264);
+  assert.equal(compact.height, 42);
 });

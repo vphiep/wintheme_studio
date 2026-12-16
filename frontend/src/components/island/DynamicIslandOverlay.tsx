@@ -261,8 +261,8 @@ export function DynamicIslandOverlay() {
       commit(Math.max(rw, cur.w), Math.max(rh, cur.h));
     }
 
-    // Delay shrinking the OS window until Framer Motion's spring animation settles (~260 ms),
-    // preventing mid-animation clipping while hit-test shapes shrink immediately on collapse.
+    // Delay shrinking the OS window until the calibrated shell spring finishes settling (~420 ms),
+    // preventing mid-animation swapchain reallocations or clipping during rapid Page Dock switches.
     if (shrinksW || shrinksH) {
       if (shrinkBoundsTimerRef.current !== null) {
         window.clearTimeout(shrinkBoundsTimerRef.current);
@@ -271,7 +271,7 @@ export function DynamicIslandOverlay() {
         shrinkBoundsTimerRef.current = null;
         const target = targetBoundsRef.current;
         commit(target.w, target.h);
-      }, 260);
+      }, 420);
     }
   }, []);
 

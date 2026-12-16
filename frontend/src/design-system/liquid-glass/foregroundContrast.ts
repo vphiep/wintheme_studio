@@ -9,7 +9,7 @@
  * - CSS Custom Properties (`--foreground-*`, `--glass-foreground-*`, `--glass-surface-*`)
  */
 
-export type GlassMaterialCategory = 'clear' | 'regular' | 'frosted';
+export type GlassMaterialCategory = 'clear' | 'regular' | 'frosted' | 'tinted';
 export type ForegroundScheme = 'light-content' | 'dark-content';
 export type ContrastMode = 'normal' | 'high';
 export type RgbTuple = [number, number, number];
@@ -199,6 +199,8 @@ export function normalizeGlassMaterialCategory(
     case 'thick':
     case 'frosted-slate':
       return 'frosted';
+    case 'tinted':
+      return 'tinted';
     default:
       return 'regular';
   }
@@ -323,6 +325,8 @@ export function resolveGlassAppearance(
       ? 0.08
       : material === 'frosted'
       ? 0.52
+      : material === 'tinted'
+      ? 0.28
       : 0.24;
 
   const surfaceAlpha = clamp01(input.surfaceAlpha ?? defaultSurfaceAlpha);
