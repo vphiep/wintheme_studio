@@ -19,6 +19,25 @@ export interface LiquidGlassVariantTokens {
 }
 
 export const LIQUID_GLASS_VARIANTS: Record<GlassMaterialVariant, LiquidGlassVariantTokens> = {
+  clear: {
+    id: 'clear',
+    label: 'Clear',
+    blurPx: 14,
+    saturationPct: 172,
+    brightness: 1.06,
+    baseTintDark: 'rgba(12, 18, 30, 0.08)',
+    baseTintLight: 'rgba(255, 255, 255, 0.14)',
+    gradientDark:
+      'linear-gradient(145deg, rgba(255,255,255,0.16), rgba(255,255,255,0.015) 45%, rgba(255,255,255,0.08))',
+    gradientLight:
+      'linear-gradient(145deg, rgba(255,255,255,0.38), rgba(255,255,255,0.08) 45%, rgba(255,255,255,0.22))',
+    borderDark: 'rgba(255, 255, 255, 0.24)',
+    borderLight: 'rgba(255, 255, 255, 0.62)',
+    innerHighlightDark: 'inset 0 1px 1px rgba(255,255,255,0.28), inset 0 -1px 1px rgba(255,255,255,0.08)',
+    innerHighlightLight: 'inset 0 1px 1px rgba(255,255,255,0.82), inset 0 -1px 1px rgba(255,255,255,0.24)',
+    ambientShadowDark: 'none',
+    ambientShadowLight: 'none',
+  },
   'ultra-thin': {
     id: 'ultra-thin',
     label: 'UltraThin',

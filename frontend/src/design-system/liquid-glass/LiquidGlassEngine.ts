@@ -4,6 +4,7 @@ import type { MotionStyle } from 'framer-motion';
 export type GlassAppearanceMode = 'dark' | 'light' | 'adaptive';
 export type GlassPerformanceQuality = 'low' | 'balanced' | 'high' | 'ultra';
 export type GlassMaterialPresetId =
+  | 'clear'
   | 'ultra_thin'
   | 'thin'
   | 'regular'
@@ -72,6 +73,21 @@ export const DEFAULT_LIQUID_GLASS_THEME: LiquidGlassThemeConfig = {
 };
 
 export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterialConfig> = {
+  clear: {
+    opacity: 0.04,
+    blur: 12,
+    saturation: 172,
+    brightness: 1.05,
+    tint: '#FFFFFF',
+    borderOpacity: 0.24,
+    borderRadius: 22,
+    shadowIntensity: 0,
+    highlightIntensity: 0.34,
+    reflectionIntensity: 0.28,
+    depth: 0.32,
+    appearance: 'adaptive',
+    performanceQuality: 'high',
+  },
   ultra_thin: {
     opacity: 0.07,
     blur: 18,

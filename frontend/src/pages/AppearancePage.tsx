@@ -34,7 +34,8 @@ import {
 
 const APPEARANCE_MODES: IslandAppearanceMode[] = ['notch', 'dynamic_island', 'adaptive'];
 const MATERIAL_VARIANTS: Array<{ value: GlassMaterialVariant; label: string }> = [
-  { value: 'regular', label: 'Regular Glass' },
+  { value: 'regular', label: 'Regular Liquid Glass' },
+  { value: 'clear', label: 'Clear Liquid Glass' },
   { value: 'thin', label: 'Thin Glass' },
   { value: 'ultra-thin', label: 'Ultra Thin Glass' },
   { value: 'thick', label: 'Thick Glass' },

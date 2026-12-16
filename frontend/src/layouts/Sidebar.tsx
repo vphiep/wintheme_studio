@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Disc3,
+  FlaskConical,
   Home,
   Palette,
   PanelLeftClose,
@@ -24,6 +25,7 @@ const PRIMARY_NAV_ITEMS: Array<{ id: NavSection; labelKey: string; icon: LucideI
   { id: 'lighting', labelKey: 'common:nav.lighting', icon: Sparkles },
   { id: 'media', labelKey: 'common:nav.media', icon: Disc3 },
   { id: 'behavior', labelKey: 'common:nav.behavior', icon: SlidersHorizontal },
+  { id: 'glass-lab', labelKey: 'common:nav.glassLab', icon: FlaskConical },
 ];
 
 interface SidebarProps {

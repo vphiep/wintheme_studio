@@ -1,0 +1,388 @@
+/**
+ * liquidGlassLens — the central optical definition of WinTheme's Liquid Glass.
+ *
+ * The WebGL lens (LiquidGlassLensRenderer) draws a real background input — the desktop behind
+ * the overlay, captured natively with the island excluded, or a canvas in the Glass Test Lab —
+ * through four optical layers: transmission (what passes through, in linear light), refraction
+ * (a rounded bevel that squeezes the scene into the rim), reflection (edge shine, rim light,
+ * top reflection, caustic) and adaptation (veil, tint and saturation that follow the measured
+ * brightness and colourfulness of the backdrop). There are three material families with their
+ * own optics — Clear, Regular and Frosted — not one material with a bigger blur. This module
+ * turns the shared material settings, the family and the surface's geometry into the shader's
+ * inputs; it is pure, so it is unit-tested.
+ *
+ * Optics follow two references:
+ * - Apple's HIG (Materials / Liquid Glass): glass has no colour of its own and stays clear; a
+ *   dimming layer (~35 %) only where bright content would hurt legibility; labels flip dark /
+ *   light with what is behind; Reduce Transparency gets a near-opaque surface.
+ * - Liquid Glass UI (MIT, github.com/bilalgursen/liquid-glass) and its bezel after Glisse: a
+ *   circular bevel profile that pulls the backdrop in, a white line brightest on the very edge,
+ *   inner shading just inside the rim, a fresnel lift and a caustic in the bottom of the bevel.
+ *   The constants are adapted to a small desktop island, not copied.
+ */
+
+import type { LiquidGlassMaterialConfig } from './LiquidGlassOptics.ts';
+import { hexToRgbTuple, isValidHexColor } from './LiquidGlassEngine.ts';
+
+export type Rgb = [number, number, number];
+
+/** A rounded box: centre, half size and corner radius, in CSS px of the surface. */
+export interface LensBox {
+  cx: number;
+  cy: number;
+  hx: number;
+  hy: number;
+  r: number;
+}
+
+/**
+ * The island's outline as two boxes the shader blends by `attach`: floating Dynamic Island
+ * (a pill / rounded rect) and the Notch attached to the top of the screen (no top rim, the
+ * box runs up past the edge). Mirrors `buildUnifiedSilhouettePaths`.
+ */
+export interface LensShape {
+  island: LensBox;
+  notch: LensBox;
+  /** The notch's concave ears: softness of its melt into the screen's top edge (CSS px). */
+  notchFillet: number;
+  attach: number;
+}
+
+/**
+ * Material families (each has its own optics, not just another blur radius):
+ * - clear: maximum transmission, sharp face, strong but restrained bevel; Dynamic Island and
+ *   small floating controls over rich backdrops.
+ * - regular: moderate diffusion, controlled tint, ambient colour kept; dock, popovers,
+ *   navigation surfaces.
+ * - frosted: diffuse transmission (light scattered from a wide area, not a white coat), a soft
+ *   wide bevel with little bend and a fine frost grain; panels that must stay readable.
+ */
+export type GlassFamily = 'clear' | 'regular' | 'frosted';
+
+export interface GlassFamilyOptics {
+  /** Frost at the default blur setting (CSS px gaussian deviation) and its cap. */
+  blurPx: number;
+  blurMaxPx: number;
+  /** Bevel width as a share of the short side, and its pull (share of the bevel). */
+  bevelShare: number;
+  pull: number;
+  /** Diffuse transmission: share of light gathered from a wide area (0 = clear lens). */
+  scatter: number;
+  /** Environment tint: share of the backdrop's own average colour the glass takes on. */
+  envTint: number;
+  /** Legibility veil over a backdrop that already contrasts with the labels / that does not. */
+  veilBaseDark: number;
+  veilBaseLight: number;
+  veilMax: number;
+  saturation: number;
+  /** Edge shine, rim light, top reflection. */
+  shine: number;
+  rim: number;
+  specular: number;
+  /** Frost micro-texture (0..~0.02). */
+  grain: number;
+}
+
+export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
+  clear: {
+    blurPx: 1.2,
+    blurMaxPx: 4,
+    bevelShare: 0.2,
+    pull: 0.82,
+    scatter: 0,
+    envTint: 0.04,
+    veilBaseDark: 0.02,
+    veilBaseLight: 0.04,
+    // HIG: clear glass over bright content takes a ~35 % dimming layer, there and only there.
+    veilMax: 0.35,
+    saturation: 1.14,
+    shine: 0.9,
+    rim: 0.5,
+    specular: 1,
+    grain: 0,
+  },
+  regular: {
+    blurPx: 4,
+    blurMaxPx: 10,
+    bevelShare: 0.18,
+    pull: 0.62,
+    scatter: 0.1,
+    envTint: 0.1,
+    veilBaseDark: 0.06,
+    veilBaseLight: 0.08,
+    veilMax: 0.28,
+    saturation: 1.2,
+    shine: 0.75,
+    rim: 0.42,
+    specular: 0.85,
+    grain: 0.004,
+  },
+  frosted: {
+    blurPx: 10,
+    blurMaxPx: 20,
+    bevelShare: 0.22,
+    pull: 0.3,
+    scatter: 0.32,
+    envTint: 0.14,
+    veilBaseDark: 0.08,
+    veilBaseLight: 0.1,
+    veilMax: 0.3,
+    saturation: 1.1,
+    shine: 0.5,
+    rim: 0.34,
+    specular: 0.6,
+    grain: 0.014,
+  },
+};
+
+/**
+ * The family a surface uses. Dark / Light are appearances of Clear glass (the label polarity is
+ * resolved separately); Thick is Frosted; a theme whose surface style is frosted is Frosted.
+ */
+export function glassFamilyFor(variant?: string | null, surfaceStyle?: string | null): GlassFamily {
+  if (surfaceStyle === 'frosted') return 'frosted';
+  switch (variant) {
+    case 'regular':
+      return 'regular';
+    case 'thick':
+    case 'frosted':
+      return 'frosted';
+    default:
+      return 'clear';
+  }
+}
+
+export interface LensParams {
+  family: GlassFamily;
+  /** Frost: gaussian deviation in CSS px (strongest in the middle, light in the bevel). */
+  blurPx: number;
+  /** Width of the rounded bevel along the rim, in CSS px. */
+  bevelPx: number;
+  /** How far the bevel pulls the scene in at the very edge (CSS px, never past the bevel). */
+  pullPx: number;
+  /** Colour split of the pull (share of it). */
+  dispersion: number;
+  /** Saturation lift for dull backdrops (eased off as the backdrop gets colourful). */
+  saturation: number;
+  brightness: number;
+  /** Diffuse transmission (linear light gathered from a wide area). */
+  scatter: number;
+  /** Share of the backdrop's own average colour the glass takes on. */
+  envTint: number;
+  /**
+   * Legibility veil (HIG: a dimming layer only where the backdrop would hurt legibility). Dark
+   * glass (light labels) dims bright backdrops; light glass (dark labels) lifts dark ones.
+   * Over a backdrop that already contrasts with the labels the glass stays clear: `veilBase`.
+   */
+  veil: Rgb;
+  veilBase: number;
+  veilMax: number;
+  /** 1: dim what is bright (dark glass); -1: lift what is dark (light glass). */
+  veilMode: 1 | -1;
+  /** Ambient (artwork / lighting) colour and how much of it washes the glass. */
+  ambient: Rgb;
+  ambientMix: number;
+  /** Unit vector from the surface to the light, screen space (y down). */
+  light: [number, number];
+  /** White line on the very edge (iOS bezel shine). */
+  shine: number;
+  /** Rim light just inside the edge. */
+  rimIntensity: number;
+  /** Top reflection and fresnel lift. */
+  specular: number;
+  /** Dark band just inside the rim and the ring deeper in the bevel. */
+  innerShadow: number;
+  /** Light gathered in the bottom of the bevel. */
+  caustic: number;
+  /** Frost micro-texture amplitude. */
+  grain: number;
+}
+
+export interface LensEnvironment {
+  isLightSurface: boolean;
+  /** Material family; defaults to the one `surfaceVariant` maps to. */
+  family?: GlassFamily;
+  /** Legacy variant id (`'regular'`, `'clear'`, `'dark'`…), used when `family` is not given. */
+  surfaceVariant?: string;
+  /** Tint colour from the media artwork / lighting, or null for neutral glass. */
+  ambientHex?: string | null;
+  hovered?: boolean;
+  pressed?: boolean;
+  /** `prefers-reduced-transparency`: near-opaque surface, no bend. */
+  reducedTransparency?: boolean;
+  edgeAlphaScale?: number;
+  specularAlphaScale?: number;
+  dispersionBoost?: number;
+  /**
+   * Test-lab tuning. transmission 0..1 (1 = the family's own clarity, 0 = twice its veil and
+   * scatter); adaptation 0..2 scales how strongly the veil follows the backdrop's brightness.
+   */
+  transmission?: number;
+  adaptation?: number;
+}
+
+const clamp = (n: number, lo: number, hi: number) =>
+  Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo;
+const clamp01 = (n: number) => clamp(n, 0, 1);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Same ear width as the Notch silhouette (`NOTCH_EAR_PX`). */
+export const LENS_EAR_PX = 18;
+
+/** Room captured around the glass so the rim can bend in the scene just beyond its edge. */
+export const LENS_MARGIN_PX = 16;
+
+/** Outline of the island for the shader, from the same inputs as the SVG silhouette. */
+export function lensShapeFor(
+  outerWidth: number,
+  height: number,
+  radius: number,
+  attach: number,
+  earPad = LENS_EAR_PX
+): LensShape {
+  const W = Math.max(6, outerWidth);
+  const H = Math.max(2, height);
+  const a = clamp01(attach);
+  const islandR = Math.max(0.5, Math.min(radius, H * 0.5, W * 0.5));
+  const ear = Math.min(earPad, W * 0.34) * a;
+  const bodyW = Math.max(2, W - ear * 2);
+  const curveE = a > 0.001 ? Math.min(earPad, H * 0.5, Math.max(Math.min(8, earPad), H * 0.42)) : 0;
+  const notchBottomR = Math.max(
+    Math.min(4, H * 0.25),
+    Math.min(radius, Math.max(0.5, H - curveE - 0.5), bodyW * 0.48)
+  );
+  return {
+    island: { cx: W / 2, cy: H / 2, hx: W / 2, hy: H / 2, r: islandR },
+    // The notch hangs from the top of the screen: its box runs a full height above it, so the
+    // top edge is never a rim; only the sides and the rounded bottom bend and catch light.
+    notch: { cx: W / 2, cy: 0, hx: bodyW / 2, hy: H, r: Math.min(lerp(islandR, notchBottomR, a), H) },
+    notchFillet: Math.max(1, curveE * 1.6),
+    attach: a,
+  };
+}
+
+/** Signed distance to a rounded box (negative inside), as in the shader. */
+export function roundBoxDistance(px: number, py: number, b: LensBox): number {
+  const r = Math.min(b.r, b.hx, b.hy);
+  const qx = Math.abs(px - b.cx) - b.hx + r;
+  const qy = Math.abs(py - b.cy) - b.hy + r;
+  const outside = Math.hypot(Math.max(qx, 0), Math.max(qy, 0));
+  return outside + Math.min(Math.max(qx, qy), 0) - r;
+}
+
+/** Polynomial smooth minimum: unions two distances with a rounded (concave) seam `k` wide. */
+export function smoothUnion(a: number, b: number, k: number): number {
+  const h = clamp01(0.5 + (0.5 * (a - b)) / k);
+  return lerp(a, b, h) - k * h * (1 - h);
+}
+
+/** Signed distance to the island outline (the shader's `shape`). */
+export function lensShapeDistance(px: number, py: number, s: LensShape): number {
+  const island = roundBoxDistance(px, py, s.island);
+  if (s.attach <= 0) return island;
+  // The notch melts into a strip above the screen's top edge: that seam is its concave ears.
+  const W = s.island.hx * 2;
+  const strip = roundBoxDistance(px, py, { cx: W / 2, cy: -50, hx: W / 2, hy: 50, r: 0 });
+  const notch = smoothUnion(roundBoxDistance(px, py, s.notch), strip, s.notchFillet);
+  return lerp(island, notch, s.attach);
+}
+
+/**
+ * The shader's inputs from the shared material config and family. `shortSidePx` is the
+ * surface's short side in CSS px: the bevel never takes more than about a quarter of it, so a
+ * 36 px pill keeps a clear middle. `cfg` should come without a variant applied: the family
+ * carries the variant's character (applying both would count it twice).
+ */
+export function resolveLensParams(
+  cfg: LiquidGlassMaterialConfig,
+  env: LensEnvironment,
+  shortSidePx: number
+): LensParams {
+  const isLight = env.isLightSurface;
+  const family = env.family ?? glassFamilyFor(env.surfaceVariant);
+  const f = GLASS_FAMILY_OPTICS[family];
+  const hover = env.hovered ? 1 : 0;
+  const press = env.pressed ? 1 : 0;
+  const reduced = !!env.reducedTransparency;
+  const short = Math.max(8, shortSidePx);
+  // 1 at the family's own clarity; lower values add veil and scatter.
+  const opaque = 1 + (1 - clamp01(env.transmission ?? 1));
+  const adapt = clamp(env.adaptation ?? 1, 0, 2);
+
+  // Settings modulate around their defaults (blur 18, thickness 0.65, refraction 0.72).
+  const blurPx = clamp(f.blurPx * (clamp(cfg.blur, 0, 40) / 18), 0, f.blurMaxPx);
+  // Never more than a quarter of the short side: a small pill keeps a clear, undistorted middle.
+  const bevelPx = Math.max(3, Math.min(short * f.bevelShare + 2, 4 + cfg.thickness * 14, short * 0.25));
+  const pullFactor = clamp(f.pull * (0.55 + cfg.refraction * 0.62) * (1 + press * 0.05), 0, 0.95);
+  const pullPx = reduced ? 0 : bevelPx * pullFactor;
+  const dispersion = reduced
+    ? 0
+    : clamp(cfg.dispersion * 0.28 * (family === 'frosted' ? 0.4 : 1) * (env.dispersionBoost ?? 1), 0, 0.45);
+
+  const ambientOk = !!env.ambientHex && isValidHexColor(env.ambientHex);
+  const ambient = ambientOk ? (hexToRgbTuple(env.ambientHex!).map((c) => c / 255) as Rgb) : ([0, 0, 0] as Rgb);
+  const ambientMix = ambientOk ? clamp01(cfg.ambientTint) * (family === 'clear' ? 0.06 : 0.12) : 0;
+
+  // Opacity setting 0.34 by default: it nudges the veil, it is never a fixed coat of paint.
+  const opacityK = clamp01(cfg.opacity) / 0.34;
+  const veilBase = reduced
+    ? 0.92
+    : clamp((isLight ? f.veilBaseLight : f.veilBaseDark) * opacityK * opaque, 0, 0.5);
+  const veilMax = reduced ? 0 : clamp(f.veilMax * adapt, 0, 0.6);
+  const scatter = reduced ? 0 : clamp(f.scatter * opaque, 0, 0.7);
+
+  const rimScale = env.edgeAlphaScale ?? 1;
+  const specScale = env.specularAlphaScale ?? 1;
+  const len = Math.hypot(cfg.lightDirection.x, cfg.lightDirection.y) || 1;
+  const spec = clamp(
+    cfg.specularIntensity * f.specular * specScale * (1 + hover * 0.2 + press * 0.1),
+    0,
+    1.4
+  );
+
+  return {
+    family,
+    blurPx,
+    bevelPx,
+    pullPx,
+    dispersion,
+    saturation: f.saturation,
+    brightness: 1.02 + hover * 0.03 + press * 0.04,
+    scatter,
+    envTint: reduced ? 0 : f.envTint,
+    veil: isLight ? [0.98, 0.98, 0.99] : [0.04, 0.04, 0.05],
+    veilBase,
+    veilMax,
+    veilMode: isLight ? -1 : 1,
+    ambient,
+    ambientMix,
+    light: [cfg.lightDirection.x / len, cfg.lightDirection.y / len],
+    shine: clamp(f.shine * cfg.edgeLightingIntensity * rimScale * (1 + hover * 0.1), 0, 1),
+    rimIntensity: clamp(f.rim * cfg.edgeLightingIntensity * rimScale, 0, 1),
+    specular: spec,
+    innerShadow: clamp01(cfg.innerShadowIntensity),
+    caustic: clamp(0.3 * spec, 0, 0.5),
+    grain: reduced ? 0 : f.grain,
+  };
+}
+
+/**
+ * Light that passed through the glass and lands just below its bottom edge (drawn by CSS outside
+ * the clipped glass, so it can spill). Shared by the island and the Glass Test Lab.
+ */
+export function lensSpillStyle(params: Pick<LensParams, 'specular' | 'family'>): {
+  background: string;
+  opacity: number;
+} {
+  const k = params.family === 'frosted' ? 0.5 : params.family === 'regular' ? 0.75 : 1;
+  return {
+    background:
+      'radial-gradient(50% 100% at 50% 0%, rgba(232, 242, 255, 0.55) 0%, rgba(232, 242, 255, 0.18) 45%, rgba(232, 242, 255, 0) 100%)',
+    opacity: Math.min(1, params.specular * 0.75 * k),
+  };
+}
+
+/** Labels on the glass: a soft shadow that keeps them readable over any backdrop. */
+export function lensLabelShadow(isLightSurface: boolean): string {
+  return isLightSurface ? '0 1px 1px rgba(255, 255, 255, 0.35)' : '0 1px 2px rgba(0, 0, 0, 0.38)';
+}

@@ -4,7 +4,8 @@ export type NavSection =
   | 'lighting'
   | 'media'
   | 'behavior'
-  | 'preferences';
+  | 'preferences'
+  | 'glass-lab';
 
 export type ThemeMode = 'dark' | 'light';
 

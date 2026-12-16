@@ -26,6 +26,9 @@ const MediaPage = lazy(() => import('./pages/MediaPage').then((m) => ({ default:
 const BehaviorPage = lazy(() =>
   import('./pages/BehaviorPage').then((m) => ({ default: m.BehaviorPage }))
 );
+const GlassLabPage = lazy(() =>
+  import('./pages/GlassLabPage').then((m) => ({ default: m.GlassLabPage }))
+);
 const PreferencesPage = lazy(() =>
   import('./pages/PreferencesPage').then((m) => ({ default: m.PreferencesPage }))
 );
@@ -111,6 +114,8 @@ export function App() {
         return <BehaviorPage />;
       case 'preferences':
         return <PreferencesPage />;
+      case 'glass-lab':
+        return <GlassLabPage />;
       case 'home':
       default:
         return <HomePage />;

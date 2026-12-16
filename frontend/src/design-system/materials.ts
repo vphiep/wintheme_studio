@@ -18,6 +18,18 @@ export interface GlassMaterialSpec {
 }
 
 export const GLASS_MATERIALS: Record<GlassMaterialVariant, GlassMaterialSpec> = {
+  clear: {
+    variant: 'clear',
+    label: 'Clear Liquid Glass',
+    description: 'High-clarity optical Liquid Glass with crisp edge refraction and adaptive contrast veil.',
+    background: 'rgba(255, 255, 255, 0.06)',
+    backdropFilter: 'blur(12px) saturate(172%)',
+    borderColor: tokens.glass.border.subtle,
+    textColor: '#F8FAFC',
+    mutedColor: '#CBD5E1',
+    insetHighlight: tokens.glass.highlight.topRim,
+    shadow: 'none',
+  },
   'ultra-thin': {
     variant: 'ultra-thin',
     label: 'Ultra Thin Glass',

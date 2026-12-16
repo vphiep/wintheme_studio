@@ -18,9 +18,15 @@ import {
 } from '../../design-system/liquid-glass';
 import { useIslandBackdrop } from './useIslandBackdrop';
 import { useLiveBackdropLens } from './useLiveBackdropLens';
+import { useLiquidGlassLensGL } from './useLiquidGlassLensGL';
+import {
+  LENS_MARGIN_PX,
+  glassFamilyFor,
+  lensLabelShadow,
+  lensSpillStyle,
+  resolveLensParams,
+} from '../../design-system/liquid-glass/liquidGlassLens.ts';
 
-/** Extra scene captured around the glass so the rim can bend in what lies just beyond it. */
-const LENS_MARGIN_PX = 10;
 /** Backdrop mask rebuild cap while the silhouette animates (~20/s; see applyBackdropMasks). */
 const MASK_MIN_INTERVAL_MS = 48;
 import {
@@ -173,9 +179,24 @@ export function DynamicIslandGlass({
   // Live lens: the real desktop behind the glass, streamed natively into a canvas inside the
   // surface so it can be refracted & frosted (a transparent window cannot see the desktop).
   const lensCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Glass themes and frosted ones both draw through the lens (frosted is its own optical family,
+  // not a CSS blur that only sees the transparent window). Matte themes are opaque by design.
   const lensWanted =
-    isDesktopOverlay && materialSettings.backdrop_lensing && islandTheme.usesLiveLens;
-  const liveLens = useLiveBackdropLens(lensWanted, lensCanvasRef);
+    isDesktopOverlay &&
+    materialSettings.backdrop_lensing &&
+    (islandTheme.usesLiveLens || islandTheme.surfaceStyle === 'frosted');
+  // WebGL Liquid Glass lens: takes the captured frames and draws the whole glass (bend, frost,
+  // tint, rim light) in one shader. Without WebGL2 the CSS/SVG layers below stay in charge.
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const glLens = useLiquidGlassLensGL(lensWanted, glCanvasRef);
+  const liveLens = useLiveBackdropLens(lensWanted, lensCanvasRef, {
+    onFrame: glLens.onFrame,
+    wantsFreshFrame: glLens.wantsFreshFrame,
+    // The shader bends the scene sharply at the rim: capture it at full resolution.
+    scale: glLens.ready ? 1 : undefined,
+  });
+  const glOn = glLens.ready && liveLens;
+  const reducedTransparency = usePrefersReducedTransparency();
   const resolvedPolarity =
     islandTheme.polarity === 'light'
       ? 'light'
@@ -384,6 +405,51 @@ export function DynamicIslandGlass({
     ]
   );
 
+  // The lens takes the settings without the variant's scaling: the family carries that character
+  // (applying both would count it twice).
+  const lensFamily = glassFamilyFor(variant, islandTheme.surfaceStyle);
+  const lensConfig = useMemo(
+    () => materialConfigFromSettings(materialSettings, effectiveAmbientHex),
+    [materialSettings, effectiveAmbientHex]
+  );
+  const lensParams = useMemo(
+    () =>
+      resolveLensParams(
+        lensConfig,
+        {
+          isLightSurface: isLight,
+          family: lensFamily,
+          ambientHex: hasAmbientSource ? effectiveAmbientHex : null,
+          hovered,
+          pressed,
+          reducedTransparency,
+          edgeAlphaScale: islandTheme.edgeAlphaScale,
+          specularAlphaScale: islandTheme.specularAlphaScale,
+          dispersionBoost: islandTheme.dispersionBoost,
+        },
+        Math.min(height, targetOuterW)
+      ),
+    [
+      lensConfig,
+      lensFamily,
+      isLight,
+      hasAmbientSource,
+      effectiveAmbientHex,
+      hovered,
+      pressed,
+      reducedTransparency,
+      islandTheme.edgeAlphaScale,
+      islandTheme.specularAlphaScale,
+      islandTheme.dispersionBoost,
+      height,
+      targetOuterW,
+    ]
+  );
+  const { setParams: setLensParams, setGeometry: setLensGeometry } = glLens;
+  useEffect(() => {
+    setLensParams(lensParams);
+  }, [lensParams, setLensParams]);
+
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const ids = {
     fill: `lg-fill-${uid}`,
@@ -419,6 +485,22 @@ export function DynamicIslandGlass({
   const contentMv = useMotionValue(1);
   const sweepMv = useMotionValue(-1);
   const presenceMv = useMotionValue(1);
+  const pointerXMv = useMotionValue(0.5);
+  const pointerYMv = useMotionValue(0.3);
+  const pointerMixMv = useMotionValue(0);
+  useEffect(() => {
+    setLensGeometry({
+      width: wMv,
+      height: hMv,
+      radius: rMv,
+      attach: attachMv,
+      reveal: materialMv,
+      pointerX: pointerXMv,
+      pointerY: pointerYMv,
+      pointerMix: pointerMixMv,
+    });
+    return () => setLensGeometry(null);
+  }, [setLensGeometry, wMv, hMv, rMv, attachMv, materialMv, pointerXMv, pointerYMv, pointerMixMv]);
 
   const motionOuterRef = useRef<HTMLDivElement | null>(null);
   const clipContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1265,15 +1347,20 @@ export function DynamicIslandGlass({
     ].join(', ');
   }, [isDesktopOverlay, liveLens, backdrop?.paletteGrid]);
 
-  // Light follows the pointer fluidly: specular hotspot + rim light axis glide along the glass contour.
+  // Light follows the pointer fluidly: specular hotspot + rim light axis glide along BOTH WebGL2 and SVG glass.
   const handlePointerMove = (e: ReactMouseEvent<HTMLDivElement>) => {
     onMouseMove();
     const el = motionOuterRef.current;
-    const g = specGradRef.current;
-    if (!el || !g || reducedMotion) return;
+    if (!el || reducedMotion) return;
     const rect = el.getBoundingClientRect();
     const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+    pointerXMv.set(px);
+    pointerYMv.set(py);
+    pointerMixMv.set(Math.min(1, 0.55 + materialConfig.fluidMotion * 0.45));
+
+    const g = specGradRef.current;
+    if (!g) return;
     const m = 0.65 * materialConfig.fluidMotion;
     const cx = optics.specular.cx * (1 - m) + px * m;
     const cy = optics.specular.cy * (1 - m) + py * m;
@@ -1311,6 +1398,7 @@ export function DynamicIslandGlass({
   };
   const handlePointerLeave = () => {
     onMouseLeave();
+    animate(pointerMixMv, 0, { duration: reducedMotion ? 0.05 : 0.35, ease: 'easeOut' });
     const g = specGradRef.current;
     if (g) {
       g.setAttribute('cx', optics.specular.cx.toFixed(3));
@@ -1370,6 +1458,22 @@ export function DynamicIslandGlass({
       }}
       className="relative select-none"
     >
+      {/* Light that passed through the clear glass and lands just below its bottom edge. */}
+      {glOn && (
+        <div
+          aria-hidden
+          data-island-glass-spill
+          className="pointer-events-none absolute"
+          style={{
+            left: '12%',
+            right: '12%',
+            top: 'calc(100% - 3px)',
+            height: 18,
+            ...lensSpillStyle(lensParams),
+            filter: 'blur(3px)',
+          }}
+        />
+      )}
       {/* Unified continuous Liquid Glass surface — body and both curved ends are ONE element */}
       <div
         ref={clipContainerRef}
@@ -1397,12 +1501,21 @@ export function DynamicIslandGlass({
               top: -LENS_MARGIN_PX,
               width: `calc(100% + ${LENS_MARGIN_PX * 2}px)`,
               height: `calc(100% + ${LENS_MARGIN_PX * 2}px)`,
-              opacity: liveLens ? 1 : 0,
-              filter: liveLens && refractionMap ? `url(#${ids.refract}-lens)` : undefined,
+              opacity: liveLens && !glOn ? 1 : 0,
+              filter: liveLens && !glOn && refractionMap ? `url(#${ids.refract}-lens)` : undefined,
             }}
           />
         )}
-        {liveLens && refractionMap && (
+        {lensWanted && (
+          <canvas
+            ref={glCanvasRef}
+            aria-hidden
+            data-island-glass-lens={glOn ? 'webgl' : 'idle'}
+            className="pointer-events-none absolute inset-0 z-0 h-full w-full"
+            style={{ opacity: glOn ? 1 : 0 }}
+          />
+        )}
+        {liveLens && !glOn && refractionMap && (
           <svg aria-hidden width="0" height="0" className="absolute">
             {/* Pixel-space lens: equal bend on the short (top/bottom) and long rims, sampling
                 outward so the scene beyond the edge wraps into the glass like Liquid Glass. */}
@@ -1437,7 +1550,7 @@ export function DynamicIslandGlass({
         )}
 
         {/* In-app Stage backdrop blur (sits as a sibling before lensRimRef so neither forms a backdrop root over the other) */}
-        {optics.backdrop.enabled && (
+        {optics.backdrop.enabled && !glOn && (
           <div
             ref={baseBackdropRef}
             aria-hidden
@@ -1450,7 +1563,7 @@ export function DynamicIslandGlass({
         )}
 
         {/* Fresnel Perimeter Lens Ring: sharpens, saturates, and brightens the curved glass bezel */}
-        {(!isDesktopOverlay || liveLens) && optics.lensRim.enabled && (
+        {(!isDesktopOverlay || liveLens) && !glOn && optics.lensRim.enabled && (
           <div
             ref={lensRimRef}
             aria-hidden
@@ -1487,6 +1600,7 @@ export function DynamicIslandGlass({
           aria-hidden
           viewBox={vb0}
           className={`${svgLayer} z-[1]`}
+          style={glOn ? { visibility: 'hidden' } : undefined}
         >
           <defs>
             <path id={ids.fill} ref={fillPathRef} d={initialPaths.fillPath} />
@@ -1522,7 +1636,18 @@ export function DynamicIslandGlass({
           {ambientActiveForMedia && (
             // With the real scene behind the glass (live lens) the media ambient is a hint, not
             // a coat of paint. (interiorRef's own opacity belongs to the material reveal.)
-            <div className="absolute inset-0" style={liveLens ? { opacity: 0.38 } : undefined}>
+            // On the WebGL lens the ambient colour is mixed into the transmission in the shader;
+            // this layer only adds a faint, additive (never darkening) glow on top of it.
+            <div
+              className="absolute inset-0"
+              style={
+                glOn
+                  ? { opacity: 0.22, mixBlendMode: 'screen' }
+                  : liveLens
+                  ? { opacity: 0.38 }
+                  : undefined
+              }
+            >
             <DynamicAmbientLighting
               visuals={ambient.visuals}
               hovered={hovered}
@@ -1570,13 +1695,14 @@ export function DynamicIslandGlass({
           active={visualizerActive}
         />
 
-        {/* Audio-reactive specular drift */}
-        <GlassReflection
+        {/* Audio-reactive specular drift (the WebGL lens has its own reflections: a white sheet on
+            top of it would only cloud the clear glass) */}
+        {!glOn && <GlassReflection
           frame={spectrum}
           isPlaying={isPlaying}
           hovered={hovered}
           reactivityEnabled={lighting.audio_reactivity_enabled}
-        />
+        />}
 
         <AudioReactiveGlow
           lighting={harmonizedLighting}
@@ -1595,6 +1721,7 @@ export function DynamicIslandGlass({
           aria-hidden
           viewBox={vb0}
           className={`${svgLayer} z-[5]`}
+          style={glOn ? { visibility: 'hidden' } : undefined}
         >
           <defs>
             {/* Light-facing rim bright, mid-sides clear, opposite corner catches strong Fresnel reflection */}
@@ -1728,15 +1855,31 @@ export function DynamicIslandGlass({
         <div
           ref={contentRef}
           className="relative z-10 h-full w-full"
-          style={
-            isNotchSilhouette
-              ? { paddingLeft: NOTCH_EAR_PX, paddingRight: NOTCH_EAR_PX }
-              : undefined
-          }
+          style={{
+            ...(isNotchSilhouette ? { paddingLeft: NOTCH_EAR_PX, paddingRight: NOTCH_EAR_PX } : null),
+            // Labels on clear glass: a soft shadow keeps them readable over any backdrop.
+            ...(glOn ? { textShadow: lensLabelShadow(isLight) } : null),
+          }}
         >
           {children}
         </div>
       </div>
     </div>
   );
+}
+
+/** `prefers-reduced-transparency` (Windows: Settings > Accessibility > Transparency effects off). */
+function usePrefersReducedTransparency(): boolean {
+  const query = '(prefers-reduced-transparency: reduce)';
+  const [reduce, setReduce] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const on = () => setReduce(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return reduce;
 }

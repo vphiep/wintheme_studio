@@ -323,6 +323,8 @@ pub fn run() {
             commands::island::finish_fullscreen_hide,
             commands::island::capture_island_backdrop,
             commands::island::release_island_backdrop,
+            commands::island::capture_lab_backdrop,
+            commands::island::release_lab_backdrop,
             commands::island::set_island_input_focus,
             commands::island::select_media_session,
             commands::island::report_browser_media,

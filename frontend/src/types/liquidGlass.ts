@@ -1,4 +1,5 @@
 export type GlassMaterialVariant =
+  | 'clear'
   | 'ultra-thin'
   | 'thin'
   | 'regular'

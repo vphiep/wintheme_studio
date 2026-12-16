@@ -8,6 +8,7 @@ import {
   normalizeIslandGlassSettings,
   resolveIslandSurfacePolarity,
   resolveLiquidGlassOptics,
+  squircleBezelSlope,
 } from './LiquidGlassOptics.ts';
 
 const cfg = materialConfigFromSettings(undefined, '#38BDF8');
@@ -193,4 +194,33 @@ test('live lens: transmissive like Liquid Glass, lightly frosted, dims bright sc
   assert.ok(onWhite.backdrop.brightness < onDark.backdrop.brightness, 'bright scenes are dimmed more');
   assert.ok(onWhite.refraction.scale > painted.refraction.scale, 'real content gets full rim lensing');
   assert.equal(normalizeIslandGlassSettings({}).backdrop_lensing, true);
+});
+
+test('squircle bezel profile keeps inner labels flat and bends steeply at the rim', () => {
+  assert.equal(squircleBezelSlope(20, 20), 0);
+  assert.ok(squircleBezelSlope(13, 20) < 0.05, 'inner shoulder stays optically flat for legible labels');
+  assert.ok(squircleBezelSlope(2, 20) > 0.45);
+  assert.equal(squircleBezelSlope(0, 20), 1);
+});
+
+test('Apple Clear Liquid Glass variant minimizes paint veil and maximizes rim refraction', () => {
+  const base = normalizeIslandGlassSettings();
+  const clear = applyVariantToGlassSettings(base, 'clear');
+  assert.ok(clear.opacity < base.opacity * 0.5);
+  assert.ok(clear.blur < base.blur);
+  assert.ok(clear.refraction > base.refraction);
+  const clearCfg = materialConfigFromSettings(base, '#38BDF8', 'clear');
+  const regCfg = materialConfigFromSettings(base, '#38BDF8', 'regular');
+  const clearOptics = resolveLiquidGlassOptics(clearCfg, {
+    isLightSurface: false,
+    canSampleBackdrop: true,
+    variant: 'clear',
+  });
+  const regOptics = resolveLiquidGlassOptics(regCfg, {
+    isLightSurface: false,
+    canSampleBackdrop: true,
+    variant: 'regular',
+  });
+  assert.ok(clearOptics.body.alpha < regOptics.body.alpha);
+  assert.equal(clearOptics.outerShadow.alpha, 0, 'outer shadow stays disabled');
 });

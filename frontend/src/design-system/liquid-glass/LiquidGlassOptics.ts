@@ -212,6 +212,17 @@ export function applyVariantToGlassSettings(
   variant?: string
 ): IslandGlassMaterialSettings {
   switch (variant) {
+    case 'clear':
+      return {
+        ...settings,
+        opacity: clamp01(settings.opacity * 0.36),
+        thickness: clamp01(settings.thickness * 0.92),
+        blur: clamp(settings.blur * 0.58, 0, 40, settings.blur),
+        refraction: clamp01(settings.refraction * 1.24),
+        specular_intensity: clamp01(settings.specular_intensity * 1.15),
+        edge_lighting_intensity: clamp01(settings.edge_lighting_intensity * 1.16),
+        dispersion: clamp01(settings.dispersion * 1.18),
+      };
     case 'ultra-thin':
     case 'ultra_thin':
       return {
@@ -380,7 +391,10 @@ export function resolveLiquidGlassOptics(
         ? 0.05 + cfg.opacity * 0.12 + press * 0.03
         : 0.06 + cfg.opacity * 0.16 + notchObsidianLift * 0.6 + press * 0.03;
     }
-    bodyAlpha = clamp(bodyAlpha, 0.06, 0.78, 0.28);
+    if (env.variant === 'clear') {
+      bodyAlpha *= 0.68;
+    }
+    bodyAlpha = clamp(bodyAlpha, env.variant === 'clear' ? 0.04 : 0.06, 0.78, 0.28);
   }
 
   const edgeBoost = 1 + (isLight ? lum * 0.12 : darkness * 0.42) + hover * 0.22;
@@ -522,9 +536,20 @@ export function buildIslandPath(w: number, h: number, r: number): string {
 }
 
 /**
+ * Convex squircle bezel slope derived from y(u) = (1 - u^4)^(1/4):
+ * flat through the inner text window (0..45%), accelerating cleanly into the curved lens meniscus.
+ */
+export function squircleBezelSlope(edgeDistPx: number, bandPx: number): number {
+  const u = clamp01(1 - edgeDistPx / Math.max(1e-4, bandPx));
+  if (u <= 0) return 0;
+  const raw = (u * u * u) / Math.pow(Math.max(0.2, 1 - 0.55 * u * u * u * u), 0.75);
+  return clamp01(raw / 1.81986);
+}
+
+/**
  * Builds a refraction displacement map (data URL) for a rounded silhouette: R/G channels
- * encode the surface normal of a convex glass lens, strongest near the curved edge and
- * flat (0x80 = no displacement) in the center. Generated once per target size, never per frame.
+ * encode the surface normal of a convex squircle glass lens, strongest near the curved edge
+ * and flat (0x80 = no displacement) in the center. Generated once per target size, never per frame.
  */
 export function buildRefractionMap(w: number, h: number, r: number, thickness: number): string | null {
   if (typeof document === 'undefined') return null;
@@ -553,9 +578,7 @@ export function buildRefractionMap(w: number, h: number, r: number, thickness: n
       const oy = Math.max(qy, 0);
       const dist = Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0) - R;
       const inside = -dist; // 0 at edge, grows inward
-      const t = clamp01(1 - inside / band); // 1 at edge -> 0 at band end
-      // Quadratic-eased rim lens profile: steep refractive bend right along the curved meniscus.
-      const strength = t * t * (2.4 - 1.4 * t);
+      const strength = squircleBezelSlope(inside, band);
       // Outward normal of the nearest edge.
       let nx: number;
       let ny: number;

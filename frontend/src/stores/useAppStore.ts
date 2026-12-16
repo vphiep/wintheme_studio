@@ -117,6 +117,7 @@ export function normalizeNavSection(
     case 'media':
     case 'behavior':
     case 'preferences':
+    case 'glass-lab':
       return section;
     case 'settings':
       return 'preferences';

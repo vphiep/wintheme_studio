@@ -453,6 +453,89 @@ pub async fn release_island_backdrop(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Glass Test Lab: main window excluded from capture while the lab shows the real desktop.
+static LAB_EXCLUDED_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static LAB_LAST_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Glass Test Lab: the desktop directly behind a rect of the studio's main window, through the
+/// same native capture as the island's lens (`capture_rect`), so the lab previews the glass over
+/// the real desktop with the real background input. The main window is excluded from screen
+/// capture while this runs (it is opaque: without that the capture would only see itself);
+/// `release_lab_backdrop` restores it. Same binary format as `capture_island_backdrop`; the
+/// output keeps the rect's aspect ratio (at most 1280x800).
+#[tauri::command]
+pub async fn capture_lab_backdrop(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+    fresh: Option<bool>,
+) -> AppResult<tauri::ipc::Response> {
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+    if fresh.unwrap_or(false) {
+        LAB_LAST_HASH.store(0, Ordering::SeqCst);
+    }
+    let Some(win) = app.get_webview_window("main") else {
+        return Err(AppError::Internal("main window is closed".into()));
+    };
+    let hwnd = win.hwnd().map_err(|e| AppError::Internal(e.to_string()))?.0 as isize;
+    if LAB_EXCLUDED_HWND.load(Ordering::SeqCst) != hwnd {
+        let handle = app.clone();
+        let ok = tauri::async_runtime::spawn_blocking(move || set_capture_exclusion(&handle, hwnd, true))
+            .await
+            .unwrap_or(false);
+        if !ok {
+            return Err(AppError::WindowsApi("WDA_EXCLUDEFROMCAPTURE is not supported".into()));
+        }
+        LAB_EXCLUDED_HWND.store(hwnd, Ordering::SeqCst);
+    }
+    let sf = win.scale_factor().unwrap_or(1.0).max(0.5);
+    let pos = win.inner_position().map_err(|e| AppError::Internal(e.to_string()))?;
+    let px = pos.x + (x * sf).round() as i32;
+    let py = pos.y + (y * sf).round() as i32;
+    let pw = (width * sf).round().max(1.0) as i32;
+    let ph = (height * sf).round().max(1.0) as i32;
+    let k = scale
+        .clamp(0.1, 1.0)
+        .min(1280.0 / pw as f64)
+        .min(800.0 / ph as f64);
+    let ow = ((pw as f64 * k).round() as i32).max(1);
+    let oh = ((ph as f64 * k).round() as i32).max(1);
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::backdrop_sampler::capture_rect(px, py, pw, ph, ow, oh)
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(|| AppError::WindowsApi("backdrop capture failed".into()))?;
+    let hash = frame_hash(&bytes);
+    if LAB_LAST_HASH.swap(hash, Ordering::SeqCst) == hash {
+        return Ok(tauri::ipc::Response::new(bytes[..8].to_vec()));
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Glass Test Lab: the main window shows up in screenshots / screen sharing again.
+#[tauri::command]
+pub async fn release_lab_backdrop(app: AppHandle) -> AppResult<()> {
+    use std::sync::atomic::Ordering;
+    let hwnd = LAB_EXCLUDED_HWND.swap(0, Ordering::SeqCst);
+    LAB_LAST_HASH.store(0, Ordering::SeqCst);
+    if hwnd != 0 {
+        let handle = app.clone();
+        let ok = tauri::async_runtime::spawn_blocking(move || set_capture_exclusion(&handle, hwnd, false))
+            .await
+            .unwrap_or(false);
+        if !ok {
+            tracing::warn!("release_lab_backdrop: could not clear WDA_EXCLUDEFROMCAPTURE");
+        }
+    }
+    Ok(())
+}
+
 /// Returns the current cursor position in logical CSS coordinates relative to the Dynamic Island
 /// overlay viewport, or `None` if outside/closed. Used to verify stationary hover even when
 /// `WS_EX_NOACTIVATE` or window resizing causes WebView2 to miss mouseenter/mouseleave.
