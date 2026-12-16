@@ -68,7 +68,16 @@ export interface ResolveGlassAppearanceInput {
   highContrast?: boolean;
   hovered?: boolean;
   active?: boolean;
+  /**
+   * The scheme shown right now. With it the decision has hysteresis: the other ink must be
+   * clearly better (SCHEME_HYSTERESIS) to switch, so a backdrop near the boundary (a mid-grey
+   * title bar, a video behind the island) does not flip the labels back and forth.
+   */
+  previousScheme?: ForegroundScheme;
 }
+
+/** How much more contrast the other ink needs before the scheme switches. */
+export const SCHEME_HYSTERESIS = 1.3;
 
 export interface ResolvedGlassForegroundBundle {
   appearanceInfo: ResolvedGlassAppearance;
@@ -352,6 +361,7 @@ export function resolveGlassAppearance(
     input.highContrast ? 1 : 0,
     input.hovered ? 1 : 0,
     input.active ? 1 : 0,
+    input.previousScheme ?? '-',
   ].join('|');
 
   const cached = CACHE.get(cacheKey);
@@ -379,6 +389,16 @@ export function resolveGlassAppearance(
   } else {
     // General contrast-driven rule: prefer whichever ink yields higher WCAG readability
     isDarkContent = darkContrast > lightContrast * 1.06;
+  }
+
+  if (input.previousScheme && input.surfaceStyle !== 'matte') {
+    const prevDark = input.previousScheme === 'dark-content';
+    if (prevDark !== isDarkContent) {
+      const next = isDarkContent ? darkContrast : lightContrast;
+      const keep = prevDark ? darkContrast : lightContrast;
+      // Stay unless the new ink is clearly better, and only while the current one stays readable.
+      if (next < keep * SCHEME_HYSTERESIS && keep >= 3) isDarkContent = prevDark;
+    }
   }
 
   const winningCandidate = isDarkContent ? DARK_PRIMARY_RGB : LIGHT_PRIMARY_RGB;

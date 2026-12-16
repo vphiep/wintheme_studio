@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GLASS_FAMILY_OPTICS,
+  lensVeilAmount,
   glassFamilyFor,
   lensShapeDistance,
   lensShapeFor,
@@ -59,9 +60,9 @@ test('lens params: the bevel stays a rim on a small pill', () => {
   assert.ok(p.bevelPx >= 3);
 });
 
-test('lens params: clear glass, veiled only as the backdrop needs', () => {
-  const dark = resolveLensParams(cfg, { isLightSurface: false }, 60);
-  const light = resolveLensParams(cfg, { isLightSurface: true }, 60);
+test('lens params (adaptive veil opted in): veiled only as the backdrop needs', () => {
+  const dark = resolveLensParams(cfg, { isLightSurface: false, adaptation: 1 }, 60);
+  const light = resolveLensParams(cfg, { isLightSurface: true, adaptation: 1 }, 60);
   // Mostly clear over a backdrop that already contrasts with the labels...
   assert.ok(dark.veilBase < 0.2);
   assert.ok(light.veilBase < 0.25);
@@ -95,8 +96,8 @@ test('lens params: the light direction is a unit vector', () => {
 
 test('lens params: Clear Liquid Glass keeps crystal center with ~35% adaptive contrast veil', () => {
   const clearCfg = materialConfigFromSettings(null, '#38BDF8', 'clear');
-  const reg = resolveLensParams(cfg, { isLightSurface: false, surfaceVariant: 'regular' }, 60);
-  const clear = resolveLensParams(clearCfg, { isLightSurface: false, surfaceVariant: 'clear' }, 60);
+  const reg = resolveLensParams(cfg, { isLightSurface: false, surfaceVariant: 'regular', adaptation: 1 }, 60);
+  const clear = resolveLensParams(clearCfg, { isLightSurface: false, surfaceVariant: 'clear', adaptation: 1 }, 60);
   assert.ok(clear.veilBase < reg.veilBase);
   assert.ok(clear.blurPx < reg.blurPx);
   assert.ok(clear.veilMax >= 0.3 && clear.veilMax <= 0.4, `expected ~35% veil cap, got ${clear.veilMax}`);
@@ -143,4 +144,32 @@ test('lens params: lower transmission adds veil and scatter; adaptation scales t
   assert.ok(half.scatter > full.scatter);
   const off = resolveLensParams(base, { isLightSurface: false, family: 'regular', adaptation: 0 }, 80);
   assert.equal(off.veilMax, 0);
+});
+
+// Regression: the island glass turned darker as soon as another app was open. The veil followed
+// the brightness behind the glass, so a bright title bar / browser tab strip under the island
+// dimmed the same material by ~35 % that a dark wallpaper left clear.
+test('material identity: the same material is veiled the same over the desktop and over apps', () => {
+  const base = materialConfigFromSettings(null, '#38BDF8');
+  for (const family of ['clear', 'regular', 'frosted'] as const) {
+    for (const isLightSurface of [false, true]) {
+      const p = resolveLensParams(base, { isLightSurface, family }, 44);
+      assert.equal(p.veilMax, 0, `${family} light=${isLightSurface}`);
+      const wallpaper = lensVeilAmount(p, 0.18); // dark desktop wallpaper
+      const browser = lensVeilAmount(p, 0.97); // white browser tab strip
+      const explorer = lensVeilAmount(p, 0.9); // File Explorer title bar
+      const darkApp = lensVeilAmount(p, 0.08); // dark-mode app
+      assert.equal(browser, wallpaper);
+      assert.equal(explorer, wallpaper);
+      assert.equal(darkApp, wallpaper);
+      // ...and the material stays clear: never a dark or white slab.
+      assert.ok(wallpaper <= 0.12, `${family} veil ${wallpaper}`);
+    }
+  }
+});
+
+test('material identity: the backdrop-driven veil exists only when explicitly opted in', () => {
+  const base = materialConfigFromSettings(null, '#38BDF8');
+  const p = resolveLensParams(base, { isLightSurface: false, family: 'clear', adaptation: 1 }, 44);
+  assert.ok(lensVeilAmount(p, 0.97) > lensVeilAmount(p, 0.18) + 0.3);
 });

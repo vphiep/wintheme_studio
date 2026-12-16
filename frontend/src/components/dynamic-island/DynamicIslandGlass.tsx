@@ -24,8 +24,11 @@ import {
   glassFamilyFor,
   lensLabelShadow,
   lensSpillStyle,
+  lensVeilAmount,
   resolveLensParams,
+  type GlassRenderDiagnostics,
 } from '../../design-system/liquid-glass/liquidGlassLens.ts';
+import { useForegroundTransition } from '../../design-system/liquid-glass/useForegroundTransition.ts';
 
 /** Backdrop mask rebuild cap while the silhouette animates (~20/s; see applyBackdropMasks). */
 const MASK_MIN_INTERVAL_MS = 48;
@@ -370,10 +373,14 @@ export function DynamicIslandGlass({
       dispersion: Math.min(1, Math.max(0, base.dispersion * islandTheme.dispersionBoost)),
     };
   }, [materialSettings, effectiveAmbientHex, variant, islandTheme.ambientTintBoost, islandTheme.dispersionBoost]);
+  // Label scheme on screen now (read when the optics resolve): gives the light/dark ink decision
+  // hysteresis, so a backdrop near the boundary does not flip the labels back and forth.
+  const shownSchemeRef = useRef<'light-content' | 'dark-content' | undefined>(undefined);
   const optics = useMemo(
     () =>
       resolveLiquidGlassOptics(materialConfig, {
         isLightSurface: isLight,
+        previousForegroundScheme: shownSchemeRef.current,
         backdrop,
         hovered,
         pressed,
@@ -456,6 +463,59 @@ export function DynamicIslandGlass({
     setLensParams(lensParams);
   }, [lensParams, setLensParams]);
 
+  // Runtime diagnostics: what the glass draws and with what material. The material values must
+  // not change when the app behind the island changes (only the measured backdrop does).
+  // window.__winthemeGlassDiagnostics() returns them; localStorage 'wintheme:glass-debug' = '1'
+  // also logs every change of the resolved material.
+  const renderPath: GlassRenderDiagnostics['renderPath'] =
+    islandTheme.surfaceStyle === 'matte'
+      ? 'matte'
+      : glOn
+      ? 'webgl-lens'
+      : liveLens
+      ? 'canvas-lens'
+      : 'css-fallback';
+  const diagRef = useRef<() => GlassRenderDiagnostics>(() => null as never);
+  diagRef.current = () => ({
+    materialVariant: variant,
+    family: lensFamily,
+    themeId,
+    surfacePolarity: isLight ? 'light' : 'dark',
+    foregroundScheme: optics.appearanceInfo.foregroundScheme,
+    windowActive: typeof document !== 'undefined' && document.hasFocus(),
+    renderPath,
+    backgroundSource: liveLens ? 'desktop-capture' : backdrop ? 'perimeter-probe' : 'none',
+    fallbackActive: renderPath === 'css-fallback' || renderPath === 'canvas-lens',
+    veilBase: lensParams.veilBase,
+    veilMax: lensParams.veilMax,
+    blurPx: lensParams.blurPx,
+    saturation: lensParams.saturation,
+    brightness: lensParams.brightness,
+    scatter: lensParams.scatter,
+    veilApplied: lensVeilAmount(lensParams, glLens.frameLightness() ?? backdrop?.luminance ?? 0),
+    probeLuminance: backdrop?.luminance ?? null,
+    frameLightness: glLens.frameLightness(),
+  });
+  useEffect(() => {
+    if (!isDesktopOverlay) return;
+    const w = window as unknown as { __winthemeGlassDiagnostics?: () => GlassRenderDiagnostics };
+    const get = () => diagRef.current();
+    w.__winthemeGlassDiagnostics = get;
+    return () => {
+      if (w.__winthemeGlassDiagnostics === get) delete w.__winthemeGlassDiagnostics;
+    };
+  }, [isDesktopOverlay]);
+  const materialSignature = `${renderPath}|${variant}|${lensFamily}|${isLight}|${lensParams.veilBase.toFixed(3)}|${lensParams.veilMax.toFixed(3)}|${lensParams.blurPx.toFixed(2)}|${lensParams.saturation}|${lensParams.brightness.toFixed(3)}`;
+  useEffect(() => {
+    if (!isDesktopOverlay) return;
+    try {
+      if (window.localStorage.getItem('wintheme:glass-debug') !== '1') return;
+    } catch {
+      return;
+    }
+    console.info('[liquid-glass] material', diagRef.current());
+  }, [isDesktopOverlay, materialSignature]);
+
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const ids = {
     fill: `lg-fill-${uid}`,
@@ -510,6 +570,12 @@ export function DynamicIslandGlass({
 
   const motionOuterRef = useRef<HTMLDivElement | null>(null);
   const clipContainerRef = useRef<HTMLDivElement | null>(null);
+  // Adaptive typography: the resolver picks the target colours; this moves the rendered
+  // `--foreground-*` variables there smoothly (interruptible, no per-frame React render).
+  useForegroundTransition(clipContainerRef, optics.foregroundCssVars);
+  useEffect(() => {
+    shownSchemeRef.current = optics.appearanceInfo.foregroundScheme;
+  }, [optics.appearanceInfo.foregroundScheme]);
   const svgRefs = useRef<SVGSVGElement[]>([]);
   const fillPathRef = useRef<SVGPathElement | null>(null);
   const edgePathRef = useRef<SVGPathElement | null>(null);
@@ -1487,10 +1553,10 @@ export function DynamicIslandGlass({
         data-glass-material={optics.appearanceInfo.material}
         data-contrast-mode={optics.appearanceInfo.contrastMode}
         style={{
-          ...(optics.foregroundCssVars as React.CSSProperties),
+          // --foreground-* variables are owned by useForegroundTransition (do not set them here).
           width: '100%',
           height: '100%',
-          color: optics.foregroundTokens.primary,
+          color: 'var(--foreground-primary)',
           isolation: 'isolate',
           overflow: 'hidden',
           clipPath: `path("${initialPaths.fillPath}")`,
@@ -1521,6 +1587,8 @@ export function DynamicIslandGlass({
             ref={glCanvasRef}
             aria-hidden
             data-island-glass-lens={glOn ? 'webgl' : 'idle'}
+            data-glass-render-path={renderPath}
+            data-glass-family={lensFamily}
             className="pointer-events-none absolute inset-0 z-0 h-full w-full"
             style={{ opacity: glOn ? 1 : 0 }}
           />

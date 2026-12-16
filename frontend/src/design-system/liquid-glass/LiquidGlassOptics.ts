@@ -103,6 +103,8 @@ export interface OpticsEnvironment {
   solidAlpha?: number;
   edgeAlphaScale?: number;
   specularAlphaScale?: number;
+  /** Label scheme on screen now: gives the light/dark ink decision hysteresis. */
+  previousForegroundScheme?: 'light-content' | 'dark-content';
 }
 
 export interface ResolvedLiquidGlassOptics {
@@ -326,6 +328,11 @@ export function resolveLiquidGlassOptics(
 
   const lum = env.backdrop ? clamp01(env.backdrop.luminance) : 0.22;
   const darkness = 1 - lum;
+  // The material (body opacity, dimming) is resolved against a fixed reference backdrop, never
+  // the measured one: otherwise the glass turned darker and more opaque as soon as a bright app
+  // (browser, Explorer) was behind the island. The measured backdrop still shapes tint, rim light
+  // and the label colours.
+  const MATERIAL_REF_LUM = 0.22;
 
   const ambient = hexToRgbTuple(cfg.ambientColor);
   const backdropRgb = env.backdrop ? hexToRgbTuple(env.backdrop.color) : null;
@@ -381,16 +388,16 @@ export function resolveLiquidGlassOptics(
   } else {
     if (canSee) {
       bodyAlpha = isLight
-        ? 0.06 + cfg.opacity * 0.28 + lum * 0.04 + press * 0.03
-        : 0.12 + cfg.opacity * 0.34 + lum * 0.08 + notchObsidianLift + press * 0.03;
+        ? 0.06 + cfg.opacity * 0.28 + MATERIAL_REF_LUM * 0.04 + press * 0.03
+        : 0.12 + cfg.opacity * 0.34 + MATERIAL_REF_LUM * 0.08 + notchObsidianLift + press * 0.03;
     } else if (hasSpatialOverlayBackdrop) {
       bodyAlpha = isLight
-        ? 0.1 + cfg.opacity * 0.3 + lum * 0.05 + press * 0.03
-        : 0.18 + cfg.opacity * 0.36 + lum * 0.08 + notchObsidianLift + press * 0.03;
+        ? 0.1 + cfg.opacity * 0.3 + MATERIAL_REF_LUM * 0.05 + press * 0.03
+        : 0.18 + cfg.opacity * 0.36 + MATERIAL_REF_LUM * 0.08 + notchObsidianLift + press * 0.03;
     } else {
       bodyAlpha = isLight
-        ? 0.18 + cfg.opacity * 0.38 + lum * 0.06 + press * 0.03
-        : 0.26 + cfg.opacity * 0.42 + lum * 0.08 + notchObsidianLift + press * 0.03;
+        ? 0.18 + cfg.opacity * 0.38 + MATERIAL_REF_LUM * 0.06 + press * 0.03
+        : 0.26 + cfg.opacity * 0.42 + MATERIAL_REF_LUM * 0.08 + notchObsidianLift + press * 0.03;
     }
     if (live) {
       // Liquid Glass transmits the scene; legibility comes from dimming the lensed backdrop
@@ -421,7 +428,7 @@ export function resolveLiquidGlassOptics(
     : Math.round(cfg.blur * (lowQ ? 0.5 : 1));
   const saturation = live ? Math.round(175 + thick * 40) : Math.round(185 + thick * 45);
   const brightness = live
-    ? Number((isLight ? 1.06 + darkness * 0.04 : clamp(0.98 - lum * 0.3, 0.62, 0.98, 0.82)).toFixed(2))
+    ? Number((isLight ? 1.06 + (1 - MATERIAL_REF_LUM) * 0.04 : 0.98 - MATERIAL_REF_LUM * 0.3).toFixed(2))
     : Number((isLight ? 1.1 : 1.03).toFixed(2));
   const backdropEnabled = !isMatte && canSee && blurPx > 0;
   const backdropFilter = backdropEnabled
@@ -440,9 +447,11 @@ export function resolveLiquidGlassOptics(
     surfaceColor: rgb(baseRgb),
     surfaceAlpha: bodyAlpha,
     veilColor: isLight ? '#FAFBFC' : '#0A0C10',
-    veilAlpha: live ? (isLight ? 0.14 : clamp(lum * 0.28, 0.04, 0.35, 0.1)) : 0,
+    // The dimming the live path actually applies (constant, see `brightness`).
+    veilAlpha: live ? (isLight ? 0.14 : Number((MATERIAL_REF_LUM * 0.3).toFixed(3))) : 0,
     hovered: env.hovered,
     active: env.pressed,
+    previousScheme: env.previousForegroundScheme,
   });
 
   return {

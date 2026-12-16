@@ -9,6 +9,8 @@ const IDLE_STEP_MS = 36;
 /** Physical pixels are downsampled; the lens frosts them anyway. */
 const CAPTURE_SCALE = 0.5;
 const MAX_FAILURES = 4;
+/** After a run of failed captures (secure desktop, display change), retry this often. */
+const RECOVER_RETRY_MS = 2000;
 
 export interface LiveLensOptions {
   /**
@@ -124,18 +126,25 @@ export function useLiveBackdropLens(
           fresh = false;
           if (!cancelled) draw(buf);
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           failures += 1;
           if (failures >= MAX_FAILURES && !cancelled) {
-            // Unsupported (older Windows) or capture denied: stop and fall back.
-            cancelled = true;
-            window.clearTimeout(timer);
             setActive(false);
+            // Show the lens again with the first good frame after recovering.
+            shown = false;
+            fresh = true;
+            if (String(err).includes('not supported')) {
+              // Older Windows without WDA_EXCLUDEFROMCAPTURE: the CSS glass stays in charge.
+              cancelled = true;
+              window.clearTimeout(timer);
+            }
           }
         })
         .finally(() => {
           inFlight = false;
-          schedule(interval);
+          // A transient run of failures (UAC / lock screen / display change) used to turn the
+          // lens off for good, leaving the denser CSS fallback until restart. Keep retrying slowly.
+          schedule(failures >= MAX_FAILURES ? RECOVER_RETRY_MS : interval);
         });
     };
     schedule(0);

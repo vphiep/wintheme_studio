@@ -32,8 +32,9 @@ test('dark backdrop boosts rim lighting so the glass does not vanish', () => {
   const black = resolveLiquidGlassOptics(cfg, { isLightSurface: false, backdrop: { luminance: 0, color: '#000000', contrast: 0 } });
   const white = resolveLiquidGlassOptics(cfg, { isLightSurface: false, backdrop: { luminance: 1, color: '#FFFFFF', contrast: 0 } });
   assert.ok(black.edge.litAlpha > white.edge.litAlpha);
-  // bright backdrop -> denser body for readability
-  assert.ok(white.body.alpha > black.body.alpha);
+  // Material identity: a bright backdrop (a browser or Explorer under the island) must not make
+  // the glass denser. Legibility comes from the adaptive label colours, not from more paint.
+  assert.equal(white.body.alpha, black.body.alpha);
 });
 
 test('light-facing rim is brighter than the far rim, and highlights stay near neutral', () => {
@@ -191,7 +192,10 @@ test('live lens: transmissive like Liquid Glass, lightly frosted, dims bright sc
   assert.ok(onWhite.body.alpha <= 0.36, `body stays see-through (${onWhite.body.alpha})`);
   assert.ok(onWhite.body.alpha < painted.body.alpha);
   assert.ok(onWhite.backdrop.enabled && onWhite.backdrop.blurPx >= 3 && onWhite.backdrop.blurPx <= 12);
-  assert.ok(onWhite.backdrop.brightness < onDark.backdrop.brightness, 'bright scenes are dimmed more');
+  // Regression: the glass went darker as soon as a bright app was behind it (brightness fell
+  // from 0.97 to 0.69). The dimming is part of the material and stays the same.
+  assert.equal(onWhite.backdrop.brightness, onDark.backdrop.brightness, 'same dimming over bright and dark apps');
+  assert.ok(onWhite.backdrop.brightness >= 0.9, `glass stays clear (${onWhite.backdrop.brightness})`);
   assert.ok(onWhite.refraction.scale > painted.refraction.scale, 'real content gets full rim lensing');
   assert.equal(normalizeIslandGlassSettings({}).backdrop_lensing, true);
 });

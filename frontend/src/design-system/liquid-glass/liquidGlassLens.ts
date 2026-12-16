@@ -219,7 +219,13 @@ export interface LensEnvironment {
   dispersionBoost?: number;
   /**
    * Test-lab tuning. transmission 0..1 (1 = the family's own clarity, 0 = twice its veil and
-   * scatter); adaptation 0..2 scales how strongly the veil follows the backdrop's brightness.
+   * scatter).
+   *
+   * adaptation 0..2: how strongly a dimming veil follows the brightness of what is behind the
+   * glass. OFF (0) by default: with it on, the same material went from clear over a dark
+   * wallpaper to ~35 % dimmed over a bright title bar, i.e. the glass changed its identity as
+   * soon as another app was open. The material stays constant; label legibility comes from the
+   * adaptive foreground (typography) system instead. Opt in only for experiments in the lab.
    */
   transmission?: number;
   adaptation?: number;
@@ -311,7 +317,7 @@ export function resolveLensParams(
   const short = Math.max(8, shortSidePx);
   // 1 at the family's own clarity; lower values add veil and scatter.
   const opaque = 1 + (1 - clamp01(env.transmission ?? 1));
-  const adapt = clamp(env.adaptation ?? 1, 0, 2);
+  const adapt = clamp(env.adaptation ?? 0, 0, 2);
 
   // Settings modulate around their defaults (blur 18, thickness 0.65, refraction 0.72).
   const blurPx = clamp(f.blurPx * (clamp(cfg.blur, 0, 40) / 18), 0, f.blurMaxPx);
@@ -414,4 +420,73 @@ export function resolveLensForeground(opts: {
     veilAlpha: opts.veilAlpha,
     hovered: opts.hovered,
   });
+}
+
+/**
+ * The veil the shader lays over the glass at a point (mirrors the shader's adaptation step), for
+ * a backdrop of perceptual lightness `backdropLightness` (0..1) under it. `prof` is the bevel
+ * profile there (0 across the face, 1 at the rim). With the default params (adaptation off) it
+ * does not depend on the backdrop at all.
+ */
+export function lensVeilAmount(
+  params: Pick<LensParams, 'veilBase' | 'veilMax' | 'veilMode'>,
+  backdropLightness: number,
+  prof = 0
+): number {
+  const smooth = (e0: number, e1: number, x: number) => {
+    const t = clamp01((x - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
+  };
+  const lm = clamp01(backdropLightness);
+  const need = params.veilMode > 0 ? smooth(0.3, 0.85, lm) : smooth(0.7, 0.15, lm);
+  return clamp01(params.veilBase + need * params.veilMax) * (1 - 0.55 * clamp01(prof));
+}
+
+/** What the glass is drawing and with what, for diagnosing appearance changes at runtime. */
+export interface GlassRenderDiagnostics {
+  /** Persisted island material variant and the optical family it maps to. */
+  materialVariant: string;
+  family: GlassFamily;
+  themeId: string;
+  surfacePolarity: 'light' | 'dark';
+  foregroundScheme: string;
+  /** Whether the overlay window has focus (it is non-activating: normally false). */
+  windowActive: boolean;
+  /** webgl-lens | canvas-lens | css-fallback | matte */
+  renderPath: 'webgl-lens' | 'canvas-lens' | 'css-fallback' | 'matte';
+  backgroundSource: 'desktop-capture' | 'perimeter-probe' | 'none';
+  fallbackActive: boolean;
+  /** Resolved material (constant for a given material, whatever is behind the glass). */
+  veilBase: number;
+  veilMax: number;
+  blurPx: number;
+  saturation: number;
+  brightness: number;
+  scatter: number;
+  /** The veil actually laid over the face for the current backdrop. */
+  veilApplied: number;
+  /** Measured backdrop: perimeter probe and the captured frame behind the glass (0..1). */
+  probeLuminance: number | null;
+  frameLightness: number | null;
+}
+
+/** Mean perceptual lightness of an RGBA frame from ~256 evenly spread pixels (cheap). */
+export function backdropLightness(px: Uint8Array | Uint8ClampedArray, w: number, h: number): number {
+  const lin = (c: number) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  let sum = 0;
+  let n = 0;
+  const sx = Math.max(1, Math.floor(w / 16));
+  const sy = Math.max(1, Math.floor(h / 16));
+  for (let y = Math.floor(sy / 2); y < h; y += sy) {
+    for (let x = Math.floor(sx / 2); x < w; x += sx) {
+      const i = (y * w + x) * 4;
+      sum += 0.2126 * lin(px[i]) + 0.7152 * lin(px[i + 1]) + 0.0722 * lin(px[i + 2]);
+      n += 1;
+    }
+  }
+  const y = n ? sum / n : 0;
+  return y <= 0.0031308 ? y * 12.92 : 1.055 * Math.pow(y, 1 / 2.4) - 0.055;
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { MotionValue } from 'framer-motion';
 import { LiquidGlassLensRenderer } from '../../design-system/liquid-glass/LiquidGlassLensRenderer.ts';
 import {
+  backdropLightness,
   LENS_MARGIN_PX,
   lensShapeFor,
   type LensParams,
@@ -28,6 +29,8 @@ export interface LiquidGlassLensGL {
   onFrame: (pixels: Uint8Array, width: number, height: number) => boolean;
   /** Pass to useLiveBackdropLens: true once after the GPU context was restored (texture gone). */
   wantsFreshFrame: () => boolean;
+  /** Perceptual lightness (0..1) of the last captured backdrop, for diagnostics. */
+  frameLightness: () => number | null;
   setParams: (params: LensParams) => void;
   setGeometry: (sources: LensGeometrySources | null) => void;
 }
@@ -47,6 +50,7 @@ export function useLiquidGlassLensGL(
   const rafRef = useRef(0);
   const unsubRef = useRef<(() => void)[]>([]);
   const freshRef = useRef(false);
+  const lightnessRef = useRef<number | null>(null);
 
   const draw = useCallback(() => {
     rafRef.current = 0;
@@ -118,6 +122,7 @@ export function useLiquidGlassLensGL(
       const r = rendererRef.current;
       if (!r || !r.usable) return false;
       r.upload(pixels, width, height);
+      lightnessRef.current = backdropLightness(pixels, width, height);
       requestDraw();
       return true;
     },
@@ -168,5 +173,8 @@ export function useLiquidGlassLensGL(
     return v;
   }, []);
 
-  return { ready, onFrame, wantsFreshFrame, setParams, setGeometry };
+  const frameLightness = useCallback(() => lightnessRef.current, []);
+
+  return { ready, onFrame, wantsFreshFrame, frameLightness, setParams, setGeometry };
 }
+

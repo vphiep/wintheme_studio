@@ -6,7 +6,9 @@ import { LiquidGlassLensRenderer } from '../design-system/liquid-glass/LiquidGla
 import {
   LENS_MARGIN_PX,
   lensLabelShadow,
+  backdropLightness,
   lensShapeFor,
+  lensVeilAmount,
   lensSpillStyle,
   resolveLensForeground,
   resolveLensParams,
@@ -41,7 +43,7 @@ import { isTauriRuntime } from '../services/tauriClient';
  * it a canvas. Nothing is drawn at rest: only on a change, or while a background moves.
  */
 
-type Scene = 'colorful' | 'light-ui' | 'dark-ui' | 'swatches' | 'contrast' | 'desktop';
+type Scene = 'colorful' | 'light-ui' | 'dark-ui' | 'swatches' | 'contrast' | 'apps' | 'desktop';
 
 const SCENES: Array<{ id: Scene; label: string }> = [
   { id: 'colorful', label: 'Colorful wallpaper' },
@@ -49,6 +51,7 @@ const SCENES: Array<{ id: Scene; label: string }> = [
   { id: 'dark-ui', label: 'Dark app UI' },
   { id: 'swatches', label: 'Solid colors' },
   { id: 'contrast', label: 'High contrast' },
+  { id: 'apps', label: 'Desktop vs applications (same material)' },
   { id: 'desktop', label: 'Desktop behind this window (live)' },
 ];
 
@@ -65,6 +68,7 @@ const SCENE_BG_ESTIMATE: Record<Scene, { luminance: number; color: string }> = {
   'dark-ui': { luminance: 0.11, color: '#1A1D24' },
   swatches: { luminance: 0.46, color: '#78718C' },
   contrast: { luminance: 0.50, color: '#808080' },
+  apps: { luminance: 0.5, color: '#808080' },
   desktop: { luminance: 0.35, color: '#3B4252' },
 };
 
@@ -247,7 +251,8 @@ const DEFAULT_TUNING: Tuning = {
   thickness: 0.65,
   specular: 0.82,
   edge: 0.86,
-  adaptation: 1,
+  // Off: the material must not change with what is behind it (see resolveLensParams).
+  adaptation: 0,
   size: 1,
 };
 
@@ -265,6 +270,152 @@ interface Tile {
 }
 
 const STAGE_H = 600;
+
+/**
+ * "Desktop vs applications": what sits under the island at the top of the screen in each case.
+ * The island's material must look like the same glass over every one of them.
+ */
+interface AppBand {
+  id: string;
+  label: string;
+  /** Approximate backdrop for the foreground (label colour) resolution. */
+  luminance: number;
+  color: string;
+  paint: (g: CanvasRenderingContext2D, y: number, W: number, h: number) => void;
+}
+
+const APP_BANDS: AppBand[] = [
+  {
+    id: 'desktop',
+    label: 'Windows desktop',
+    luminance: 0.22,
+    color: '#1F3A5F',
+    paint: (g, y, W, h) => {
+      const grad = g.createLinearGradient(0, y, W, y + h);
+      grad.addColorStop(0, '#0b2a4a');
+      grad.addColorStop(0.5, '#1d4f8a');
+      grad.addColorStop(1, '#3a2a6b');
+      g.fillStyle = grad;
+      g.fillRect(0, y, W, h);
+      const rg = g.createRadialGradient(W * 0.62, y + h * 0.3, 0, W * 0.62, y + h * 0.3, h * 1.4);
+      rg.addColorStop(0, 'rgba(120,180,255,0.55)');
+      rg.addColorStop(1, 'rgba(120,180,255,0)');
+      g.fillStyle = rg;
+      g.fillRect(0, y, W, h);
+    },
+  },
+  {
+    id: 'browser-light',
+    label: 'Browser (bright)',
+    luminance: 0.95,
+    color: '#F3F3F3',
+    paint: (g, y, W, h) => {
+      g.fillStyle = '#dfe3e8';
+      g.fillRect(0, y, W, 34);
+      g.fillStyle = '#ffffff';
+      g.fillRect(W * 0.05, y + 6, 190, 28);
+      g.fillRect(0, y + 34, W, h - 34);
+      g.fillStyle = '#f1f3f4';
+      g.fillRect(W * 0.18, y + 40, W * 0.64, 24);
+      g.font = '500 13px Segoe UI, sans-serif';
+      g.fillStyle = '#3c4043';
+      g.fillText('New Tab', W * 0.05 + 12, y + 25);
+      g.fillText('example.com/articles/liquid-glass', W * 0.18 + 12, y + 57);
+      g.fillStyle = '#1a73e8';
+      g.fillRect(W * 0.18, y + 74, W * 0.3, 10);
+    },
+  },
+  {
+    id: 'browser-dark',
+    label: 'Browser (dark)',
+    luminance: 0.1,
+    color: '#202124',
+    paint: (g, y, W, h) => {
+      g.fillStyle = '#202124';
+      g.fillRect(0, y, W, h);
+      g.fillStyle = '#35363a';
+      g.fillRect(W * 0.05, y + 6, 190, 28);
+      g.fillRect(W * 0.18, y + 40, W * 0.64, 24);
+      g.font = '500 13px Segoe UI, sans-serif';
+      g.fillStyle = '#e8eaed';
+      g.fillText('YouTube', W * 0.05 + 12, y + 25);
+      g.fillText('youtube.com/watch', W * 0.18 + 12, y + 57);
+      g.fillStyle = '#ff0033';
+      g.fillRect(W * 0.18, y + 74, W * 0.22, 10);
+    },
+  },
+  {
+    id: 'explorer',
+    label: 'File Explorer',
+    luminance: 0.92,
+    color: '#F9F9F9',
+    paint: (g, y, W, h) => {
+      g.fillStyle = '#f3f3f3';
+      g.fillRect(0, y, W, h);
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, y + 34, W, h - 34);
+      g.fillStyle = '#e5e5e5';
+      g.fillRect(0, y + 33, W, 1);
+      g.font = '400 12px Segoe UI, sans-serif';
+      g.fillStyle = '#1b1b1b';
+      g.fillText('Home   ›   Documents   ›   Projects', 16, y + 22);
+      ['New', 'Cut', 'Copy', 'Paste', 'Rename', 'Share', 'Sort', 'View'].forEach((t, i) => g.fillText(t, 16 + i * 64, y + 56));
+      g.fillStyle = '#f0c040';
+      for (let i = 0; i < 6; i++) g.fillRect(16 + i * 110, y + 70, 22, 18);
+    },
+  },
+  {
+    id: 'colorful-app',
+    label: 'Colorful app',
+    luminance: 0.45,
+    color: '#B3398A',
+    paint: (g, y, W, h) => {
+      const grad = g.createLinearGradient(0, y, W, y);
+      grad.addColorStop(0, '#1db954');
+      grad.addColorStop(0.5, '#b3398a');
+      grad.addColorStop(1, '#f29f05');
+      g.fillStyle = grad;
+      g.fillRect(0, y, W, h);
+      g.font = '700 18px Segoe UI, sans-serif';
+      g.fillStyle = '#ffffff';
+      g.fillText('Daily Mix 1  ·  Made for you', 16, y + 30);
+    },
+  },
+  {
+    id: 'neutral-app',
+    label: 'Neutral app',
+    luminance: 0.55,
+    color: '#8E8E93',
+    paint: (g, y, W, h) => {
+      g.fillStyle = '#8e8e93';
+      g.fillRect(0, y, W, h);
+      g.fillStyle = '#a1a1a6';
+      for (let i = 0; i < 8; i++) g.fillRect(16 + i * 120, y + 46, 96, 40);
+      g.font = '500 13px Segoe UI, sans-serif';
+      g.fillStyle = '#1c1c1e';
+      g.fillText('Settings  ›  System  ›  Display', 16, y + 26);
+    },
+  },
+];
+
+const APP_BAND_H = STAGE_H / APP_BANDS.length;
+
+/** One island (the default: Clear glass, dark appearance) at the top of each environment. */
+function layoutAppTiles(stageW: number, size: number): Tile[] {
+  const w = Math.round(Math.min(340 * size, stageW * 0.44));
+  const h = Math.round(Math.min(40 * size, APP_BAND_H - 24));
+  return APP_BANDS.map((band, i) => ({
+    key: `apps-${band.id}`,
+    family: 'clear' as GlassFamily,
+    light: false,
+    x: Math.round(stageW - w - 28),
+    y: Math.round(i * APP_BAND_H + (APP_BAND_H - h) / 2),
+    w,
+    h,
+    r: h / 2,
+    label: '08:10   CPU 4%   RAM 62%',
+  }));
+}
 
 function layoutTiles(stageW: number, stageH: number, size: number): Tile[] {
   const pad = 22;
@@ -360,6 +511,8 @@ function paintScene(g: CanvasRenderingContext2D, scene: Scene, W: number, H: num
       g.fillRect(i * bw - (ox % bw), 0, bw + 1, H);
       g.fillRect(i * bw - (ox % bw) + W, 0, bw + 1, H);
     });
+  } else if (scene === 'apps') {
+    APP_BANDS.forEach((band, i) => band.paint(g, i * APP_BAND_H, W, APP_BAND_H));
   } else if (scene === 'contrast') {
     g.fillStyle = '#ffffff';
     g.fillRect(0, 0, W, H);
@@ -391,12 +544,18 @@ export function GlassLabPage() {
   const [labMaterialFilter, setLabMaterialFilter] = useState<'all' | GlassMaterialCategory>('all');
   const [labHighContrast, setLabHighContrast] = useState(false);
 
-  const tiles = useMemo(() => layoutTiles(stageW, STAGE_H, tuning.size), [stageW, tuning.size]);
+  const tiles = useMemo(
+    () => (scene === 'apps' ? layoutAppTiles(stageW, tuning.size) : layoutTiles(stageW, STAGE_H, tuning.size)),
+    [scene, stageW, tuning.size]
+  );
+  // Desktop vs applications: the backdrop measured behind each island (from the uploaded pixels).
+  const [bandLightness, setBandLightness] = useState<Record<string, number>>({});
 
   const tileForegrounds = useMemo(() => {
-    const bgEst = SCENE_BG_ESTIMATE[scene];
     const out = new Map<string, ReturnType<typeof resolveLensForeground>>();
     for (const t of tiles) {
+      const band = scene === 'apps' ? APP_BANDS.find((b) => `apps-${b.id}` === t.key) : undefined;
+      const bgEst = band ? { luminance: band.luminance, color: band.color } : SCENE_BG_ESTIMATE[scene];
       out.set(
         t.key,
         resolveLensForeground({
@@ -527,6 +686,20 @@ export function GlassLabPage() {
         r.uploadSource(bg, bg.width, bg.height);
         statsRef.current.upload += performance.now() - t0;
       }
+      if (scene === 'apps' && uploadBackground && !moving) {
+        // The backdrop each island actually sits on, measured like the island measures its capture.
+        const g = bg.getContext('2d');
+        const next: Record<string, number> = {};
+        for (const t of tiles) {
+          const sx = Math.round(t.x * dpr);
+          const sy = Math.round(t.y * dpr);
+          const sw = Math.max(1, Math.round(t.w * dpr));
+          const sh = Math.max(1, Math.round(t.h * dpr));
+          const img = g?.getImageData(sx, sy, sw, sh);
+          if (img) next[t.key] = backdropLightness(img.data, sw, sh);
+        }
+        setBandLightness(next);
+      }
       if (scene === 'desktop' && !desktopReadyRef.current) return;
       const t0 = performance.now();
       r.beginFrame(W * dpr, H * dpr);
@@ -564,7 +737,7 @@ export function GlassLabPage() {
         statsRef.current = { draw: 0, upload: 0, frames: 0, since: now };
       }
     },
-    [stageW, scene, tiles, params]
+    [stageW, scene, tiles, params, moving]
   );
   // Effects that must not restart on every parameter change (the desktop capture loop) call
   // the latest render through this ref.
@@ -768,6 +941,28 @@ export function GlassLabPage() {
             </div>
           );
         })}
+        {scene === 'apps' &&
+          tiles.map((t, i) => {
+            const band = APP_BANDS[i];
+            const p = params.get(t.key);
+            if (!band || !p) return null;
+            const lightness = bandLightness[t.key];
+            const veil = lensVeilAmount(p, lightness ?? band.luminance);
+            return (
+              <div
+                key={`${t.key}-diag`}
+                data-glass-lab-diag={band.id}
+                data-veil-applied={veil.toFixed(4)}
+                className="pointer-events-none absolute rounded-md bg-black/60 px-2 py-1 font-mono text-[10px] leading-snug text-white"
+                style={{ left: 12, top: i * APP_BAND_H + APP_BAND_H - 40 }}
+              >
+                <span className="font-sans text-[11px] font-semibold">{band.label}</span>
+                {` · backdrop L ${lightness !== undefined ? lightness.toFixed(2) : '—'}`}
+                <br />
+                {`clear/dark · veil ${(veil * 100).toFixed(1)}% · blur ${p.blurPx.toFixed(1)} · sat ${p.saturation} · path webgl-lens`}
+              </div>
+            );
+          })}
         {!glOk && (
           <div className="absolute inset-0 grid place-items-center bg-black/60 text-sm text-white">
             WebGL2 is unavailable: the glass falls back to its CSS look.
@@ -785,7 +980,7 @@ export function GlassLabPage() {
             <StudioSlider label="Lens thickness" value={tuning.thickness} min={0} max={1} step={0.01} onChange={set('thickness')} valueLabel={tuning.thickness.toFixed(2)} />
           </div>
         </StudioSection>
-        <StudioSection title="Light & adaptation" description="Reflections and how the veil follows the backdrop.">
+        <StudioSection title="Light & adaptation" description="Reflections. Brightness adaptation is off by default: the material must not change with what is behind it.">
           <div className="space-y-3.5">
             <StudioSlider label="Specular intensity" value={tuning.specular} min={0} max={1} step={0.01} onChange={set('specular')} valueLabel={tuning.specular.toFixed(2)} />
             <StudioSlider label="Edge lighting" value={tuning.edge} min={0} max={1} step={0.01} onChange={set('edge')} valueLabel={tuning.edge.toFixed(2)} />
