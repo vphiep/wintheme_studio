@@ -67,7 +67,12 @@ export function GlassToggle({
           onChange(!checked);
         }
       }}
-      style={resolved.containerStyle}
+      style={{
+        ...resolved.containerStyle,
+        ...resolved.foregroundCssVars,
+      }}
+      data-foreground-scheme={resolved.appearanceInfo.foregroundScheme}
+      data-glass-material={resolved.appearanceInfo.material}
       className={`lg-surface flex select-none items-center justify-between gap-4 overflow-hidden px-4 py-3 transition-[filter] ${
         disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:brightness-105'
       } ${className}`}

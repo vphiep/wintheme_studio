@@ -1,5 +1,10 @@
 import type React from 'react';
 import type { MotionStyle } from 'framer-motion';
+import {
+  resolveGlassAppearance,
+  type ResolvedGlassAppearance,
+  type SemanticForegroundTokens,
+} from './foregroundContrast.ts';
 
 export type GlassAppearanceMode = 'dark' | 'light' | 'adaptive';
 export type GlassPerformanceQuality = 'low' | 'balanced' | 'high' | 'ultra';
@@ -16,7 +21,12 @@ export type GlassMaterialPresetId =
 export type GlassMaterialInput =
   | GlassMaterialPresetId
   | 'ultra-thin'
-  | (Partial<GlassMaterialConfig> & { preset?: GlassMaterialPresetId | 'ultra-thin' });
+  | (Partial<GlassMaterialConfig> & {
+      preset?: GlassMaterialPresetId | 'ultra-thin';
+      backgroundLuminance?: number;
+      backgroundColor?: string;
+      highContrast?: boolean;
+    });
 
 export interface GlassMaterialConfig {
   opacity: number;              // 0.0 .. 1.0
@@ -50,6 +60,9 @@ export interface ResolvedLiquidGlass {
   presetId: GlassMaterialPresetId;
   config: GlassMaterialConfig;
   isLightSurface: boolean;
+  appearanceInfo: ResolvedGlassAppearance;
+  foregroundTokens: SemanticForegroundTokens;
+  foregroundCssVars: Record<string, string>;
   effectiveBlurPx: number;
   renderSpecularLayer: boolean;
   renderEdgeRing: boolean;
@@ -304,16 +317,7 @@ export class LiquidGlassEngine {
 
     const config = validateGlassMaterialConfig(mergedRaw, presetBase);
 
-    // Determine light vs dark surface polarity
-    const effectiveAppearance =
-      localOverrides.appearance ??
-      (presetId === 'dark' || presetId === 'light' ? presetBase.appearance : theme.appearance);
-
-    const isLightSurface =
-      effectiveAppearance === 'light' ||
-      (effectiveAppearance === 'adaptive' && theme.desktopLuminance > 0.56);
-
-    // Apply quality profile & global theme intensity multipliers
+    // Apply quality profile & global theme intensity multipliers before contrast sampling
     const q = QUALITY_MODIFIERS[config.performanceQuality];
     const effectiveOpacity = theme.transparency
       ? clamp(config.opacity * theme.materialIntensity, 0.03, 0.92, config.opacity)
@@ -329,6 +333,41 @@ export class LiquidGlassEngine {
 
     const [tr, tg, tb] = hexToRgbTuple(config.tint);
     const [ar, ag, ab] = hexToRgbTuple(theme.accentColor);
+
+    const localBgLum =
+      typeof input === 'object' && input !== null ? input.backgroundLuminance : undefined;
+    const localBgCol =
+      typeof input === 'object' && input !== null ? input.backgroundColor : undefined;
+    const localHighContrast =
+      typeof input === 'object' && input !== null ? input.highContrast : undefined;
+
+    // Determine light vs dark surface polarity via contrast engine + surface optics
+    const effectiveAppearance =
+      localOverrides.appearance ??
+      (presetId === 'dark' || presetId === 'light' ? presetBase.appearance : theme.appearance);
+
+    const surfaceSampleRgb: [number, number, number] =
+      effectiveAppearance === 'light'
+        ? [Math.round((tr + 255) / 2), Math.round((tg + 255) / 2), Math.round((tb + 255) / 2)]
+        : effectiveAppearance === 'dark'
+        ? [Math.round(tr * 0.14), Math.round(tg * 0.18), Math.round(tb * 0.24)]
+        : (localBgLum ?? theme.desktopLuminance) > 0.54
+        ? [Math.round((tr + 255) / 2), Math.round((tg + 255) / 2), Math.round((tb + 255) / 2)]
+        : [Math.round(tr * 0.14), Math.round(tg * 0.18), Math.round(tb * 0.24)];
+
+    const surfaceRgbCss = `rgb(${surfaceSampleRgb[0]}, ${surfaceSampleRgb[1]}, ${surfaceSampleRgb[2]})`;
+    const fgBundle = resolveGlassAppearance({
+      material: presetId,
+      appAppearance: theme.appearance === 'light' ? 'light' : 'dark',
+      explicitSurfaceMode: effectiveAppearance,
+      backgroundLuminance: localBgLum ?? theme.desktopLuminance,
+      backgroundColor: localBgCol,
+      surfaceColor: surfaceRgbCss,
+      surfaceAlpha: effectiveOpacity,
+      highContrast: localHighContrast,
+    });
+
+    const isLightSurface = fgBundle.appearanceInfo.foregroundScheme === 'dark-content';
 
     // Layer 1: Base translucent surface
     const baseBg = isLightSurface
@@ -389,6 +428,7 @@ export class LiquidGlassEngine {
         : null;
 
     const containerStyle: MotionStyle & React.CSSProperties = {
+      ...(fgBundle.cssVars as unknown as MotionStyle & React.CSSProperties),
       backgroundColor: baseBg,
       backgroundImage: `${specularGradient}, ${tintGradient}`,
       backdropFilter,
@@ -396,7 +436,7 @@ export class LiquidGlassEngine {
       border: `1px solid ${borderCol}`,
       borderRadius: `${config.borderRadius}px`,
       boxShadow: outerAmbientShadow ? `${innerShadow}, ${outerAmbientShadow}` : innerShadow,
-      color: isLightSurface ? '#0F172A' : '#F8FAFC',
+      color: fgBundle.tokens.primary,
     };
 
     const specularStyle: React.CSSProperties = {
@@ -417,11 +457,14 @@ export class LiquidGlassEngine {
       presetId,
       config,
       isLightSurface,
+      appearanceInfo: fgBundle.appearanceInfo,
+      foregroundTokens: fgBundle.tokens,
+      foregroundCssVars: fgBundle.cssVars,
       effectiveBlurPx,
       renderSpecularLayer: q.specular && config.reflectionIntensity > 0.02,
       renderEdgeRing: q.edgeRing && config.borderOpacity > 0.02,
-      textColor: isLightSurface ? '#0F172A' : '#F8FAFC',
-      mutedTextColor: isLightSurface ? '#475569' : '#CBD5E1',
+      textColor: fgBundle.tokens.primary,
+      mutedTextColor: fgBundle.tokens.secondary,
       containerStyle,
       specularStyle,
       edgeRingStyle,

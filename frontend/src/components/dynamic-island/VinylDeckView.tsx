@@ -111,6 +111,23 @@ export function VinylDeckView({
 
   return (
     <div
+      data-music-presentation="vinyl_deck"
+      data-foreground-scheme="light-content"
+      style={
+        {
+          '--foreground-primary': 'rgba(248, 250, 252, 0.96)',
+          '--foreground-secondary': 'rgba(226, 232, 240, 0.80)',
+          '--foreground-muted': 'rgba(148, 163, 184, 0.72)',
+          '--foreground-icon': 'rgba(248, 250, 252, 0.88)',
+          '--foreground-icon-muted': 'rgba(226, 232, 240, 0.56)',
+          '--glass-surface-subtle': 'rgba(255, 255, 255, 0.12)',
+          '--glass-surface-hover': 'rgba(255, 255, 255, 0.20)',
+          '--glass-surface-active': 'rgba(255, 255, 255, 0.26)',
+          '--glass-border-subtle': 'rgba(255, 255, 255, 0.14)',
+          '--glass-border-strong': 'rgba(255, 255, 255, 0.28)',
+          '--glass-track-bg': 'rgba(255, 255, 255, 0.16)',
+        } as React.CSSProperties
+      }
       className={`relative h-full w-full select-none text-white ${
         silhouette === 'notch' ? 'overflow-visible' : 'overflow-hidden'
       }`}

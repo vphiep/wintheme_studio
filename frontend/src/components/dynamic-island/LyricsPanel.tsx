@@ -37,8 +37,8 @@ export function LyricsPanel({ state, accentHex, align = 'center', size = 'md' }:
   }, [activeIndex, synced]);
 
   const message = (text: string, spinner = false) => (
-    <div className="flex h-full items-center justify-center gap-2 text-[12px] text-white/60">
-      {spinner && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+    <div className="flex h-full items-center justify-center gap-2 text-[12px] text-fg-secondary">
+      {spinner && <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-icon-muted" />}
       {text}
     </div>
   );
@@ -71,10 +71,10 @@ export function LyricsPanel({ state, accentHex, align = 'center', size = 'md' }:
                   data-line={i}
                   className={`px-2 py-0.5 leading-snug transition-all duration-300 ${
                     active
-                      ? `${size === 'lg' ? 'text-[18px]' : 'text-[15px]'} font-bold text-white`
-                      : `${size === 'lg' ? 'text-[14px]' : 'text-[12.5px]'} font-medium text-white/40`
+                      ? `${size === 'lg' ? 'text-[18px]' : 'text-[15px]'} font-bold text-fg-primary`
+                      : `${size === 'lg' ? 'text-[14px]' : 'text-[12.5px]'} font-medium text-fg-muted`
                   }`}
-                  style={active ? { textShadow: `0 0 14px ${accentHex}88` } : undefined}
+                  style={active ? { textShadow: `0 0 14px ${accentHex}66` } : undefined}
                 >
                   {line.text || '♪'}
                 </p>
@@ -83,12 +83,12 @@ export function LyricsPanel({ state, accentHex, align = 'center', size = 'md' }:
           : result.plain?.map((line, i) => (
               <p
                 key={i}
-                className={`px-2 py-0.5 leading-snug text-white/75 ${size === 'lg' ? 'text-[14px]' : 'text-[12.5px]'}`}
+                className={`px-2 py-0.5 leading-snug text-fg-secondary ${size === 'lg' ? 'text-[14px]' : 'text-[12.5px]'}`}
               >
                 {line || ' '}
               </p>
             ))}
-        <p className="pt-3 text-[9px] uppercase tracking-wider text-white/30">
+        <p className="pt-3 text-[9px] uppercase tracking-wider text-fg-disabled">
           {synced ? t('media:lyrics.source') : t('media:lyrics.plainOnly')}
         </p>
       </div>

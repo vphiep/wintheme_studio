@@ -26,22 +26,22 @@ export const WEATHER_ICONS: Record<WeatherKind, typeof Sun> = {
 };
 
 export function weatherIconColorClass(kind: WeatherKind, ready: boolean): string {
-  if (!ready) return 'opacity-60';
+  if (!ready) return 'text-fg-muted';
   switch (kind) {
     case 'clear':
     case 'partlyCloudy':
-      return 'text-amber-300';
+      return 'text-fg-warning';
     case 'rain':
     case 'drizzle':
-      return 'text-sky-300';
+      return 'text-fg-info';
     case 'snow':
-      return 'text-cyan-200';
+      return 'text-fg-info';
     case 'storm':
-      return 'text-violet-300';
+      return 'text-fg-interactive';
     case 'cloudy':
     case 'fog':
     default:
-      return 'text-slate-200/85';
+      return 'text-fg-secondary';
   }
 }
 

@@ -38,7 +38,7 @@ export function SmartCompactContent({
   return (
     <div
       data-smart-compact
-      className="flex h-full w-full items-center gap-2 px-3 text-white"
+      className="flex h-full w-full items-center gap-2 px-3 text-fg-primary"
       title={t('dynamic-island:smart.compactHint')}
     >
       {timer ? (

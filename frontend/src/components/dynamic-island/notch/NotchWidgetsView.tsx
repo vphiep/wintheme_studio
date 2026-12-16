@@ -215,14 +215,14 @@ export function NotchWidgetsView({
     >
       <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2.5">
         {/* Top-Left: Local Date/Time + Live Weather */}
-        <div className="flex flex-col justify-between rounded-[17px] bg-white/[0.065] px-3 py-2 ring-1 ring-white/[0.11]">
+        <div className="flex flex-col justify-between rounded-[17px] border border-glass-border bg-glass-subtle px-3 py-2">
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-baseline gap-1 font-tabular">
-              <span className="text-[18px] font-semibold leading-none tracking-tight text-white">
+              <span className="text-[18px] font-semibold leading-none tracking-tight text-fg-primary">
                 {localClock.timeMain}
               </span>
               {localClock.meridiem && (
-                <span className="text-[9.5px] font-medium text-white/55">
+                <span className="text-[9.5px] font-medium text-fg-secondary">
                   {localClock.meridiem}
                 </span>
               )}
@@ -236,7 +236,7 @@ export function NotchWidgetsView({
                 onSelectPage('calendar');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1 rounded-full bg-white/[0.09] px-2 py-0.5 text-[9.5px] font-medium text-white/80 transition hover:bg-white/[0.18] hover:text-white"
+              className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2 py-0.5 text-[9.5px] font-medium text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <CalendarDays className="h-2.5 w-2.5" style={{ color: activeTone.hex }} />
               <span className="truncate">{localClock.dateShort}</span>
@@ -252,17 +252,17 @@ export function NotchWidgetsView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               {weather.status === 'loading' ? (
-                <Loader2 className="h-5 w-5 shrink-0 animate-spin text-white/60" />
+                <Loader2 className="h-5 w-5 shrink-0 animate-spin text-fg-icon-muted" />
               ) : (
                 <WeatherIcon
-                  className={`h-5 w-5 shrink-0 drop-shadow ${
-                    weather.status === 'ok' ? 'text-amber-300' : 'text-white/35'
+                  className={`h-5 w-5 shrink-0 ${
+                    weather.status === 'ok' ? 'text-fg-warning' : 'text-fg-disabled'
                   }`}
                 />
               )}
               <div className="min-w-0">
                 <div className="flex items-baseline gap-1.5">
-                  <span className="font-tabular text-[15px] font-semibold leading-none text-white">
+                  <span className="font-tabular text-[15px] font-semibold leading-none text-fg-primary">
                     {weather.status === 'ok' ? `${weather.data.temperature}°` : '--°'}
                   </span>
                   {editingCity ? (
@@ -281,7 +281,7 @@ export function NotchWidgetsView({
                       }}
                       onClick={(e) => e.stopPropagation()}
                       onPointerDown={(e) => e.stopPropagation()}
-                      className="w-20 rounded bg-white/15 px-1 py-0.5 text-[10px] text-white outline-none"
+                      className="w-20 rounded bg-glass-hover px-1 py-0.5 text-[10px] text-fg-primary outline-none"
                     />
                   ) : (
                     <button
@@ -294,16 +294,16 @@ export function NotchWidgetsView({
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
                       title={t('dynamic-island:notchHub.editCityHint')}
-                      className="inline-flex min-w-0 items-center gap-0.5 truncate text-[10px] text-white/65 transition hover:text-white"
+                      className="inline-flex min-w-0 items-center gap-0.5 truncate text-[10px] text-fg-secondary transition hover:text-fg-interactive-hover"
                     >
-                      <MapPin className="h-2.5 w-2.5 shrink-0 text-sky-300/80" />
+                      <MapPin className="h-2.5 w-2.5 shrink-0 text-fg-info" />
                       <span className="truncate">
                         {weather.status === 'ok' ? weather.data.city : city}
                       </span>
                     </button>
                   )}
                 </div>
-                <p className="mt-0.5 truncate text-[9.5px] text-white/55">
+                <p className="mt-0.5 truncate text-[9.5px] text-fg-secondary">
                   {weather.status === 'ok'
                     ? `${t(`dynamic-island:weather.${kind}`)} · ${weather.data.high}°/${weather.data.low}°`
                     : weather.status === 'not_found'
@@ -320,7 +320,7 @@ export function NotchWidgetsView({
         </div>
 
         {/* Top-Right: Today's Tasks (incomplete-first + quick add) */}
-        <div className="flex flex-col justify-between rounded-[17px] bg-white/[0.065] px-3 py-2 ring-1 ring-white/[0.11]">
+        <div className="flex flex-col justify-between rounded-[17px] border border-glass-border bg-glass-subtle px-3 py-2">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -330,7 +330,7 @@ export function NotchWidgetsView({
                 onSelectPage('todolist');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90 transition hover:text-white"
+              className="flex items-center gap-1.5 text-[11px] font-semibold text-fg-primary transition hover:opacity-85"
             >
               <span>{t('dynamic-island:utilities.bentoToDo')}</span>
               <span
@@ -338,7 +338,7 @@ export function NotchWidgetsView({
                 style={
                   remainingCount > 0
                     ? { backgroundColor: activeTone.softBg, color: activeTone.hex }
-                    : { backgroundColor: 'rgba(255,255,255,0.11)', color: 'rgba(255,255,255,0.72)' }
+                    : { backgroundColor: 'var(--glass-surface-subtle)', color: 'var(--foreground-secondary)' }
                 }
               >
                 {remainingCount}
@@ -354,7 +354,7 @@ export function NotchWidgetsView({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('dynamic-island:notchHub.addTask')}
-              className="flex h-5 w-5 items-center justify-center rounded-full bg-white/12 text-white/80 transition hover:bg-white/25 hover:text-white"
+              className="flex h-5 w-5 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <Plus className="h-3 w-3" />
             </button>
@@ -383,7 +383,7 @@ export function NotchWidgetsView({
                   if (e.key === 'Escape') setAddingTodo(false);
                 }}
                 placeholder={t('dynamic-island:notchHub.taskPlaceholder')}
-                className="min-w-0 flex-1 rounded-lg bg-white/10 px-2 py-1 text-[10.5px] text-white placeholder-white/40 outline-none ring-1 ring-white/15"
+                className="min-w-0 flex-1 rounded-lg border border-glass-border bg-glass-subtle px-2 py-1 text-[10.5px] text-fg-primary placeholder:text-fg-placeholder outline-none focus:border-glass-border-strong"
               />
             </form>
           ) : prioritizedTodos.length === 0 ? (
@@ -395,7 +395,7 @@ export function NotchWidgetsView({
                 setAddingTodo(true);
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-white/12 text-[10.5px] text-white/50 transition hover:border-white/25 hover:text-white/80"
+              className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-glass-border text-[10.5px] text-fg-muted transition hover:border-glass-border-strong hover:text-fg-secondary"
             >
               {t('dynamic-island:notchHub.emptyTasks')}
             </button>
@@ -416,15 +416,15 @@ export function NotchWidgetsView({
                   <span
                     className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${
                       todo.completed
-                        ? 'border-emerald-400 bg-emerald-500 text-white'
-                        : 'border-white/35 bg-transparent'
+                        ? 'border-emerald-500 bg-emerald-500 text-white'
+                        : 'border-glass-border-strong bg-transparent'
                     }`}
                   >
                     {todo.completed && <Check className="h-2 w-2" />}
                   </span>
                   <span
                     className={`truncate ${
-                      todo.completed ? 'text-white/40 line-through' : 'text-white/85'
+                      todo.completed ? 'text-fg-disabled line-through' : 'text-fg-primary'
                     }`}
                   >
                     {todo.title}
@@ -436,7 +436,7 @@ export function NotchWidgetsView({
         </div>
 
         {/* Bottom-Left: System Pulse (CPU, RAM, Network & Power) */}
-        <div className="flex flex-col justify-between rounded-[17px] bg-white/[0.065] px-3 py-2 ring-1 ring-white/[0.11]">
+        <div className="flex flex-col justify-between rounded-[17px] border border-glass-border bg-glass-subtle px-3 py-2">
           <div className="flex items-center justify-between gap-1.5">
             <button
               type="button"
@@ -446,9 +446,9 @@ export function NotchWidgetsView({
                 onSelectPage('system');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-white/90 transition hover:text-white"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-fg-primary transition hover:opacity-85"
             >
-              <Cpu className="h-3 w-3 text-white/65" />
+              <Cpu className="h-3 w-3 text-fg-icon-muted" />
               <span>{t('dynamic-island:notchHub.systemPulse')}</span>
             </button>
 
@@ -462,12 +462,12 @@ export function NotchWidgetsView({
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 title={telemetry.network_label || t('dynamic-island:notchHub.offline')}
-                className="inline-flex max-w-[82px] items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[9.5px] text-white/75 transition hover:bg-white/[0.16] hover:text-white"
+                className="inline-flex max-w-[82px] items-center gap-1 rounded-full bg-glass-subtle px-1.5 py-0.5 text-[9.5px] text-fg-secondary transition hover:bg-glass-hover hover:text-fg-interactive-hover"
               >
                 {telemetry.network_connected ? (
-                  <Wifi className="h-2.5 w-2.5 shrink-0 text-sky-300" />
+                  <Wifi className="h-2.5 w-2.5 shrink-0 text-fg-info" />
                 ) : (
-                  <WifiOff className="h-2.5 w-2.5 shrink-0 text-white/45" />
+                  <WifiOff className="h-2.5 w-2.5 shrink-0 text-fg-icon-muted" />
                 )}
                 <span className="truncate">
                   {telemetry.network_connected
@@ -476,18 +476,18 @@ export function NotchWidgetsView({
                 </span>
               </button>
 
-              <span className="inline-flex items-center gap-0.5 font-tabular text-[9.5px] font-medium text-white/75">
+              <span className="inline-flex items-center gap-0.5 font-tabular text-[9.5px] font-medium text-fg-secondary">
                 {batteryPct !== null ? (
                   <>
                     {telemetry.on_ac_power ? (
-                      <Zap className="h-2.5 w-2.5 text-emerald-300" />
+                      <Zap className="h-2.5 w-2.5 text-fg-success" />
                     ) : (
-                      <Laptop className="h-2.5 w-2.5 text-white/60" />
+                      <Laptop className="h-2.5 w-2.5 text-fg-icon-muted" />
                     )}
                     {batteryPct}%
                   </>
                 ) : (
-                  <Plug className="h-2.5 w-2.5 text-emerald-300/85" />
+                  <Plug className="h-2.5 w-2.5 text-fg-success" />
                 )}
               </span>
             </div>
@@ -496,10 +496,10 @@ export function NotchWidgetsView({
           <div className="space-y-1.5">
             <div>
               <div className="mb-0.5 flex items-center justify-between text-[9.5px]">
-                <span className="font-medium text-white/60">CPU</span>
-                <span className="font-tabular font-semibold text-white/90">{cpuPct}%</span>
+                <span className="font-medium text-fg-secondary">CPU</span>
+                <span className="font-tabular font-semibold text-fg-primary">{cpuPct}%</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-glass-track">
                 <div
                   className="h-full rounded-full transition-[width] duration-300"
                   style={{
@@ -512,10 +512,10 @@ export function NotchWidgetsView({
 
             <div>
               <div className="mb-0.5 flex items-center justify-between text-[9.5px]">
-                <span className="font-medium text-white/60">RAM</span>
-                <span className="font-tabular font-semibold text-white/90">{ramPct}%</span>
+                <span className="font-medium text-fg-secondary">RAM</span>
+                <span className="font-tabular font-semibold text-fg-primary">{ramPct}%</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-glass-track">
                 <div
                   className="h-full rounded-full transition-[width] duration-300"
                   style={{
@@ -529,7 +529,7 @@ export function NotchWidgetsView({
         </div>
 
         {/* Bottom-Right: Activity & Quick Recall (Notifications + Clipboard + Focus Timer) */}
-        <div className="flex flex-col justify-between rounded-[17px] bg-white/[0.065] px-3 py-2 ring-1 ring-white/[0.11]">
+        <div className="flex flex-col justify-between rounded-[17px] border border-glass-border bg-glass-subtle px-3 py-2">
           <div className="flex items-center justify-between gap-1.5">
             <button
               type="button"
@@ -539,7 +539,7 @@ export function NotchWidgetsView({
                 onSelectPage('notifications');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex items-center gap-1.5 text-[11px] font-semibold text-white/90 transition hover:text-white"
+              className="flex items-center gap-1.5 text-[11px] font-semibold text-fg-primary transition hover:opacity-85"
             >
               <span>{t('dynamic-island:notchHub.activityHub')}</span>
               {unreadCount > 0 && (
@@ -563,14 +563,14 @@ export function NotchWidgetsView({
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 title={t('dynamic-island:utilities.timer')}
-                className="inline-flex items-center gap-1 rounded-full bg-white/[0.09] px-1.5 py-0.5 font-tabular text-[9.5px] font-medium text-white/85 transition hover:bg-white/[0.18]"
+                className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-1.5 py-0.5 font-tabular text-[9.5px] font-medium text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
               >
                 {timerRunning ? (
-                  <Pause className="h-2.5 w-2.5 text-amber-300" />
+                  <Pause className="h-2.5 w-2.5 text-fg-warning" />
                 ) : hasActiveCountdown ? (
-                  <Play className="h-2.5 w-2.5 text-emerald-300" />
+                  <Play className="h-2.5 w-2.5 text-fg-success" />
                 ) : (
-                  <TimerIcon className="h-2.5 w-2.5 text-white/65" />
+                  <TimerIcon className="h-2.5 w-2.5 text-fg-icon-muted" />
                 )}
                 <span>
                   {hasActiveCountdown
@@ -591,20 +591,20 @@ export function NotchWidgetsView({
                 onSelectPage('notifications');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex w-full items-center justify-between gap-1.5 rounded-xl bg-white/[0.06] px-2 py-1 text-left transition hover:bg-white/[0.12]"
+              className="flex w-full items-center justify-between gap-1.5 rounded-xl bg-glass-subtle px-2 py-1 text-left transition hover:bg-glass-hover"
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <Bell
                   className="h-3 w-3 shrink-0"
-                  style={{ color: unreadCount > 0 ? activeTone.hex : 'rgba(255,255,255,0.55)' }}
+                  style={{ color: unreadCount > 0 ? activeTone.hex : 'var(--foreground-icon-muted)' }}
                 />
-                <span className="truncate text-[10px] text-white/85">
+                <span className="truncate text-[10px] text-fg-secondary">
                   {latestNotif
                     ? `${latestNotif.application.name}: ${latestNotif.title ?? latestNotif.body ?? ''}`.replace(/:\s*$/, '')
                     : t('dynamic-island:notchHub.noNewNotifications')}
                 </span>
               </div>
-              <ChevronRight className="h-3 w-3 shrink-0 text-white/40" />
+              <ChevronRight className="h-3 w-3 shrink-0 text-fg-icon-muted" />
             </button>
 
             {/* Latest Clipboard quick-copy row */}
@@ -616,14 +616,14 @@ export function NotchWidgetsView({
                   handleCopyLatestClip();
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-white/[0.06] px-2 py-1 text-left transition hover:bg-white/[0.12]"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xl bg-glass-subtle px-2 py-1 text-left transition hover:bg-glass-hover"
               >
                 {copiedId && latestClip && copiedId === latestClip.id ? (
-                  <Check className="h-3 w-3 shrink-0 text-emerald-300" />
+                  <Check className="h-3 w-3 shrink-0 text-fg-success" />
                 ) : (
-                  <Clipboard className="h-3 w-3 shrink-0 text-white/55" />
+                  <Clipboard className="h-3 w-3 shrink-0 text-fg-icon-muted" />
                 )}
-                <span className="truncate text-[10px] text-white/80">
+                <span className="truncate text-[10px] text-fg-secondary">
                   {copiedId && latestClip && copiedId === latestClip.id
                     ? t('dynamic-island:notchHub.copiedFeedback')
                     : latestClip
@@ -640,7 +640,7 @@ export function NotchWidgetsView({
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 aria-label={t('dynamic-island:utilities.clipboard')}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-white/55 transition hover:bg-white/[0.14] hover:text-white"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-xl bg-glass-subtle text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
               >
                 <ChevronRight className="h-3 w-3" />
               </button>

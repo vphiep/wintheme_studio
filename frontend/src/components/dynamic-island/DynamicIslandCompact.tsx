@@ -77,7 +77,7 @@ export function DynamicIslandCompact({
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
-      className="rounded-full p-1 opacity-90 transition hover:bg-white/15 hover:opacity-100 active:scale-90"
+      className="rounded-full p-1 text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover active:scale-90"
     >
       {node}
     </button>
@@ -109,7 +109,7 @@ export function DynamicIslandCompact({
               }`}
             >
               {state.media.title}
-              {artist ? <span className="font-medium text-white/60">{` • ${artist}`}</span> : null}
+              {artist ? <span className="font-medium text-fg-secondary">{` • ${artist}`}</span> : null}
             </MarqueeText>
           )}
           <CompactTimeline media={state.media} tint={tint} />
@@ -191,12 +191,12 @@ export function DynamicIslandCompact({
             }`}
           >
             {state.media.title}
-            {subtitle ? <span className="font-medium text-white/60">{` • ${subtitle}`}</span> : null}
+            {subtitle ? <span className="font-medium text-fg-secondary">{` • ${subtitle}`}</span> : null}
           </MarqueeText>
           {isLive ? (
-            <div className="flex items-center gap-1.5 text-[9.5px] font-semibold tracking-wide text-rose-300">
+            <div className="flex items-center gap-1.5 text-[9.5px] font-semibold tracking-wide text-fg-danger">
               <span
-                className={`h-1.5 w-1.5 rounded-full bg-rose-400 ${
+                className={`h-1.5 w-1.5 rounded-full bg-fg-danger ${
                   state.media.is_playing ? 'animate-pulse' : ''
                 }`}
               />
@@ -210,7 +210,7 @@ export function DynamicIslandCompact({
         {/* Transport & Type Badge */}
         <div className="relative z-10 flex shrink-0 items-center gap-0.5">
           {contentType === 'video' && (
-            <span className="mr-0.5 inline-flex items-center rounded-full bg-white/10 p-1 text-sky-300">
+            <span className="mr-0.5 inline-flex items-center rounded-full bg-glass-subtle p-1 text-fg-info">
               <Film className="h-3 w-3" />
             </span>
           )}

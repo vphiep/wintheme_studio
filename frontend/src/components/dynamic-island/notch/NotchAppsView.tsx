@@ -256,13 +256,13 @@ export function NotchAppsView({
                 setAdding(false);
                 setQuery('');
               }}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover hover:text-fg-interactive-hover"
               aria-label={t('dynamic-island:apps.back')}
             >
               <ArrowLeft className="h-3.5 w-3.5" />
             </button>
           )}
-          <span className="text-[13px] font-bold tracking-tight">
+          <span className="text-[13px] font-bold tracking-tight text-fg-primary">
             {adding ? t('dynamic-island:apps.addApp') : t('dynamic-island:apps.title')}
           </span>
           {!adding && (
@@ -271,7 +271,7 @@ export function NotchAppsView({
               style={
                 apps.length > 0
                   ? { backgroundColor: activeTone.softBg, color: activeTone.hex }
-                  : { backgroundColor: 'rgba(255,255,255,0.10)', color: 'rgba(255,255,255,0.70)' }
+                  : { backgroundColor: 'var(--glass-surface-subtle)', color: 'var(--foreground-secondary)' }
               }
             >
               {apps.length}
@@ -288,7 +288,7 @@ export function NotchAppsView({
                 resetApps();
               }}
               title={t('dynamic-island:entrance.reset')}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/8 opacity-70 transition hover:bg-white/18 hover:opacity-100"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-glass-subtle text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <RotateCcw className="h-3 w-3" />
             </button>
@@ -301,7 +301,7 @@ export function NotchAppsView({
               setQuery('');
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[10.5px] font-semibold transition hover:bg-white/25"
+            className="inline-flex items-center gap-1 rounded-full bg-glass-hover px-2.5 py-1 text-[10.5px] font-semibold text-fg-primary transition hover:bg-glass-active"
           >
             {adding ? (
               <span>{t('dynamic-island:apps.done')}</span>
@@ -319,8 +319,8 @@ export function NotchAppsView({
       {adding ? (
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2">
           <div className="flex items-center gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px]">
-              <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-glass-border bg-glass-subtle px-2.5 py-1.5 text-[11px] focus-within:border-glass-border-strong">
+              <Search className="h-3.5 w-3.5 shrink-0 text-fg-icon-muted" />
               <input
                 type="text"
                 value={query}
@@ -348,7 +348,7 @@ export function NotchAppsView({
                   }
                 }}
                 placeholder={t('dynamic-island:apps.searchPlaceholder')}
-                className="w-full bg-transparent text-xs outline-none placeholder:text-white/40"
+                className="w-full bg-transparent text-xs text-fg-primary outline-none placeholder:text-fg-placeholder"
                 autoFocus
               />
               {query && (
@@ -358,7 +358,7 @@ export function NotchAppsView({
                     onActivity();
                     setQuery('');
                   }}
-                  className="rounded-full p-0.5 opacity-60 hover:bg-white/15 hover:opacity-100"
+                  className="rounded-full p-0.5 text-fg-icon-muted hover:bg-glass-hover hover:text-fg-interactive-hover"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -377,7 +377,7 @@ export function NotchAppsView({
               className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition ${
                 showIndexSettings
                   ? ''
-                  : 'border-white/12 bg-white/8 opacity-75 hover:bg-white/15 hover:opacity-100'
+                  : 'border-glass-border bg-glass-subtle text-fg-icon hover:bg-glass-hover hover:text-fg-interactive-hover'
               }`}
               style={
                 showIndexSettings
@@ -415,7 +415,7 @@ export function NotchAppsView({
                   className={`shrink-0 rounded-lg px-2 py-0.5 text-[10px] font-medium transition ${
                     filterCategory === cat
                       ? ''
-                      : 'bg-white/5 text-white/60 hover:bg-white/12 hover:text-white/90'
+                      : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-interactive-hover'
                   }`}
                   style={
                     filterCategory === cat
@@ -430,11 +430,11 @@ export function NotchAppsView({
           )}
 
           {showIndexSettings ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-xl border border-white/12 bg-white/[0.05] p-2 text-[11px]">
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto rounded-xl border border-glass-border bg-glass-subtle p-2 text-[11px]">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold">{t('dynamic-island:apps.indexFolders')}</span>
+                <span className="font-semibold text-fg-primary">{t('dynamic-island:apps.indexFolders')}</span>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] opacity-60">
+                  <span className="text-[10px] text-fg-muted">
                     {indexStats?.windowsSearchAvailable
                       ? t('dynamic-island:apps.windowsSearchOn')
                       : t('dynamic-island:apps.windowsSearchOff')}
@@ -445,7 +445,7 @@ export function NotchAppsView({
                       onActivity();
                       void tauriClient.refreshSearchIndex().then(setIndexStats).catch(() => undefined);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+                    className="inline-flex items-center gap-1 rounded-lg bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-interactive hover:bg-glass-hover"
                   >
                     <RefreshCw className="h-3 w-3" />
                     <span>{t('dynamic-island:apps.refreshIndex')}</span>
@@ -461,7 +461,7 @@ export function NotchAppsView({
                     if (e.key === 'Enter') handleAddRoot();
                   }}
                   placeholder={t('dynamic-island:apps.addFolderPlaceholder')}
-                  className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/25 px-2 py-1 text-[10.5px] outline-none placeholder:text-white/35"
+                  className="min-w-0 flex-1 rounded-lg border border-glass-border bg-glass-subtle px-2 py-1 text-[10.5px] text-fg-primary outline-none placeholder:text-fg-placeholder"
                 />
                 <button
                   type="button"
@@ -476,7 +476,7 @@ export function NotchAppsView({
                 {(indexStats?.roots ?? []).map((root) => (
                   <div
                     key={root.path}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-2 py-1"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-glass-border bg-glass-subtle px-2 py-1"
                   >
                     <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                       <input
@@ -492,8 +492,8 @@ export function NotchAppsView({
                             .catch(() => undefined);
                         }}
                       />
-                      <span className="truncate font-medium">{root.label}</span>
-                      <span className="truncate text-[10px] opacity-45">{root.path}</span>
+                      <span className="truncate font-medium text-fg-primary">{root.label}</span>
+                      <span className="truncate text-[10px] text-fg-muted">{root.path}</span>
                     </label>
                     <button
                       type="button"
@@ -507,7 +507,7 @@ export function NotchAppsView({
                           .catch(() => undefined);
                       }}
                       title={t('dynamic-island:apps.removeFolder')}
-                      className="rounded p-1 opacity-60 hover:bg-rose-500/25 hover:text-rose-200 hover:opacity-100"
+                      className="rounded p-1 text-fg-icon-muted hover:bg-glass-hover hover:text-fg-danger"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -525,7 +525,7 @@ export function NotchAppsView({
                     pinApp(trimmedQuery, cleanAppLabelFromPath(trimmedQuery));
                     setQuery('');
                   }}
-                  className="flex items-center justify-between rounded-xl border px-3 py-1.5 text-left text-[11px] font-medium transition hover:opacity-90"
+                  className="flex items-center justify-between rounded-xl border px-3 py-1.5 text-left text-[11px] font-medium text-fg-primary transition hover:opacity-90"
                   style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
                 >
                   <span className="truncate">
@@ -536,7 +536,7 @@ export function NotchAppsView({
               )}
 
               {searchError && (
-                <p className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-[10.5px] text-rose-200">
+                <p className="rounded-lg bg-glass-subtle px-2.5 py-1 text-[10.5px] text-fg-danger">
                   {searchError}
                 </p>
               )}
@@ -546,11 +546,11 @@ export function NotchAppsView({
                 className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden pr-0.5"
               >
                 {searching && searchResults.length === 0 ? (
-                  <p className="py-4 text-center text-[11px] opacity-60">
+                  <p className="py-4 text-center text-[11px] text-fg-muted">
                     {t('dynamic-island:apps.searching')}
                   </p>
                 ) : resultGroups.length === 0 ? (
-                  <p className="py-4 text-center text-[11px] opacity-60">
+                  <p className="py-4 text-center text-[11px] text-fg-muted">
                     {t('dynamic-island:apps.noMatches')}
                   </p>
                 ) : (
@@ -568,7 +568,7 @@ export function NotchAppsView({
 
                       return (
                         <div key={group.type} className="flex flex-col gap-1">
-                          <div className="px-1.5 pt-1 text-[9.5px] font-semibold uppercase tracking-wider opacity-45">
+                          <div className="px-1.5 pt-1 text-[9.5px] font-semibold uppercase tracking-wider text-fg-muted">
                             {groupLabel}
                           </div>
                           {group.items.map((item) => {
@@ -606,7 +606,7 @@ export function NotchAppsView({
                                 role="button"
                                 tabIndex={0}
                                 className={`flex w-full shrink-0 cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
-                                  isSelected ? '' : 'bg-white/[0.05] hover:bg-white/[0.11]'
+                                  isSelected ? '' : 'bg-glass-subtle hover:bg-glass-hover'
                                 }`}
                                 style={isSelected ? { backgroundColor: activeTone.softBg } : undefined}
                               >
@@ -625,15 +625,15 @@ export function NotchAppsView({
                                       }
                                     />
                                   ) : (
-                                    <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded bg-white/10">
-                                      <FallbackIcon className="h-3.5 w-3.5 opacity-85" />
+                                    <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded bg-glass-subtle text-fg-icon">
+                                      <FallbackIcon className="h-3.5 w-3.5" />
                                     </span>
                                   )}
-                                  <span className="min-w-0 flex-1 truncate font-medium">
+                                  <span className="min-w-0 flex-1 truncate font-medium text-fg-primary">
                                     {item.title}
                                   </span>
                                   {item.subtitle && (
-                                    <span className="max-w-[115px] shrink-0 truncate text-[10px] opacity-45">
+                                    <span className="max-w-[115px] shrink-0 truncate text-[10px] text-fg-muted">
                                       {item.subtitle}
                                     </span>
                                   )}
@@ -647,7 +647,7 @@ export function NotchAppsView({
                                         handleExecuteResult(item, revealAction.id);
                                       }}
                                       title={t('dynamic-island:apps.reveal')}
-                                      className="rounded-lg p-1 opacity-60 transition hover:bg-white/18 hover:opacity-100"
+                                      className="rounded-lg p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
                                     >
                                       <FolderOpen className="h-3.5 w-3.5" />
                                     </button>
@@ -667,8 +667,8 @@ export function NotchAppsView({
                                       title={t('dynamic-island:apps.pin')}
                                       className={`rounded-lg p-1 transition ${
                                         isPinned
-                                          ? 'text-emerald-400 opacity-90'
-                                          : 'opacity-70 hover:bg-white/18 hover:opacity-100'
+                                          ? 'text-fg-success'
+                                          : 'text-fg-icon-muted hover:bg-glass-hover hover:text-fg-interactive-hover'
                                       }`}
                                     >
                                       {isPinned ? (
@@ -694,8 +694,8 @@ export function NotchAppsView({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center">
           {apps.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-1.5 py-4 text-center opacity-75">
-              <AppWindow className="h-6 w-6" />
+            <div className="flex flex-col items-center justify-center gap-1.5 py-4 text-center text-fg-muted">
+              <AppWindow className="h-6 w-6 text-fg-icon-muted" />
               <p className="text-[11px]">{t('dynamic-island:apps.empty')}</p>
             </div>
           ) : (
@@ -713,7 +713,7 @@ export function NotchAppsView({
                       onClick={() => handleLaunch(app)}
                       onPointerDown={(e) => e.stopPropagation()}
                       title={`${app.label} (${app.target})`}
-                      className="flex w-full flex-col items-center gap-1.5 rounded-2xl px-1.5 py-2 transition-all duration-150 hover:bg-white/[0.09] active:scale-95"
+                      className="flex w-full flex-col items-center gap-1.5 rounded-2xl px-1.5 py-2 transition-all duration-150 hover:bg-glass-subtle active:scale-95"
                       style={justLaunched ? { backgroundColor: activeTone.softBg } : undefined}
                     >
                       <span
@@ -735,7 +735,7 @@ export function NotchAppsView({
                           />
                         )}
                       </span>
-                      <span className="w-full truncate text-center text-[10px] font-medium tracking-tight text-white/80 transition group-hover:text-white">
+                      <span className="w-full truncate text-center text-[10px] font-medium tracking-tight text-fg-secondary transition group-hover:text-fg-primary">
                         {app.label}
                       </span>
                     </button>
@@ -749,7 +749,7 @@ export function NotchAppsView({
                       onPointerDown={(e) => e.stopPropagation()}
                       aria-label={t('dynamic-island:apps.unpin')}
                       title={t('dynamic-island:apps.unpin')}
-                      className="absolute right-1 top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white/75 backdrop-blur-sm transition hover:bg-rose-500 hover:text-white group-hover:flex"
+                      className="absolute right-1 top-1 hidden h-4 w-4 items-center justify-center rounded-full border border-glass-border bg-glass-active text-fg-icon backdrop-blur-sm transition hover:bg-rose-500 hover:text-white group-hover:flex"
                     >
                       <X className="h-2.5 w-2.5" />
                     </button>
@@ -759,7 +759,7 @@ export function NotchAppsView({
             </div>
           )}
           {launchError && (
-            <p className="mt-1 truncate text-center text-[10px] text-rose-300">{launchError}</p>
+            <p className="mt-1 truncate text-center text-[10px] text-fg-danger">{launchError}</p>
           )}
         </div>
       )}

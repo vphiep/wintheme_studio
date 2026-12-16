@@ -3,6 +3,7 @@ import { tauriClient } from '../../../services/tauriClient';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
 import { useI18n } from '../../../localization';
 import type { IslandPinnedMediaSettings, MediaSessionInfo } from '../../../types/liquidGlass';
 import {
@@ -50,6 +51,11 @@ export function PinMediaButton({
   placement = 'up',
 }: PinMediaButtonProps) {
   const { t } = useI18n();
+  const menuGlass = useResolvedGlassMaterial({
+    preset: 'thick',
+    borderRadius: 12,
+    shadowIntensity: 0.48,
+  });
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -101,13 +107,13 @@ export function PinMediaButton({
       onPointerDown={(e) => e.stopPropagation()}
       data-pin-scope={action}
       title={detail}
-      className={`flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium hover:bg-white/12 ${
-        active ? 'bg-white/14' : ''
+      className={`flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-fg-primary hover:bg-glass-hover ${
+        active ? 'bg-glass-active' : ''
       }`}
     >
       <span className="min-w-0">
         <span className="block">{label}</span>
-        {hint && <span className="block truncate text-[9.5px] font-normal leading-snug text-white/50">{hint}</span>}
+        {hint && <span className="block truncate text-[9.5px] font-normal leading-snug text-fg-muted">{hint}</span>}
       </span>
       {active && <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-current" />}
     </button>
@@ -128,7 +134,9 @@ export function PinMediaButton({
         }}
         onPointerDown={(e) => e.stopPropagation()}
         className={`rounded-full p-2 transition-colors ${
-          pinnedHere ? 'bg-white/22 text-white' : 'bg-white/10 opacity-80 hover:bg-white/20 hover:opacity-100'
+          pinnedHere
+            ? 'bg-glass-active text-fg-primary ring-1 ring-glass-border-strong'
+            : 'bg-glass-subtle text-fg-icon hover:bg-glass-hover hover:text-fg-primary'
         }`}
       >
         <Pin className={`h-4 w-4 ${pinnedHere ? 'fill-current' : ''}`} />
@@ -142,6 +150,8 @@ export function PinMediaButton({
                 data-pin-menu
                 data-island-portal
                 data-island-hit
+                data-foreground-scheme={menuGlass.appearanceInfo.foregroundScheme}
+                data-glass-material={menuGlass.appearanceInfo.material}
                 initial={{
                   opacity: 0,
                   y: placement === 'up' ? 4 : -4,
@@ -154,8 +164,9 @@ export function PinMediaButton({
                   scale: 0.96,
                 }}
                 transition={{ duration: 0.14 }}
-                style={
-                  anchor
+                style={{
+                  ...menuGlass.containerStyle,
+                  ...(anchor
                     ? {
                         position: 'fixed',
                         right: Math.max(6, window.innerWidth - anchor.right),
@@ -169,11 +180,11 @@ export function PinMediaButton({
                         ),
                         overflowY: 'auto',
                       }
-                    : undefined
-                }
-                className={`z-[9999] w-56 rounded-xl border border-white/15 bg-black/80 p-1 text-white shadow-2xl backdrop-blur-xl`}
+                    : {}),
+                }}
+                className="z-[9999] w-56 rounded-xl p-1 text-fg-primary shadow-2xl"
               >
-                <span className="block px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wider text-white/40">
+                <span className="block px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
                   {t('dynamic-island:interaction.pinGroupIsland')}
                 </span>
                 {item(
@@ -191,7 +202,7 @@ export function PinMediaButton({
                   t('dynamic-island:interaction.pinAlwaysHint')
                 )}
                 {pinnedHere && item('unpin', t('dynamic-island:interaction.unpin'), false)}
-                <span className="my-1 block h-px bg-white/12" />
+                <span className="my-1 block h-px bg-glass-border" />
                 <button
                   type="button"
                   data-pin-fullscreen
@@ -200,9 +211,9 @@ export function PinMediaButton({
                     openFullscreen();
                   }}
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium hover:bg-white/12"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-fg-primary hover:bg-glass-hover"
                 >
-                  <Maximize2 className="h-3.5 w-3.5 opacity-80" />
+                  <Maximize2 className="h-3.5 w-3.5 text-fg-icon" />
                   {t('dynamic-island:interaction.pinFullscreen')}
                 </button>
               </motion.div>
@@ -220,7 +231,7 @@ export function PinnedBadge({ provider }: { provider: MediaProvider }) {
     <span
       data-pinned-badge={provider}
       title={MEDIA_PROVIDER_LABEL[provider]}
-      className="pointer-events-none absolute left-1.5 top-1/2 z-20 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 text-slate-900 shadow"
+      className="pointer-events-none absolute left-1.5 top-1/2 z-20 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full bg-glass-active text-fg-primary shadow ring-1 ring-glass-border-strong"
     >
       <Pin className="h-2.5 w-2.5 fill-current" />
     </span>
@@ -262,16 +273,16 @@ export function PinnedMediaUnavailable({
       onClick={stop}
     >
       <span className="flex min-w-0 items-center gap-2">
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/12">
-          <PinOff className="h-3.5 w-3.5 opacity-80" />
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon">
+          <PinOff className="h-3.5 w-3.5" />
         </span>
         <span className="min-w-0 leading-tight">
-          <span className="block truncate text-[11px] font-semibold">
+          <span className="block truncate text-[11px] font-semibold text-fg-primary">
             {t('dynamic-island:interaction.pinnedUnavailable', {
               provider: MEDIA_PROVIDER_LABEL[provider],
             })}
           </span>
-          {pin.title && <span className="block truncate text-[10px] opacity-60">{pin.title}</span>}
+          {pin.title && <span className="block truncate text-[10px] text-fg-muted">{pin.title}</span>}
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-1">
@@ -287,7 +298,7 @@ export function PinnedMediaUnavailable({
               onActivity?.();
               onChange(applyPinAction(settings, media, settings.always_visible ? 'always' : 'activity'));
             }}
-            className="inline-flex items-center gap-1 rounded-full bg-white/14 px-2 py-1 text-[10px] font-semibold hover:bg-white/24"
+            className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2 py-1 text-[10px] font-semibold text-fg-primary hover:bg-glass-hover"
           >
             <RefreshCw className="h-2.5 w-2.5" />
             <span className="max-w-[72px] truncate">{otherName}</span>
@@ -301,7 +312,7 @@ export function PinnedMediaUnavailable({
             onActivity?.();
             onChange(applyPinAction(settings, media, 'unpin'));
           }}
-          className="rounded-full bg-white/14 px-2 py-1 text-[10px] font-semibold hover:bg-white/24"
+          className="rounded-full bg-glass-subtle px-2 py-1 text-[10px] font-semibold text-fg-primary hover:bg-glass-hover"
         >
           {t('dynamic-island:interaction.unpin')}
         </button>

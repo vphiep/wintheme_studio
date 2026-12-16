@@ -204,7 +204,7 @@ export function NotchMediaView({
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <Volume2 className="h-3 w-3 shrink-0 text-white/60" />
+      <Volume2 className="h-3 w-3 shrink-0 text-fg-icon-muted" />
       <input
         type="range"
         min={0}
@@ -215,7 +215,7 @@ export function NotchMediaView({
           onSetVolume?.(Number(e.target.value));
         }}
         aria-label={t('dynamic-island:notch.volume')}
-        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-white/25 accent-white"
+        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-glass-track accent-[var(--foreground-primary)]"
       />
     </div>
   );
@@ -223,7 +223,7 @@ export function NotchMediaView({
   // Lyrics · next view · collapse: top-right in both layouts. Playback controls live in the
   // shared MusicControlRow, never here.
   const utilityStrip = (
-    <div className="flex shrink-0 items-center gap-1 self-start text-white">
+    <div className="flex shrink-0 items-center gap-1 self-start text-fg-primary">
       <QueueShortcutButton
         accentHex={activeColor}
         onOpenQueue={onOpenQueue}
@@ -240,9 +240,9 @@ export function NotchMediaView({
         title={t('media:lyrics.button')}
         aria-label={t('media:lyrics.button')}
         aria-pressed={lyricsOpen}
-      className={`ml-0.5 rounded-full p-1 transition hover:bg-white/12 hover:text-white ${
-        lyricsOpen ? 'bg-white/16 text-white' : 'text-white/65'
-      }`}
+        className={`ml-0.5 rounded-full p-1 transition hover:bg-glass-hover hover:text-fg-interactive-hover ${
+          lyricsOpen ? 'bg-glass-active text-fg-primary' : 'text-fg-icon-muted'
+        }`}
       >
         <MessageSquareText className="h-3.5 w-3.5" />
       </button>
@@ -265,7 +265,7 @@ export function NotchMediaView({
               ? t('media:controls.nextView', { name: nextViewName })
               : t('media:controls.switchView')
           }
-          className="rounded-full p-1 text-white/60 transition hover:bg-white/12 hover:text-white"
+          className="rounded-full p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
         >
           <LayoutTemplate className="h-3.5 w-3.5" />
         </button>
@@ -279,11 +279,12 @@ export function NotchMediaView({
         onPointerDown={(e) => e.stopPropagation()}
         title={t('media:controls.collapse')}
         aria-label={t('media:controls.collapse')}
-        className="rounded-full p-1 text-white/50 opacity-0 transition group-hover:opacity-100 hover:bg-white/12 hover:text-white"
+        className="rounded-full p-1 text-fg-icon-muted opacity-0 transition group-hover:opacity-100 hover:bg-glass-hover hover:text-fg-interactive-hover"
       >
         <ChevronUp className="h-3.5 w-3.5" />
       </button>
-    </div>  );
+    </div>
+  );
 
   return (
     <div
@@ -301,10 +302,10 @@ export function NotchMediaView({
             <div className="flex min-w-0 items-center gap-3">
               {artworkNode}
               <div className="min-w-0 flex-1">
-                <MarqueeText className="text-[13.5px] font-bold leading-tight text-white">
+                <MarqueeText className="text-[13.5px] font-bold leading-tight text-fg-primary">
                   {displayTitle}
                 </MarqueeText>
-                <p className="mt-0.5 truncate text-[11px] text-white/65">
+                <p className="mt-0.5 truncate text-[11px] text-fg-secondary">
                   {displaySubtitle}
                 </p>
               </div>
@@ -353,10 +354,10 @@ export function NotchMediaView({
             <div className="flex min-w-0 flex-1 items-center gap-3">
               {artworkNode}
               <div className="min-w-0 flex-1">
-                <MarqueeText className="text-[14px] font-bold leading-tight text-white">
+                <MarqueeText className="text-[14px] font-bold leading-tight text-fg-primary">
                   {displayTitle}
                 </MarqueeText>
-                <p className="mt-0.5 truncate text-[11px] text-white/65">
+                <p className="mt-0.5 truncate text-[11px] text-fg-secondary">
                   {displaySubtitle}
                 </p>
               </div>

@@ -122,7 +122,7 @@ export function MinimalActivityPill({
       />
       {item.kind === 'timer' && <IslandTimerPillLabel completionHoldMs={timerHoldMs} />}
       {item.pinned && (
-        <span className="absolute right-1 top-1 z-10 flex h-3 w-3 items-center justify-center rounded-full bg-white/85 text-slate-900">
+        <span className="absolute right-1 top-1 z-10 flex h-3 w-3 items-center justify-center rounded-full bg-glass-active text-fg-primary ring-1 ring-glass-border-strong">
           <Pin className="h-2 w-2 fill-current" />
         </span>
       )}

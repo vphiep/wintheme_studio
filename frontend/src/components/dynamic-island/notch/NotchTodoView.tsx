@@ -67,10 +67,10 @@ export function NotchTodoView({
       {/* Header Row */}
       <div className="flex items-center justify-between gap-2 pb-1.5">
         <div className="flex items-baseline gap-2">
-          <span className="text-[14px] font-bold tracking-tight text-white">
+          <span className="text-[14px] font-bold tracking-tight text-fg-primary">
             {todayHeading}
           </span>
-          <span className="font-tabular text-[11px] font-medium text-white/50">
+          <span className="font-tabular text-[11px] font-medium text-fg-secondary">
             {doneRatioText}
           </span>
         </div>
@@ -85,7 +85,7 @@ export function NotchTodoView({
                 clearAllTodos();
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10.5px] font-medium text-white/80 transition hover:bg-rose-500/20 hover:text-rose-200"
+              className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2.5 py-1 text-[10.5px] font-medium text-fg-secondary transition hover:bg-glass-hover hover:text-fg-danger"
             >
               <Trash2 className="h-3 w-3" />
               {clearAllLabel}
@@ -99,7 +99,7 @@ export function NotchTodoView({
               setAddingTask((v) => !v);
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[10.5px] font-semibold text-white transition hover:bg-white/25"
+            className="inline-flex items-center gap-1 rounded-full bg-glass-hover px-2.5 py-1 text-[10.5px] font-semibold text-fg-primary transition hover:bg-glass-active"
           >
             {addingTask ? null : <Plus className="h-3 w-3" />}
             {addingTask ? t('common:actions.cancel') : addShortLabel}
@@ -128,7 +128,7 @@ export function NotchTodoView({
               if (e.key === 'Escape') setAddingTask(false);
             }}
             placeholder={t('dynamic-island:notchHub.taskPlaceholder')}
-            className="min-w-0 flex-1 rounded-xl border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] text-white placeholder-white/40 outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-glass-border-strong bg-glass-subtle px-2.5 py-1 text-[11px] text-fg-primary placeholder:text-fg-placeholder outline-none"
           />
           <input
             value={draftTime}
@@ -136,7 +136,7 @@ export function NotchTodoView({
             onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             placeholder="18:00"
-            className="w-16 rounded-xl border border-white/15 bg-white/[0.08] px-2 py-1 text-center font-tabular text-[11px] text-white placeholder-white/40 outline-none"
+            className="w-16 rounded-xl border border-glass-border bg-glass-subtle px-2 py-1 text-center font-tabular text-[11px] text-fg-primary placeholder:text-fg-placeholder outline-none"
           />
           <button
             type="submit"
@@ -160,7 +160,7 @@ export function NotchTodoView({
               setAddingTask(true);
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="flex h-full w-full items-center justify-center rounded-xl text-[11.5px] text-white/50 transition hover:bg-white/[0.04] hover:text-white/80"
+            className="flex h-full w-full items-center justify-center rounded-xl text-[11.5px] text-fg-muted transition hover:bg-glass-subtle hover:text-fg-secondary"
           >
             <Plus className="mr-1.5 h-3.5 w-3.5" />
             {t('dynamic-island:notchHub.addTask')}
@@ -180,12 +180,12 @@ export function NotchTodoView({
                   toggleTodo(item.id);
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="group flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-1.5 py-1 transition hover:bg-white/[0.06]"
+                className="group flex cursor-pointer items-center justify-between gap-2.5 rounded-xl px-1.5 py-1 transition hover:bg-glass-subtle"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
-                      item.completed ? 'border-transparent shadow-sm' : 'border-white/35 bg-transparent'
+                      item.completed ? 'border-transparent shadow-sm' : 'border-glass-border-strong bg-transparent'
                     }`}
                     style={
                       item.completed
@@ -197,7 +197,7 @@ export function NotchTodoView({
                   </span>
                   <span
                     className={`truncate text-[12.5px] font-medium ${
-                      item.completed ? 'text-white/40 line-through' : 'text-white/95'
+                      item.completed ? 'text-fg-disabled line-through' : 'text-fg-primary'
                     }`}
                   >
                     {item.title}
@@ -222,7 +222,7 @@ export function NotchTodoView({
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                     aria-label="Delete task"
-                    className="rounded-full p-1 text-white/45 transition hover:bg-rose-500/20 hover:text-rose-300"
+                    className="rounded-full p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-danger"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>

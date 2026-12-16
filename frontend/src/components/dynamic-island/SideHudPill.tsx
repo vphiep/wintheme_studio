@@ -98,8 +98,12 @@ export function SideHudPill({
       onPointerDown={(e) => e.stopPropagation()}
       style={{
         ...glass.containerStyle,
+        ...glass.foregroundCssVars,
         ...themeOverride.style,
-        color: themeOverride.style?.color ?? (lightText ? '#0F172A' : '#FFFFFF'),
+        color:
+          themeOverride.style?.color ??
+          glass.foregroundTokens?.primary ??
+          (lightText ? '#0F172A' : '#FFFFFF'),
       }}
       className="pointer-events-auto relative flex h-9 w-[166px] shrink-0 items-center gap-2.5 overflow-hidden px-3"
       aria-label={label}
@@ -116,7 +120,7 @@ export function SideHudPill({
           onActivity?.();
           onIconClick?.();
         }}
-        className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full opacity-90 transition hover:bg-white/15 hover:opacity-100"
+        className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary"
         aria-label={label}
       >
         {icon}
@@ -139,7 +143,9 @@ export function SideHudPill({
         <div
           className="relative h-[5px] w-full rounded-full"
           style={{
-            backgroundColor: lightText ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.24)',
+            backgroundColor:
+              glass.foregroundTokens?.surfaceSubtle ??
+              (lightText ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.24)'),
           }}
         >
           <div

@@ -138,7 +138,7 @@ export function NotchHeaderBar({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('lighting:quickSettings.title')}
-            className="rounded-full p-1 text-white/65 opacity-0 transition group-hover:opacity-100 hover:bg-white/15 hover:text-white"
+            className="rounded-full p-1 text-fg-icon-muted opacity-0 transition group-hover:opacity-100 hover:bg-glass-hover hover:text-fg-interactive-hover"
             style={{ color: accentHex }}
           >
             <Sparkles className="h-3 w-3" />
@@ -154,7 +154,7 @@ export function NotchHeaderBar({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('dynamic-island:expanded.collapse')}
-            className="rounded-full p-1 text-white/65 opacity-0 transition group-hover:opacity-100 hover:bg-white/15 hover:text-white"
+            className="rounded-full p-1 text-fg-icon-muted opacity-0 transition group-hover:opacity-100 hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             <X className="h-3 w-3" />
           </button>
@@ -185,7 +185,7 @@ export function NotchPageDots({ activePage, onSelectPage }: NotchPageDotsProps) 
             }}
             onPointerDown={(e) => e.stopPropagation()}
             className={`h-1 rounded-full transition-all duration-200 ${
-              active ? 'w-4 bg-white' : 'w-1 bg-white/35 hover:bg-white/65'
+              active ? 'w-4 bg-fg-primary' : 'w-1 bg-fg-disabled hover:bg-fg-secondary'
             }`}
           />
         );

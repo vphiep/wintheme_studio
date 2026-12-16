@@ -234,8 +234,10 @@ export function DynamicIslandPlayer({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             title={t('media:sessions')}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-medium backdrop-blur-md transition ${
-              sessionMenuOpen ? 'bg-white/28 ring-1 ring-white/40' : 'bg-white/12 hover:bg-white/22'
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-medium text-fg-primary backdrop-blur-md transition ${
+              sessionMenuOpen
+                ? 'bg-glass-active ring-1 ring-glass-border-strong'
+                : 'bg-glass-subtle hover:bg-glass-hover'
             }`}
           >
             <Layers className="h-3 w-3" />
@@ -246,9 +248,10 @@ export function DynamicIslandPlayer({
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-50 max-h-[132px] w-52 space-y-1 overflow-y-auto rounded-2xl border border-white/20 bg-slate-950/92 p-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
+              data-foreground-scheme="light-content"
+              className="absolute right-0 top-8 z-50 max-h-[132px] w-52 space-y-1 overflow-y-auto rounded-2xl border border-glass-border-strong bg-[var(--app-bg,#0b101b)]/95 p-1.5 text-[11px] text-fg-primary shadow-2xl backdrop-blur-xl"
             >
-              <p className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider opacity-60">
+              <p className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
                 {t('media:sessions')}
               </p>
               <button
@@ -257,8 +260,8 @@ export function DynamicIslandPlayer({
                   onSelectSession?.(null);
                   setSessionMenuOpen(false);
                 }}
-                className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left transition ${
-                  !state.media.selected_session_id ? 'bg-white/18 font-semibold' : 'hover:bg-white/10'
+                className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left text-fg-primary transition ${
+                  !state.media.selected_session_id ? 'bg-glass-active font-semibold' : 'hover:bg-glass-hover'
                 }`}
               >
                 <span className="truncate">{t('media:allSessionsAuto')}</span>
@@ -274,12 +277,14 @@ export function DynamicIslandPlayer({
                       setSessionMenuOpen(false);
                     }}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition ${
-                      selected ? 'bg-white/20 font-semibold' : 'hover:bg-white/10 opacity-85'
+                      selected
+                        ? 'bg-glass-active font-semibold text-fg-primary'
+                        : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="truncate text-[11px]">{s.title}</p>
-                      <p className="truncate text-[9px] opacity-65">{s.source_app_name}</p>
+                      <p className="truncate text-[9px] text-fg-muted">{s.source_app_name}</p>
                     </div>
                     {s.is_playing && (
                       <span
@@ -308,8 +313,10 @@ export function DynamicIslandPlayer({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             title={t('media:overrideHint')}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-medium backdrop-blur-md transition ${
-              typeMenuOpen ? 'bg-white/28 ring-1 ring-white/40' : 'bg-white/12 hover:bg-white/22'
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-medium text-fg-primary backdrop-blur-md transition ${
+              typeMenuOpen
+                ? 'bg-glass-active ring-1 ring-glass-border-strong'
+                : 'bg-glass-subtle hover:bg-glass-hover'
             }`}
           >
             {contentType === 'music' ? (
@@ -317,7 +324,7 @@ export function DynamicIslandPlayer({
             ) : contentType === 'video' ? (
               <Film className="h-3 w-3" />
             ) : contentType === 'livestream' ? (
-              <Radio className="h-3 w-3 text-rose-300" />
+              <Radio className="h-3 w-3 text-rose-400" />
             ) : (
               <Disc3 className="h-3 w-3" />
             )}
@@ -328,7 +335,8 @@ export function DynamicIslandPlayer({
             <div
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute right-0 top-8 z-50 max-h-[144px] w-40 space-y-1 overflow-y-auto rounded-2xl border border-white/20 bg-slate-950/92 p-1.5 text-[11px] text-white shadow-2xl backdrop-blur-xl"
+              data-foreground-scheme="light-content"
+              className="absolute right-0 top-8 z-50 max-h-[144px] w-40 space-y-1 overflow-y-auto rounded-2xl border border-glass-border-strong bg-[var(--app-bg,#0b101b)]/95 p-1.5 text-[11px] text-fg-primary shadow-2xl backdrop-blur-xl"
             >
               <button
                 type="button"
@@ -337,7 +345,9 @@ export function DynamicIslandPlayer({
                   setTypeMenuOpen(false);
                 }}
                 className={`w-full rounded-xl px-2.5 py-1 text-left transition ${
-                  !classification.isManualOverride ? 'bg-white/20 font-semibold' : 'hover:bg-white/10'
+                  !classification.isManualOverride
+                    ? 'bg-glass-active font-semibold text-fg-primary'
+                    : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                 }`}
               >
                 {t('media:typeAuto')}
@@ -352,8 +362,8 @@ export function DynamicIslandPlayer({
                   }}
                   className={`w-full rounded-xl px-2.5 py-1 text-left transition ${
                     classification.isManualOverride && classification.type === kind
-                      ? 'bg-white/20 font-semibold'
-                      : 'hover:bg-white/10'
+                      ? 'bg-glass-active font-semibold text-fg-primary'
+                      : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                   }`}
                 >
                   {t(`media:types.${kind}`)}
@@ -389,7 +399,7 @@ export function DynamicIslandPlayer({
           aria-label={t('media:controls.nextView', {
             name: t(`media:views.${nextMusicViewMode(musicViewMode)}`),
           })}
-          className="rounded-full bg-white/12 p-1.5 backdrop-blur-md transition-colors hover:bg-white/22"
+          className="rounded-full bg-glass-subtle p-1.5 text-fg-icon backdrop-blur-md transition-colors hover:bg-glass-hover hover:text-fg-primary"
         >
           <LayoutTemplate className="h-3.5 w-3.5" />
         </motion.button>
@@ -412,8 +422,8 @@ export function DynamicIslandPlayer({
         aria-expanded={quickSettingsOpen}
         className={`relative rounded-full p-1.5 backdrop-blur-md transition-colors ${
           quickSettingsOpen
-            ? 'bg-white/28 ring-1 ring-white/40'
-            : 'bg-white/12 hover:bg-white/22'
+            ? 'bg-glass-active text-fg-primary ring-1 ring-glass-border-strong'
+            : 'bg-glass-subtle text-fg-icon hover:bg-glass-hover hover:text-fg-primary'
         }`}
       >
         <Sparkles
@@ -446,7 +456,7 @@ export function DynamicIslandPlayer({
           onPointerDown={(e) => e.stopPropagation()}
           title={t('media:controls.openHub')}
           aria-label={t('media:controls.openHub')}
-          className="rounded-full bg-white/12 p-1.5 backdrop-blur-md transition-colors hover:bg-white/22"
+          className="rounded-full bg-glass-subtle p-1.5 text-fg-icon backdrop-blur-md transition-colors hover:bg-glass-hover hover:text-fg-primary"
         >
           <LayoutGrid className="h-3.5 w-3.5" />
         </motion.button>
@@ -464,7 +474,7 @@ export function DynamicIslandPlayer({
         onPointerDown={(e) => e.stopPropagation()}
         title={t('media:controls.collapse')}
         aria-label={t('media:controls.collapse')}
-        className="rounded-full bg-white/12 p-1.5 backdrop-blur-md transition-colors hover:bg-white/22"
+        className="rounded-full bg-glass-subtle p-1.5 text-fg-icon backdrop-blur-md transition-colors hover:bg-glass-hover hover:text-fg-primary"
       >
         <ChevronUp className="h-3.5 w-3.5" />
       </motion.button>
@@ -577,7 +587,7 @@ export function DynamicIslandPlayer({
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.favorite')}
             title={t('media:controls.favorite')}
-            className="rounded-full p-1.5 opacity-80 transition hover:bg-white/15 hover:opacity-100"
+            className="rounded-full p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary"
           >
             <Heart className={`h-3.5 w-3.5 ${liked ? 'fill-rose-400 text-rose-400' : ''}`} />
           </button>
@@ -591,7 +601,7 @@ export function DynamicIslandPlayer({
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.previous')}
             title={t('media:controls.previous')}
-            className="rounded-full p-1.5 opacity-85 transition hover:bg-white/15 hover:opacity-100 disabled:opacity-30"
+            className="rounded-full p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary disabled:text-fg-disabled"
           >
             <SkipBack className="h-3.5 w-3.5 fill-current" />
           </button>
@@ -626,7 +636,7 @@ export function DynamicIslandPlayer({
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.next')}
             title={t('media:controls.next')}
-            className="rounded-full p-1.5 opacity-85 transition hover:bg-white/15 hover:opacity-100 disabled:opacity-30"
+            className="rounded-full p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary disabled:text-fg-disabled"
           >
             <SkipForward className="h-3.5 w-3.5 fill-current" />
           </button>
@@ -650,7 +660,7 @@ export function DynamicIslandPlayer({
               aria-label={t('media:controls.nextView', {
                 name: t(`media:views.${nextMusicViewMode(musicViewMode)}`),
               })}
-              className="rounded-full p-1.5 opacity-70 transition hover:bg-white/15 hover:opacity-100"
+              className="rounded-full p-1.5 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-primary"
             >
               <LayoutTemplate className="h-3.5 w-3.5" />
             </button>
@@ -664,7 +674,7 @@ export function DynamicIslandPlayer({
             onPointerDown={(e) => e.stopPropagation()}
             title={t('media:controls.collapse')}
             aria-label={t('media:controls.collapse')}
-            className="rounded-full p-1.5 opacity-60 transition hover:bg-white/15 hover:opacity-100"
+            className="rounded-full p-1.5 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-primary"
           >
             <ChevronUp className="h-3.5 w-3.5" />
           </button>
@@ -745,7 +755,7 @@ export function DynamicIslandPlayer({
               tintHex={activeColor}
               badgeSize="md"
             />
-            <div className="pointer-events-none absolute inset-0 rounded-[16px] ring-1 ring-inset ring-white/20" />
+            <div className="pointer-events-none absolute inset-0 rounded-[16px] ring-1 ring-inset ring-glass-border-strong" />
           </div>
 
           <div className="min-w-0 flex-1">
@@ -872,20 +882,20 @@ export function DynamicIslandPlayer({
         />
 
         {/* Slim top header strip: mini cover + single-line Track · Artist + Lyrics badge + controls */}
-        <div className="relative z-20 flex items-center justify-between gap-2.5 border-b border-white/10 pb-2">
+        <div className="relative z-20 flex items-center justify-between gap-2.5 border-b border-glass-border pb-2">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow ring-1 ring-white/20">
+            <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow ring-1 ring-glass-border-strong">
               {artworkNode('h-full w-full', 'h-4 w-4')}
             </div>
             <div className="min-w-0 flex-1">
-              <MarqueeText className="text-[12.5px] font-semibold leading-tight text-white">
+              <MarqueeText className="text-[12.5px] font-semibold leading-tight text-fg-primary">
                 {displayTitle}
-                <span className="font-normal opacity-65">{` · ${displayArtist}`}</span>
+                <span className="font-normal text-fg-secondary">{` · ${displayArtist}`}</span>
               </MarqueeText>
             </div>
             <span
-              className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9.5px] font-semibold ring-1 ring-white/20"
-              style={{ backgroundColor: `${activeColor}28`, color: '#FFFFFF' }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-glass-border-strong px-2 py-0.5 text-[9.5px] font-semibold text-fg-primary"
+              style={{ backgroundColor: `${activeColor}28` }}
             >
               <MessageSquareText className="h-2.5 w-2.5" style={{ color: activeColor }} />
               {t('media:lyrics.button')}
@@ -900,7 +910,7 @@ export function DynamicIslandPlayer({
         </div>
 
         {/* Compact footer: slim timeline + centered transport */}
-        <div className="relative z-10 space-y-1.5 border-t border-white/10 pt-2">
+        <div className="relative z-10 space-y-1.5 border-t border-glass-border pt-2">
           <MediaTimelineBar
             media={state.media}
             accentColor={activeColor}
@@ -946,7 +956,7 @@ export function DynamicIslandPlayer({
         <div className="relative z-20 flex items-center justify-between gap-2 pb-1.5">
           <div className="flex min-w-0 items-center gap-1.5">
             {vizActive && (
-              <div className="flex h-5 items-end gap-[2px] rounded-full bg-white/12 px-2 py-1">
+              <div className="flex h-5 items-end gap-[2px] rounded-full bg-glass-subtle px-2 py-1">
                 {[1, 4, 8, 12].map((bandIdx, idx) => (
                   <span
                     key={idx}
@@ -976,7 +986,7 @@ export function DynamicIslandPlayer({
               tintHex={activeColor}
               badgeSize="md"
             />
-            <div className="pointer-events-none absolute inset-0 rounded-[20px] ring-1 ring-inset ring-white/25" />
+            <div className="pointer-events-none absolute inset-0 rounded-[20px] ring-1 ring-inset ring-glass-border-strong" />
           </div>
         </div>
 
@@ -1073,18 +1083,18 @@ export function DynamicIslandPlayer({
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center justify-between border-t border-white/10 pt-2.5">
-          <div className="flex items-center gap-2 text-[11px] font-medium opacity-85">
+        <div className="relative z-10 flex items-center justify-between border-t border-glass-border pt-2.5">
+          <div className="flex items-center gap-2 text-[11px] font-medium text-fg-secondary">
             <span
               className={`h-2 w-2 rounded-full bg-rose-500 ${
                 state.media.is_playing ? 'animate-pulse' : 'opacity-40'
               }`}
             />
-            <span>
+            <span className="text-fg-primary">
               {state.media.is_playing ? t('media:playingStatus') : t('media:pausedStatus')}
             </span>
-            <span className="opacity-40">·</span>
-            <span className="opacity-70">{t('media:liveEdge')}</span>
+            <span className="text-fg-muted">·</span>
+            <span className="text-fg-muted">{t('media:liveEdge')}</span>
           </div>
 
           <motion.button
@@ -1097,7 +1107,7 @@ export function DynamicIslandPlayer({
             aria-label={
               state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')
             }
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-fg-primary text-[var(--glass-surface-contrast-fg,#0f172a)] shadow"
           >
             {state.media.is_playing ? (
               <Pause className="h-3.5 w-3.5 fill-current" />
@@ -1172,7 +1182,7 @@ export function DynamicIslandPlayer({
               onClick={() => handleSeekOffset(-10)}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('media:controls.seekBack10')}
-              className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-medium hover:bg-white/20"
+              className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2.5 py-1 text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
             >
               <RotateCcw className="h-3 w-3" />
               <span>10s</span>
@@ -1189,7 +1199,7 @@ export function DynamicIslandPlayer({
             aria-label={
               state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')
             }
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-slate-900 shadow"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-glass-active text-fg-primary shadow ring-1 ring-glass-border-strong transition hover:bg-glass-hover"
           >
             {state.media.is_playing ? (
               <Pause className="h-4 w-4 fill-current" />
@@ -1207,7 +1217,7 @@ export function DynamicIslandPlayer({
               onClick={() => handleSeekOffset(10)}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('media:controls.seekForward10')}
-              className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-medium hover:bg-white/20"
+              className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2.5 py-1 text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
             >
               <span>10s</span>
               <RotateCw className="h-3 w-3" />
@@ -1239,20 +1249,20 @@ export function DynamicIslandPlayer({
               badgeSize="md"
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center bg-white/10">
-              <Disc3 className="h-6 w-6 opacity-80" />
+            <div className="flex h-full w-full items-center justify-center bg-glass-subtle">
+              <Disc3 className="h-6 w-6 text-fg-icon" />
             </div>
           )}
-          <div className="pointer-events-none absolute inset-0 rounded-[16px] ring-1 ring-inset ring-white/20" />
+          <div className="pointer-events-none absolute inset-0 rounded-[16px] ring-1 ring-inset ring-glass-border" />
         </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
-              <MarqueeText style={TYPOGRAPHY_TOKENS['heading-medium']} className="font-semibold">
+              <MarqueeText style={TYPOGRAPHY_TOKENS['heading-medium']} className="font-semibold text-fg-primary">
                 {displayTitle}
               </MarqueeText>
-              <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-0.5 truncate opacity-75">
+              <p style={TYPOGRAPHY_TOKENS['body-small']} className="mt-0.5 truncate text-fg-secondary">
                 {state.media.has_session
                   ? state.media.artist && state.media.artist !== sourceAppLabel
                     ? `${state.media.artist} · ${sourceAppLabel}`
@@ -1277,7 +1287,7 @@ export function DynamicIslandPlayer({
       )}
 
       <div className="relative z-10 flex min-w-0 items-center justify-between gap-2 pt-1">
-        <span style={TYPOGRAPHY_TOKENS.caption} className="min-w-0 flex-1 truncate opacity-65">
+        <span style={TYPOGRAPHY_TOKENS.caption} className="min-w-0 flex-1 truncate text-fg-muted">
           {state.media.has_session ? sourceAppLabel : t('media:standby')}
         </span>
 
@@ -1292,7 +1302,7 @@ export function DynamicIslandPlayer({
                 style={canSkipPrev ? undefined : UNSUPPORTED_CONTROL}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.previous')}
-            className="rounded-full p-1.5 opacity-80 hover:bg-white/15 hover:opacity-100"
+            className="rounded-full p-1.5 text-fg-icon hover:bg-glass-hover hover:text-fg-primary disabled:text-fg-disabled"
           >
             <SkipBack className="h-3.5 w-3.5" />
           </motion.button>
@@ -1307,7 +1317,7 @@ export function DynamicIslandPlayer({
             aria-label={
               state.media.is_playing ? t('media:controls.pause') : t('media:controls.play')
             }
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-glass-active text-fg-primary shadow ring-1 ring-glass-border-strong hover:bg-glass-hover"
           >
             {state.media.is_playing ? (
               <Pause className="h-3.5 w-3.5 fill-current" />
@@ -1326,7 +1336,7 @@ export function DynamicIslandPlayer({
                 style={canSkipNext ? undefined : UNSUPPORTED_CONTROL}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.next')}
-            className="rounded-full p-1.5 opacity-80 hover:bg-white/15 hover:opacity-100"
+            className="rounded-full p-1.5 text-fg-icon hover:bg-glass-hover hover:text-fg-primary disabled:text-fg-disabled"
           >
             <SkipForward className="h-3.5 w-3.5" />
           </motion.button>

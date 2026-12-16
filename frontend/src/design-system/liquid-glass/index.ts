@@ -1,5 +1,6 @@
 export * from './LiquidGlassEngine';
 export * from './LiquidGlassOptics';
+export * from './foregroundContrast';
 export * from './LiquidGlassProvider';
 export * from './liquid-glass.tokens';
 export * from './glass-presets';

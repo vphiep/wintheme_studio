@@ -197,25 +197,23 @@ export function NotchAudioStudioView({
       <div className="flex items-center justify-center gap-2 pb-1">
         {micInUseSince !== null ? (
           <span
-            className="inline-flex items-center gap-1.5 font-tabular text-[19px] font-bold leading-none"
+            className="inline-flex items-center gap-1.5 font-tabular text-[19px] font-bold leading-none text-fg-primary"
             title={t('dynamic-island:utilities.micInUse')}
           >
-            <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+            <span className="h-2 w-2 animate-pulse rounded-full bg-fg-warning" />
             {formatTimerMs(Math.max(0, now - micInUseSince))}
           </span>
         ) : (
-          <span className="text-[12px] font-semibold opacity-70">{t('dynamic-island:utilities.micIdle')}</span>
+          <span className="text-[12px] font-semibold text-fg-secondary">{t('dynamic-island:utilities.micIdle')}</span>
         )}
         <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-            localMic
-              ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-300'
-              : 'border-rose-400/50 bg-rose-500/20 text-rose-300'
+          className={`inline-flex items-center gap-1 rounded-full border border-glass-border bg-glass-subtle px-2 py-0.5 text-[10px] font-semibold ${
+            localMic ? 'text-fg-success' : 'text-fg-danger'
           }`}
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              localMic ? 'bg-emerald-400' : 'bg-rose-400'
+              localMic ? 'bg-fg-success' : 'bg-fg-danger'
             }`}
           />
           {localMic ? t('dynamic-island:expanded.micOn') : t('dynamic-island:expanded.muted')}
@@ -237,32 +235,32 @@ export function NotchAudioStudioView({
           </button>
           <p
             className={`mt-1.5 text-[11px] font-semibold ${
-              localMic ? 'text-emerald-300' : 'text-rose-400'
+              localMic ? 'text-fg-success' : 'text-fg-danger'
             }`}
           >
             {localMic ? t('dynamic-island:expanded.micOn') : t('dynamic-island:expanded.muted')}
           </p>
-          <p className="text-[10px] opacity-70">{t('dynamic-island:utilities.clickToTalk')}</p>
+          <p className="text-[10px] text-fg-secondary">{t('dynamic-island:utilities.clickToTalk')}</p>
         </div>
 
         {/* Right: Device Check Panel OR Inline Camera Preview */}
         {cameraOpen ? (
-          <div className="relative flex h-[112px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-black/50">
+          <div className="relative flex h-[112px] flex-1 flex-col items-center justify-center overflow-hidden rounded-2xl border border-glass-border bg-glass-subtle">
             {cameraError ? (
               <div className="space-y-1.5 px-3 text-center text-[11px]">
-                <p className="opacity-75">{cameraError}</p>
+                <p className="text-fg-secondary">{cameraError}</p>
                 <div className="flex justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => void tauriClient.launchAppShortcut('microsoft.windows.camera:')}
-                    className="rounded-full bg-white/15 px-3 py-1 text-[10px] font-semibold hover:bg-white/25"
+                    className="rounded-full bg-glass-hover px-3 py-1 text-[10px] font-semibold text-fg-primary hover:bg-glass-active"
                   >
                     {t('dynamic-island:utilities.openCameraApp')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCameraOpen(false)}
-                    className="rounded-full bg-white/10 px-3 py-1 text-[10px] hover:bg-white/20"
+                    className="rounded-full bg-glass-subtle px-3 py-1 text-[10px] text-fg-interactive hover:bg-glass-hover"
                   >
                     {t('common:actions.close')}
                   </button>
@@ -290,7 +288,7 @@ export function NotchAudioStudioView({
         ) : (
           <div className="flex flex-1 flex-col gap-2 text-[11px]">
             {/* Speakers Check Row */}
-            <div className="relative flex items-center justify-between overflow-hidden rounded-xl bg-white/10 px-3 py-2 ring-1 ring-white/10">
+            <div className="relative flex items-center justify-between overflow-hidden rounded-xl border border-glass-border bg-glass-subtle px-3 py-2">
               {speakerProgress > 0 && (
                 <div
                   aria-hidden
@@ -299,22 +297,22 @@ export function NotchAudioStudioView({
                 />
               )}
               <div className="relative z-10 flex min-w-0 items-center gap-2">
-                <Headphones className="h-3.5 w-3.5 shrink-0 opacity-85" />
-                <span className="truncate font-medium" title={speakerName ?? undefined}>
+                <Headphones className="h-3.5 w-3.5 shrink-0 text-fg-icon" />
+                <span className="truncate font-medium text-fg-primary" title={speakerName ?? undefined}>
                   {speakerName ?? t('dynamic-island:utilities.noOutputDevice')}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={handleTestSpeakers}
-                className="relative z-10 rounded-lg bg-white/12 px-2.5 py-0.5 text-[10px] font-semibold hover:bg-white/22"
+                className="relative z-10 rounded-lg bg-glass-hover px-2.5 py-0.5 text-[10px] font-semibold text-fg-primary hover:bg-glass-active"
               >
                 {speakerTesting ? '…' : t('dynamic-island:utilities.test')}
               </button>
             </div>
 
             {/* Microphone Check Row */}
-            <div className="relative flex items-center justify-between overflow-hidden rounded-xl bg-white/10 px-3 py-2 ring-1 ring-white/10">
+            <div className="relative flex items-center justify-between overflow-hidden rounded-xl border border-glass-border bg-glass-subtle px-3 py-2">
               {micLevel > 0 && (
                 <div
                   aria-hidden
@@ -324,12 +322,12 @@ export function NotchAudioStudioView({
               )}
               <div className="relative z-10 flex min-w-0 items-center gap-2">
                 {localMic ? (
-                  <Volume2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  <Volume2 className="h-3.5 w-3.5 shrink-0 text-fg-success" />
                 ) : (
-                  <MicOff className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                  <MicOff className="h-3.5 w-3.5 shrink-0 text-fg-icon-muted" />
                 )}
                 <span
-                  className={`truncate font-medium ${micError ? 'text-rose-300' : ''}`}
+                  className={`truncate font-medium ${micError ? 'text-fg-danger' : 'text-fg-primary'}`}
                   title={micError ?? micName ?? undefined}
                 >
                   {micError ?? micName ?? t('dynamic-island:utilities.noInputDevice')}
@@ -338,7 +336,7 @@ export function NotchAudioStudioView({
               <button
                 type="button"
                 onClick={() => void handleTestMic()}
-                className="relative z-10 rounded-lg bg-white/12 px-2.5 py-0.5 text-[10px] font-semibold hover:bg-white/22"
+                className="relative z-10 rounded-lg bg-glass-hover px-2.5 py-0.5 text-[10px] font-semibold text-fg-primary hover:bg-glass-active"
               >
                 {micTesting ? t('common:actions.live') : t('dynamic-island:utilities.test')}
               </button>
@@ -351,7 +349,7 @@ export function NotchAudioStudioView({
                 onActivity();
                 setCameraOpen(true);
               }}
-              className="inline-flex w-fit items-center gap-2 rounded-xl bg-white/10 px-3 py-1.5 font-medium ring-1 ring-white/10 transition hover:bg-white/18"
+              className="inline-flex w-fit items-center gap-2 rounded-xl border border-glass-border bg-glass-subtle px-3 py-1.5 font-medium text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <Camera className="h-3.5 w-3.5" />
               <span>{t('dynamic-island:utilities.checkCamera')}</span>

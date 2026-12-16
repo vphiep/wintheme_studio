@@ -179,8 +179,8 @@ export function NotchUtilitiesView({
                 cx="50"
                 cy="50"
                 r="36"
-                fill="rgba(255,255,255,0.03)"
-                stroke="rgba(255,255,255,0.12)"
+                fill="var(--glass-surface-subtle)"
+                stroke="var(--glass-border-subtle)"
                 strokeWidth="10"
               />
               {/* Subtle clock ticks */}
@@ -197,7 +197,7 @@ export function NotchUtilitiesView({
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke="rgba(255,255,255,0.28)"
+                    stroke="var(--glass-border-strong)"
                     strokeWidth={i % 3 === 0 ? 1.6 : 0.9}
                   />
                 );
@@ -213,10 +213,10 @@ export function NotchUtilitiesView({
               <circle cx={pEnd.x} cy={pEnd.y} r="5.5" fill="#F59E0B" />
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-              <span className="font-tabular text-[13px] font-bold leading-none">
+              <span className="font-tabular text-[13px] font-bold leading-none text-fg-primary">
                 {sleepHours}:{String(sleepRemMins).padStart(2, '0')}
               </span>
-              <span className="mt-0.5 text-[8.5px] opacity-60">
+              <span className="mt-0.5 text-[8.5px] text-fg-secondary">
                 {t('dynamic-island:utilities.ofSleep')}
               </span>
             </div>
@@ -224,24 +224,24 @@ export function NotchUtilitiesView({
 
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] opacity-65">
+              <span className="text-[11px] text-fg-secondary">
                 {t('dynamic-island:utilities.wakeUpTomorrow')}
               </span>
               <button
                 type="button"
                 onClick={() => setSubMode('hub')}
-                className="inline-flex items-center gap-0.5 rounded-full bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+                className="inline-flex items-center gap-0.5 rounded-full bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
               >
                 <ChevronLeft className="h-3 w-3" />
                 {t('common:actions.back')}
               </button>
             </div>
-            <p className="font-tabular text-[32px] font-bold leading-none tracking-tight">
+            <p className="font-tabular text-[32px] font-bold leading-none tracking-tight text-fg-primary">
               {formatMinutesAsClock(utils.sleep.wakeMinutes)}
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-400">
-                <Moon className="h-3 w-3 text-indigo-400" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-fg-warning">
+                <Moon className="h-3 w-3 text-fg-info" />
                 {t('dynamic-island:utilities.sleepDuration', {
                   hours: sleepHours,
                   mins: sleepRemMins,
@@ -253,7 +253,7 @@ export function NotchUtilitiesView({
                   onClick={() =>
                     utils.setSleep((s) => ({ ...s, wakeMinutes: (s.wakeMinutes + 1425) % 1440 }))
                   }
-                  className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+                  className="rounded-full bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-interactive transition hover:bg-glass-hover"
                 >
                   -15m
                 </button>
@@ -262,7 +262,7 @@ export function NotchUtilitiesView({
                   onClick={() =>
                     utils.setSleep((s) => ({ ...s, wakeMinutes: (s.wakeMinutes + 15) % 1440 }))
                   }
-                  className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] hover:bg-white/20"
+                  className="rounded-full bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-interactive transition hover:bg-glass-hover"
                 >
                   +15m
                 </button>
@@ -300,13 +300,13 @@ export function NotchUtilitiesView({
               <TimerIcon className="h-6 w-6" />
             </button>
             <div>
-              <p className="text-[11px] opacity-65">
+              <p className="text-[11px] text-fg-secondary">
                 {t('dynamic-island:utilities.stopwatch')} ·{' '}
                 {utils.stopwatchRunning
                   ? t('dynamic-island:utilities.running')
                   : t('dynamic-island:utilities.paused')}
               </p>
-              <p className="font-tabular text-[32px] font-bold leading-none text-amber-400">
+              <p className="font-tabular text-[32px] font-bold leading-none text-fg-warning">
                 {formatStopwatchMs(utils.stopwatchMs)}
               </p>
             </div>
@@ -320,7 +320,7 @@ export function NotchUtilitiesView({
                 utils.resetStopwatch();
               }}
               aria-label={t('common:actions.reset')}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-white/14 transition hover:bg-white/24"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover"
             >
               <RotateCcw className="h-4 w-4" />
             </button>
@@ -365,17 +365,17 @@ export function NotchUtilitiesView({
         {/* Top Row: Large Clock + Date + Sleep Alarm Status | Battery */}
         <div className="flex items-start justify-between">
           <div>
-            <p className="font-tabular text-[28px] font-bold leading-none tracking-tight">
+            <p className="font-tabular text-[28px] font-bold leading-none tracking-tight text-fg-primary">
               {clockText}
             </p>
-            <p className="mt-1 text-[11px] capitalize opacity-75">{fullDateLabel}</p>
+            <p className="mt-1 text-[11px] capitalize text-fg-secondary">{fullDateLabel}</p>
             <button
               type="button"
               onClick={() => {
                 onActivity();
                 setSubMode('sleep');
               }}
-              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-400 hover:underline"
+              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-fg-warning hover:underline"
             >
               <AlarmClock className="h-3 w-3" />
               {formatMinutesAsClock(utils.sleep.wakeMinutes)} ·{' '}
@@ -386,14 +386,14 @@ export function NotchUtilitiesView({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 font-tabular text-[11px] font-semibold">
-            <BatteryCharging className="h-3.5 w-3.5 text-emerald-400" />
+          <div className="flex items-center gap-1.5 rounded-full border border-glass-border bg-glass-subtle px-2.5 py-1 font-tabular text-[11px] font-semibold text-fg-primary">
+            <BatteryCharging className="h-3.5 w-3.5 text-fg-success" />
             <span>{state.telemetry.battery_percent ?? 80}%</span>
           </div>
         </div>
 
         {/* Countdown Timer Row */}
-        <div className="flex items-center justify-between gap-2 rounded-full bg-white/10 p-1">
+        <div className="flex items-center justify-between gap-2 rounded-full border border-glass-border bg-glass-subtle p-1">
           <button
             type="button"
             onClick={() => {
@@ -401,12 +401,12 @@ export function NotchUtilitiesView({
               utils.stepTimerPreset(-1);
             }}
             aria-label="Decrease timer"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
 
-          <span className="font-tabular text-[13px] font-semibold">
+          <span className="font-tabular text-[13px] font-semibold text-fg-primary">
             {utils.timerRunning || utils.timerRemainingMs !== utils.timerPresetMin * 60_000
               ? formatTimerMs(utils.timerRemainingMs)
               : `${utils.timerPresetMin} min`}
@@ -421,7 +421,7 @@ export function NotchUtilitiesView({
                   utils.resetTimer();
                 }}
                 aria-label={t('common:actions.reset')}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover"
               >
                 <RotateCcw className="h-3 w-3" />
               </button>
@@ -433,7 +433,7 @@ export function NotchUtilitiesView({
                 utils.stepTimerPreset(1);
               }}
               aria-label="Increase timer"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -463,7 +463,7 @@ export function NotchUtilitiesView({
               onActivity();
               setSubMode('stopwatch');
             }}
-            className="flex items-center justify-center gap-2 rounded-full bg-white/10 py-2 transition hover:bg-white/18"
+            className="flex items-center justify-center gap-2 rounded-full border border-glass-border bg-glass-subtle py-2 text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             <TimerIcon className="h-3.5 w-3.5" />
             <span>{t('dynamic-island:utilities.stopwatch')}</span>
@@ -475,17 +475,17 @@ export function NotchUtilitiesView({
               onActivity();
               utils.setFlashlightOn((v) => !v);
             }}
-            className={`flex items-center justify-center gap-2 rounded-full py-2 transition ${
+            className={`flex items-center justify-center gap-2 rounded-full border py-2 transition ${
               utils.flashlightOn
-                ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/50'
-                : 'bg-white/10 hover:bg-white/18'
+                ? 'border-amber-400/50 bg-amber-400/20 text-fg-warning'
+                : 'border-glass-border bg-glass-subtle text-fg-interactive hover:bg-glass-hover hover:text-fg-interactive-hover'
             }`}
           >
             <Flashlight className="h-3.5 w-3.5" />
             <span>{t('dynamic-island:utilities.flashlight')}</span>
           </button>
 
-          <div className="flex items-stretch overflow-hidden rounded-full bg-white/10">
+          <div className="flex items-stretch overflow-hidden rounded-full border border-glass-border bg-glass-subtle text-fg-interactive">
             <button
               type="button"
               data-utilities-screenshot
@@ -493,7 +493,7 @@ export function NotchUtilitiesView({
               onClick={() => handleScreenshot('snip')}
               onPointerDown={(e) => e.stopPropagation()}
               title={t('dynamic-island:utilities.screenshotSnipHint')}
-              className="flex flex-1 items-center justify-center gap-1.5 py-2 pl-3 pr-2 transition hover:bg-white/18 disabled:opacity-55"
+              className="flex flex-1 items-center justify-center gap-1.5 py-2 pl-3 pr-2 transition hover:bg-glass-hover hover:text-fg-interactive-hover disabled:opacity-55"
             >
               <Crop className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{t('dynamic-island:utilities.screenshot')}</span>
@@ -506,7 +506,7 @@ export function NotchUtilitiesView({
               onPointerDown={(e) => e.stopPropagation()}
               title={t('dynamic-island:utilities.screenshotScreen')}
               aria-label={t('dynamic-island:utilities.screenshotScreen')}
-              className="flex items-center justify-center border-l border-white/12 px-2.5 py-2 transition hover:bg-white/18 disabled:opacity-55"
+              className="flex items-center justify-center border-l border-glass-border px-2.5 py-2 transition hover:bg-glass-hover hover:text-fg-interactive-hover disabled:opacity-55"
             >
               <Monitor className="h-3.5 w-3.5" />
             </button>
@@ -518,7 +518,7 @@ export function NotchUtilitiesView({
               onActivity();
               void tauriClient.launchAppShortcut('microsoft.windows.camera:');
             }}
-            className="flex items-center justify-center gap-2 rounded-full bg-white/10 py-2 transition hover:bg-white/18"
+            className="flex items-center justify-center gap-2 rounded-full border border-glass-border bg-glass-subtle py-2 text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             <Camera className="h-3.5 w-3.5" />
             <span>{t('dynamic-island:utilities.camera')}</span>
@@ -532,7 +532,7 @@ export function NotchUtilitiesView({
             onActivity();
             void tauriClient.lockWorkstation();
           }}
-          className="flex w-full items-center justify-center gap-2 rounded-full bg-white/10 py-2 text-[11px] font-semibold transition hover:bg-rose-500/25"
+          className="flex w-full items-center justify-center gap-2 rounded-full border border-glass-border bg-glass-subtle py-2 text-[11px] font-semibold text-fg-interactive transition hover:bg-glass-hover hover:text-fg-danger"
         >
           <Lock className="h-3.5 w-3.5" />
           <span>{t('dynamic-island:utilities.lock')}</span>
@@ -542,7 +542,7 @@ export function NotchUtilitiesView({
           <p
             data-utilities-screenshot-status
             className={`truncate text-center text-[10px] font-medium ${
-              screenshotFeedback.tone === 'error' ? 'text-rose-300' : 'text-emerald-300'
+              screenshotFeedback.tone === 'error' ? 'text-fg-danger' : 'text-fg-success'
             }`}
           >
             {screenshotFeedback.text}

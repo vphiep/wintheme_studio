@@ -11,13 +11,113 @@
   --border-subtle: #292929;
   --border-default: #363636;
 
-  --text-primary: #FFFFFF;
-  --text-secondary: #A1A1AA;
-  --text-muted: #666666;
+  /* Centralized Semantic Foreground & Contrast Tokens */
+  --foreground-primary: #F8FAFC;
+  --foreground-secondary: rgba(248, 250, 252, 0.74);
+  --foreground-tertiary: rgba(248, 250, 252, 0.56);
+
+  --foreground-interactive: rgba(248, 250, 252, 0.88);
+  --foreground-interactive-hover: #F8FAFC;
+  --foreground-interactive-active: #FFFFFF;
+
+  --foreground-muted: rgba(248, 250, 252, 0.54);
+  --foreground-placeholder: rgba(248, 250, 252, 0.46);
+  --foreground-disabled: rgba(248, 250, 252, 0.34);
+
+  --foreground-success: #34D399;
+  --foreground-warning: #FBBF24;
+  --foreground-danger: #FB7185;
+  --foreground-info: #38BDF8;
+
+  --foreground-icon: rgba(248, 250, 252, 0.90);
+  --foreground-icon-muted: rgba(248, 250, 252, 0.56);
+
+  --glass-foreground-primary: var(--foreground-primary);
+  --glass-foreground-secondary: var(--foreground-secondary);
+  --glass-foreground-tertiary: var(--foreground-tertiary);
+  --glass-foreground-muted: var(--foreground-muted);
+
+  --glass-surface-subtle: rgba(255, 255, 255, 0.08);
+  --glass-surface-hover: rgba(255, 255, 255, 0.14);
+  --glass-surface-active: rgba(255, 255, 255, 0.22);
+  --glass-border-subtle: rgba(255, 255, 255, 0.14);
+  --glass-border-strong: rgba(255, 255, 255, 0.28);
+  --glass-track-bg: rgba(255, 255, 255, 0.16);
+  --glass-scrim-bg: transparent;
+
+  /* Legacy Studio aliases backed by semantic tokens */
+  --text-primary: var(--foreground-primary);
+  --text-secondary: var(--foreground-secondary);
+  --text-tertiary: var(--foreground-tertiary);
+  --text-muted: var(--foreground-muted);
 
   --accent-neutral: #FFFFFF;
   --hover-bg: #292929;
   --active-bg: #333333;
+}
+
+[data-foreground-scheme="dark-content"] {
+  --foreground-primary: #0F172A;
+  --foreground-secondary: rgba(15, 23, 42, 0.78);
+  --foreground-tertiary: rgba(15, 23, 42, 0.62);
+  --foreground-interactive: rgba(15, 23, 42, 0.88);
+  --foreground-interactive-hover: #0F172A;
+  --foreground-interactive-active: #090D16;
+  --foreground-muted: rgba(15, 23, 42, 0.60);
+  --foreground-placeholder: rgba(15, 23, 42, 0.54);
+  --foreground-disabled: rgba(15, 23, 42, 0.38);
+  --foreground-success: #047857;
+  --foreground-warning: #B45309;
+  --foreground-danger: #BE123C;
+  --foreground-info: #0369A1;
+  --foreground-icon: rgba(15, 23, 42, 0.90);
+  --foreground-icon-muted: rgba(15, 23, 42, 0.60);
+  --glass-foreground-primary: var(--foreground-primary);
+  --glass-foreground-secondary: var(--foreground-secondary);
+  --glass-foreground-tertiary: var(--foreground-tertiary);
+  --glass-foreground-muted: var(--foreground-muted);
+  --glass-surface-subtle: rgba(15, 23, 42, 0.065);
+  --glass-surface-hover: rgba(15, 23, 42, 0.115);
+  --glass-surface-active: rgba(15, 23, 42, 0.16);
+  --glass-border-subtle: rgba(15, 23, 42, 0.14);
+  --glass-border-strong: rgba(15, 23, 42, 0.26);
+  --glass-track-bg: rgba(15, 23, 42, 0.14);
+  --text-primary: var(--foreground-primary);
+  --text-secondary: var(--foreground-secondary);
+  --text-tertiary: var(--foreground-tertiary);
+  --text-muted: var(--foreground-muted);
+}
+
+[data-foreground-scheme="light-content"] {
+  --foreground-primary: #F8FAFC;
+  --foreground-secondary: rgba(248, 250, 252, 0.74);
+  --foreground-tertiary: rgba(248, 250, 252, 0.56);
+  --foreground-interactive: rgba(248, 250, 252, 0.88);
+  --foreground-interactive-hover: #F8FAFC;
+  --foreground-interactive-active: #FFFFFF;
+  --foreground-muted: rgba(248, 250, 252, 0.54);
+  --foreground-placeholder: rgba(248, 250, 252, 0.48);
+  --foreground-disabled: rgba(248, 250, 252, 0.36);
+  --foreground-success: #34D399;
+  --foreground-warning: #FBBF24;
+  --foreground-danger: #FB7185;
+  --foreground-info: #38BDF8;
+  --foreground-icon: rgba(248, 250, 252, 0.90);
+  --foreground-icon-muted: rgba(248, 250, 252, 0.56);
+  --glass-foreground-primary: var(--foreground-primary);
+  --glass-foreground-secondary: var(--foreground-secondary);
+  --glass-foreground-tertiary: var(--foreground-tertiary);
+  --glass-foreground-muted: var(--foreground-muted);
+  --glass-surface-subtle: rgba(255, 255, 255, 0.08);
+  --glass-surface-hover: rgba(255, 255, 255, 0.145);
+  --glass-surface-active: rgba(255, 255, 255, 0.22);
+  --glass-border-subtle: rgba(255, 255, 255, 0.16);
+  --glass-border-strong: rgba(255, 255, 255, 0.30);
+  --glass-track-bg: rgba(255, 255, 255, 0.16);
+  --text-primary: var(--foreground-primary);
+  --text-secondary: var(--foreground-secondary);
+  --text-tertiary: var(--foreground-tertiary);
+  --text-muted: var(--foreground-muted);
 }
 
 @layer base {
@@ -127,7 +227,7 @@
 /* Unobtrusive translucent Liquid Glass horizontal scrollbar (Clipboard / strips). */
 .liquid-glass-scroll-x {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+  scrollbar-color: var(--glass-border-strong) transparent;
 }
 .liquid-glass-scroll-x::-webkit-scrollbar {
   height: 5px;
@@ -136,9 +236,9 @@
   background: transparent;
 }
 .liquid-glass-scroll-x::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--glass-border-subtle);
   border-radius: 9999px;
 }
 .liquid-glass-scroll-x:hover::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.38);
+  background: var(--glass-border-strong);
 }

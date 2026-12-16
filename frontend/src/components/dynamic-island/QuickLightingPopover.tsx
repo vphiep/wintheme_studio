@@ -374,8 +374,12 @@ export function QuickLightingPopover({
         >
           {/* Inner rounded surface isolates backdrop-filter & clip-path cleanly on all 4 corners */}
           <div
+            data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
+            data-glass-material={glass.appearanceInfo.material}
+            data-contrast-mode={glass.appearanceInfo.contrastMode}
             style={{
               ...surfacePaintStyles,
+              ...glass.foregroundCssVars,
               ...themeOverride.style,
               backdropFilter: themeOverride.style?.backdropFilter ?? innerBackdrop,
               WebkitBackdropFilter: themeOverride.style?.WebkitBackdropFilter ?? innerWebkitBackdrop,
@@ -403,10 +407,10 @@ export function QuickLightingPopover({
 
             <div className="relative z-10 space-y-2">
               {/* HEADER */}
-              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+              <div className="flex items-center justify-between gap-2 border-b border-glass-border pb-1.5">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-3.5 w-3.5" style={{ color: ambient.palette.primary }} />
-                  <span className="text-xs font-semibold">
+                  <span className="text-xs font-semibold text-fg-primary">
                     {t('common:desktop.controlCenter')}
                   </span>
                 </div>
@@ -421,9 +425,9 @@ export function QuickLightingPopover({
                         onSmartRecenter();
                       }}
                       title={t('dynamic-island:smart.recenterHint')}
-                      className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-400/20 px-2 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-400/30"
+                      className="inline-flex items-center gap-1 rounded-full border border-glass-border bg-glass-subtle px-2 py-0.5 text-[10px] font-semibold text-fg-info hover:bg-glass-hover"
                     >
-                      <LocateFixed className="h-2.5 w-2.5 text-sky-300" />
+                      <LocateFixed className="h-2.5 w-2.5 text-fg-info" />
                       {t('dynamic-island:smart.recenter')}
                     </button>
                   )}
@@ -435,7 +439,7 @@ export function QuickLightingPopover({
                         onClose();
                         onOpenIslandLightingStudio();
                       }}
-                      className="inline-flex items-center gap-1 rounded-full bg-white/12 px-2 py-0.5 text-[10px] font-medium hover:bg-white/22"
+                      className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2 py-0.5 text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
                     >
                       <Sparkles className="h-2.5 w-2.5" style={{ color: ambient.palette.primary }} />
                       {t('lighting:quickSettings.title')}
@@ -446,7 +450,7 @@ export function QuickLightingPopover({
                     type="button"
                     onClick={onClose}
                     aria-label={t('common:actions.close')}
-                    className="rounded-full bg-white/10 p-1 hover:bg-white/20"
+                    className="rounded-full bg-glass-subtle p-1 text-fg-icon hover:bg-glass-hover hover:text-fg-primary"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -457,7 +461,7 @@ export function QuickLightingPopover({
               <div
                 role="tablist"
                 aria-label={t('common:desktop.controlCenter')}
-                className="grid gap-1 rounded-xl border border-white/10 bg-black/25 p-0.5"
+                className="grid gap-1 rounded-xl border border-glass-border bg-glass-track p-0.5"
                 style={{ gridTemplateColumns: `repeat(${hasSystemTab ? 3 : 2}, minmax(0, 1fr))` }}
               >
                 {CONTROL_TABS.filter((item) => item.id !== 'system' || hasSystemTab).map(({ id, icon: Icon }) => {
@@ -469,15 +473,15 @@ export function QuickLightingPopover({
                       role="tab"
                       aria-selected={active}
                       onClick={() => selectTab(id)}
-                      className={`relative flex min-w-0 items-center justify-center gap-1 rounded-[10px] px-1.5 py-1 text-[10px] font-semibold transition-opacity ${
-                        active ? 'opacity-100' : 'opacity-60 hover:opacity-90'
+                      className={`relative flex min-w-0 items-center justify-center gap-1 rounded-[10px] px-1.5 py-1 text-[10px] font-semibold transition-colors ${
+                        active ? 'text-fg-primary' : 'text-fg-muted hover:text-fg-primary'
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="control-center-tab-pill"
                           transition={spring}
-                          className="absolute inset-0 rounded-[10px] bg-white/18 shadow-sm ring-1 ring-white/20"
+                          className="absolute inset-0 rounded-[10px] bg-glass-active shadow-sm ring-1 ring-glass-border-strong"
                         />
                       )}
                       <Icon
@@ -509,12 +513,12 @@ export function QuickLightingPopover({
                       onActivity?.();
                       void tauriClient.launchAppShortcut('ms-settings:network-wifi');
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-2 py-1.5 text-left text-[10px] font-medium hover:bg-white/14"
+                    className="flex items-center gap-1.5 rounded-xl border border-glass-border bg-glass-subtle px-2 py-1.5 text-left text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
                   >
                     <NetworkIcon
                       telemetry={telemetry}
                       className="h-3.5 w-3.5 shrink-0"
-                      onlineClassName="text-sky-300"
+                      onlineClassName="text-fg-info"
                     />
                     <span className="truncate">
                       {telemetry.network_label || t('common:desktop.wifi')}
@@ -527,9 +531,9 @@ export function QuickLightingPopover({
                       onActivity?.();
                       void tauriClient.launchAppShortcut('ms-settings:bluetooth');
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-2 py-1.5 text-left text-[10px] font-medium hover:bg-white/14"
+                    className="flex items-center gap-1.5 rounded-xl border border-glass-border bg-glass-subtle px-2 py-1.5 text-left text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
                   >
-                    <Bluetooth className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    <Bluetooth className="h-3.5 w-3.5 shrink-0 text-fg-info" />
                     <span className="truncate">{t('common:desktop.bluetooth')}</span>
                   </button>
 
@@ -539,12 +543,12 @@ export function QuickLightingPopover({
                       onActivity?.();
                       onToggleThemeMode?.();
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/8 px-2 py-1.5 text-left text-[10px] font-medium hover:bg-white/14"
+                    className="flex items-center gap-1.5 rounded-xl border border-glass-border bg-glass-subtle px-2 py-1.5 text-left text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
                   >
                     {darkMode ? (
                       <Moon className="h-3.5 w-3.5 shrink-0" style={{ color: ambient.palette.primary }} />
                     ) : (
-                      <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <Sun className="h-3.5 w-3.5 shrink-0 text-fg-warning" />
                     )}
                     <span className="truncate">
                       {darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode')}
@@ -564,14 +568,14 @@ export function QuickLightingPopover({
                     }}
                     className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[10px] font-medium transition ${
                       telemetry.mic_active
-                        ? 'border-amber-300/35 bg-amber-400/15 hover:bg-amber-400/22'
-                        : 'border-white/10 bg-white/8 hover:bg-white/14'
+                        ? 'border-amber-400/45 bg-amber-400/18 text-fg-warning hover:bg-amber-400/25'
+                        : 'border-glass-border bg-glass-subtle text-fg-primary hover:bg-glass-hover'
                     }`}
                   >
                     {telemetry.mic_active ? (
-                      <Mic className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <Mic className="h-3.5 w-3.5 shrink-0 text-fg-warning" />
                     ) : (
-                      <MicOff className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                      <MicOff className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
                     )}
                     <span className="truncate">
                       {telemetry.mic_active
@@ -591,13 +595,13 @@ export function QuickLightingPopover({
                     }}
                     className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[10px] font-medium transition ${
                       flashlightOn
-                        ? 'border-amber-200/45 bg-amber-300/20 text-amber-100 hover:bg-amber-300/28'
-                        : 'border-white/10 bg-white/8 hover:bg-white/14'
+                        ? 'border-amber-400/50 bg-amber-400/22 text-fg-warning hover:bg-amber-400/30'
+                        : 'border-glass-border bg-glass-subtle text-fg-primary hover:bg-glass-hover'
                     }`}
                   >
                     <Flashlight
                       className={`h-3.5 w-3.5 shrink-0 ${
-                        flashlightOn ? 'text-amber-200' : 'opacity-80'
+                        flashlightOn ? 'text-fg-warning' : 'text-fg-icon'
                       }`}
                     />
                     <span className="truncate">{t('dynamic-island:utilities.flashlight')}</span>
@@ -634,13 +638,13 @@ export function QuickLightingPopover({
                     title={screenshotNote?.text ?? t('dynamic-island:utilities.screenshot')}
                     className={`flex items-center gap-1.5 rounded-xl border px-2 py-1.5 text-left text-[10px] font-medium transition ${
                       screenshotNote?.tone === 'error'
-                        ? 'border-rose-400/40 bg-rose-500/15 text-rose-200'
+                        ? 'border-rose-400/45 bg-rose-500/18 text-fg-danger'
                         : screenshotNote?.tone === 'ok'
-                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-                        : 'border-white/10 bg-white/8 hover:bg-white/14'
+                        ? 'border-emerald-400/45 bg-emerald-500/18 text-fg-success'
+                        : 'border-glass-border bg-glass-subtle text-fg-primary hover:bg-glass-hover'
                     }`}
                   >
-                    <Crop className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    <Crop className="h-3.5 w-3.5 shrink-0 text-fg-info" />
                     <span className="truncate">
                       {screenshotNote ? screenshotNote.text : t('dynamic-island:utilities.screenshot')}
                     </span>
@@ -650,7 +654,7 @@ export function QuickLightingPopover({
 
               {/* SYSTEM VOLUME & BRIGHTNESS + SHARED LIQUID GLASS INTENSITY */}
               {(onSetVolume || onSetBrightness) && telemetry && (
-                <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/20 px-2.5 py-2">
+                <div className="space-y-1.5 rounded-xl border border-glass-border bg-glass-track px-2.5 py-2">
                   {onSetVolume && (
                     <div className="flex items-center gap-2">
                       <button
@@ -659,11 +663,11 @@ export function QuickLightingPopover({
                           onActivity?.();
                           onToggleMute?.();
                         }}
-                        className="shrink-0 opacity-85 hover:opacity-100"
+                        className="shrink-0 text-fg-icon transition hover:text-fg-primary"
                         aria-label={t('common:desktop.toggleMute')}
                       >
                         {telemetry.muted || telemetry.volume_percent === 0 ? (
-                          <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                          <VolumeX className="h-3.5 w-3.5 text-fg-danger" />
                         ) : (
                           <Volume2 className="h-3.5 w-3.5" style={{ color: ambient.palette.primary }} />
                         )}
@@ -677,10 +681,10 @@ export function QuickLightingPopover({
                           onActivity?.();
                           onSetVolume(Number(e.target.value));
                         }}
-                        className="h-1.5 flex-1 accent-sky-300"
+                        className="h-1.5 flex-1 accent-sky-400"
                         aria-label={t('media:volume')}
                       />
-                      <span className="w-8 text-right font-tabular text-[10px] opacity-80">
+                      <span className="w-8 text-right font-tabular text-[10px] text-fg-secondary">
                         {telemetry.muted ? 0 : telemetry.volume_percent}%
                       </span>
                     </div>
@@ -688,7 +692,7 @@ export function QuickLightingPopover({
 
                   {onSetBrightness && (
                     <div className="flex items-center gap-2">
-                      <Sun className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <Sun className="h-3.5 w-3.5 shrink-0 text-fg-warning" />
                       <input
                         type="range"
                         min={10}
@@ -698,18 +702,18 @@ export function QuickLightingPopover({
                           onActivity?.();
                           onSetBrightness(Number(e.target.value));
                         }}
-                        className="h-1.5 flex-1 accent-amber-300"
+                        className="h-1.5 flex-1 accent-amber-400"
                         aria-label={t('media:brightness')}
                       />
-                      <span className="w-8 text-right font-tabular text-[10px] opacity-80">
+                      <span className="w-8 text-right font-tabular text-[10px] text-fg-secondary">
                         {telemetry.brightness_percent ?? 80}%
                       </span>
                     </div>
                   )}
 
                   <div className="flex items-center gap-2">
-                    <Sparkles className="h-3 w-3 shrink-0 opacity-75" />
-                    <span className="shrink-0 text-[10px] opacity-75">
+                    <Sparkles className="h-3 w-3 shrink-0 text-fg-icon-muted" />
+                    <span className="shrink-0 text-[10px] text-fg-secondary">
                       {t('settings:liquidGlass.opacity')}
                     </span>
                     <input
@@ -722,9 +726,9 @@ export function QuickLightingPopover({
                         onActivity?.();
                         setGlassTheme({ materialIntensity: Number(e.target.value) });
                       }}
-                      className="h-1.5 flex-1 accent-cyan-300"
+                      className="h-1.5 flex-1 accent-cyan-400"
                     />
-                    <span className="w-8 text-right font-tabular text-[10px] opacity-80">
+                    <span className="w-8 text-right font-tabular text-[10px] text-fg-secondary">
                       {Math.round(glassTheme.materialIntensity * 100)}%
                     </span>
                   </div>
@@ -733,7 +737,7 @@ export function QuickLightingPopover({
 
               {/* INLINE MINI MEDIA CONTROLS */}
               {hasMediaRow && media && onMediaAction && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/8 px-2.5 py-1.5">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-glass-border bg-glass-subtle px-2.5 py-1.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <div className="relative h-6 w-6 shrink-0 overflow-hidden rounded-md">
                       <MediaArtworkThumb
@@ -744,8 +748,8 @@ export function QuickLightingPopover({
                       />
                     </div>
                     <div className="min-w-0">
-                      <MarqueeText className="text-[10px] font-semibold">{media.title}</MarqueeText>
-                      <p className="truncate text-[9px] opacity-65">
+                      <MarqueeText className="text-[10px] font-semibold text-fg-primary">{media.title}</MarqueeText>
+                      <p className="truncate text-[9px] text-fg-muted">
                         {media.artist || media.source_app_name}
                       </p>
                     </div>
@@ -757,7 +761,7 @@ export function QuickLightingPopover({
                         onActivity?.();
                         onMediaAction('previous');
                       }}
-                      className="rounded-full p-1 hover:bg-white/15"
+                      className="rounded-full p-1 text-fg-icon hover:bg-glass-hover hover:text-fg-primary"
                       aria-label={t('media:controls.previous')}
                     >
                       <SkipBack className="h-3 w-3" />
@@ -768,7 +772,7 @@ export function QuickLightingPopover({
                         onActivity?.();
                         onMediaAction('toggle');
                       }}
-                      className="rounded-full bg-white/20 p-1 hover:bg-white/30"
+                      className="rounded-full bg-glass-active p-1 text-fg-primary hover:bg-glass-hover"
                       aria-label={media.is_playing ? t('media:controls.pause') : t('media:controls.play')}
                     >
                       {media.is_playing ? (
@@ -783,7 +787,7 @@ export function QuickLightingPopover({
                         onActivity?.();
                         onMediaAction('next');
                       }}
-                      className="rounded-full p-1 hover:bg-white/15"
+                      className="rounded-full p-1 text-fg-icon hover:bg-glass-hover hover:text-fg-primary"
                       aria-label={t('media:controls.next')}
                     >
                       <SkipForward className="h-3 w-3" />
@@ -800,7 +804,7 @@ export function QuickLightingPopover({
               {/* AMBIENT TOGGLE HEADER */}
               <div>
                 <div className="mb-1 flex items-center justify-between pt-0.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
                   {t('lighting:ambientModeLabel')}
                 </span>
                 <button
@@ -812,11 +816,11 @@ export function QuickLightingPopover({
                     onActivity?.();
                     ambient.setEnabled(!aCfg.enabled);
                   }}
-                  className="flex h-4 w-8 items-center rounded-full border border-white/20 p-0.5 transition-colors"
+                  className="flex h-4 w-8 items-center rounded-full border border-glass-border-strong p-0.5 transition-colors"
                   style={{
                     backgroundColor: aCfg.enabled
                       ? ambient.palette.primary
-                      : 'rgba(255,255,255,0.12)',
+                      : 'var(--glass-track-bg)',
                   }}
                 >
                   <motion.span
@@ -840,8 +844,8 @@ export function QuickLightingPopover({
                         }}
                         className={`truncate rounded-xl border px-2 py-1 text-[10px] font-medium transition ${
                           active
-                            ? 'border-white/40 bg-white/20 shadow-sm'
-                            : 'border-white/10 bg-white/5 opacity-80 hover:bg-white/12 hover:opacity-100'
+                            ? 'border-glass-border-strong bg-glass-active text-fg-primary shadow-sm'
+                            : 'border-glass-border bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                         }`}
                       >
                         {t(`lighting:modes.${mode}.short`)}
@@ -853,10 +857,10 @@ export function QuickLightingPopover({
 
               {/* COLOR SOURCE */}
               <div>
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
                   {t('lighting:colorSource.title')}
                 </p>
-                <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-black/20 p-1">
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-glass-border bg-glass-track p-1">
                   {(
                     [
                       ['artwork', t('lighting:colorSource.artwork')],
@@ -870,8 +874,8 @@ export function QuickLightingPopover({
                       onClick={() => handleSelectColorSource(key)}
                       className={`truncate rounded-lg px-1.5 py-1 text-[10px] font-medium transition ${
                         colorSourceMode === key
-                          ? 'bg-white/20 shadow'
-                          : 'opacity-70 hover:opacity-100'
+                          ? 'bg-glass-active text-fg-primary shadow'
+                          : 'text-fg-muted hover:text-fg-primary'
                       }`}
                     >
                       {label}
@@ -917,7 +921,7 @@ export function QuickLightingPopover({
                 <>
               {/* 3D VISUALIZER MODE */}
               <div>
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
                   {t('lighting:presets.visualizerTitle')}
                 </p>
                 <div className="grid grid-cols-3 gap-1">
@@ -931,8 +935,8 @@ export function QuickLightingPopover({
                         onClick={() => handleSelectVisualizerMode(mode)}
                         className={`truncate rounded-xl border px-2 py-1 text-[10px] font-medium transition ${
                           active
-                            ? 'border-white/40 bg-white/20 shadow-sm'
-                            : 'border-white/10 bg-white/5 opacity-80 hover:bg-white/12 hover:opacity-100'
+                            ? 'border-glass-border-strong bg-glass-active text-fg-primary shadow-sm'
+                            : 'border-glass-border bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                         }`}
                       >
                         {t(`lighting:visualizerModes.${mode}`)}
@@ -960,7 +964,7 @@ export function QuickLightingPopover({
               />
 
               {/* VISUALIZER SENSITIVITY & FREQUENCY SLIDERS */}
-              <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/20 px-2.5 py-2">
+              <div className="space-y-1.5 rounded-xl border border-glass-border bg-glass-track px-2.5 py-2">
                 <GlassSlider
                   label={t('lighting:quickSettings.sensitivity')}
                   valueLabel={`${Math.round(effectiveAudioSensitivity * 100)}%`}

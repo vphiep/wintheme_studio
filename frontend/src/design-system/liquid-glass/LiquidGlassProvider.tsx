@@ -72,6 +72,19 @@ export function LiquidGlassProvider({
     [mergedTheme, setLiquidGlassTheme, resetLiquidGlassTheme]
   );
 
+  // Sync root theme attributes cleanly with merged LiquidGlassThemeConfig appearance
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const effective =
+      mergedTheme.appearance === 'adaptive'
+        ? mergedTheme.desktopLuminance > 0.54
+          ? 'light'
+          : 'dark'
+        : mergedTheme.appearance;
+    root.dataset.appearance = effective;
+  }, [mergedTheme.appearance, mergedTheme.desktopLuminance]);
+
   return createElement(LiquidGlassContext.Provider, { value }, children);
 }
 

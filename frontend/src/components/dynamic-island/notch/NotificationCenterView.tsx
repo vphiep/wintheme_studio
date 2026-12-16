@@ -114,16 +114,16 @@ export function NotificationCenterView({
 
   const toneClasses =
     statusInfo.tone === 'emerald'
-      ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+      ? 'border-glass-border bg-glass-subtle text-fg-success'
       : statusInfo.tone === 'amber'
-        ? 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+        ? 'border-glass-border bg-glass-subtle text-fg-warning'
         : statusInfo.tone === 'rose'
-          ? 'border-rose-400/35 bg-rose-500/15 text-rose-200'
-          : 'border-white/15 bg-white/10 text-white/75';
+          ? 'border-glass-border bg-glass-subtle text-fg-danger'
+          : 'border-glass-border bg-glass-subtle text-fg-secondary';
 
   return (
     <div
-      className={`flex h-full min-h-0 min-w-0 flex-col gap-2 ${
+      className={`flex h-full min-h-0 min-w-0 flex-col gap-2 text-fg-primary ${
         isCompact ? 'px-3 pb-2.5 pt-3 text-[11px]' : 'text-xs'
       }`}
       onClick={(e) => {
@@ -172,7 +172,9 @@ export function NotificationCenterView({
               setUnreadOnly((v) => !v);
             }}
             className={`rounded-lg px-2 py-1 text-[10px] font-medium transition ${
-              unreadOnly ? 'bg-white/22 text-white' : 'bg-white/8 text-white/70 hover:bg-white/15'
+              unreadOnly
+                ? 'bg-glass-active text-fg-primary'
+                : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-interactive-hover'
             }`}
           >
             {t('dynamic-island:notificationCenter.unreadOnly')}
@@ -185,7 +187,7 @@ export function NotificationCenterView({
                 void markAllRead();
               }}
               title={t('dynamic-island:notificationCenter.markAllRead')}
-              className="rounded-lg bg-white/8 p-1.5 text-white/75 transition hover:bg-white/15 hover:text-white"
+              className="rounded-lg bg-glass-subtle p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <CheckCheck className="h-3.5 w-3.5" />
             </button>
@@ -198,7 +200,7 @@ export function NotificationCenterView({
                 void clearAll();
               }}
               title={t('dynamic-island:notificationCenter.clearAll')}
-              className="rounded-lg bg-white/8 p-1.5 text-white/75 transition hover:bg-rose-500/25 hover:text-rose-200"
+              className="rounded-lg bg-glass-subtle p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-danger"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -208,11 +210,11 @@ export function NotificationCenterView({
 
       {/* Onboarding & Listener Permissions Bar */}
       {(!statusInfo.isConnected || !isCompact) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/12 bg-white/[0.05] px-2.5 py-2 text-[10.5px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-glass-border bg-glass-subtle px-2.5 py-2 text-[10.5px]">
           <div className="flex min-w-0 flex-1 items-start gap-2">
-            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-warning" />
             <div className="min-w-0">
-              <p className="font-medium text-white/90">
+              <p className="font-medium text-fg-primary">
                 {listener.state === 'package_identity_required'
                   ? t('dynamic-island:notificationCenter.onboardingPackageTitle')
                   : listener.state === 'permission_denied'
@@ -221,7 +223,7 @@ export function NotificationCenterView({
                       ? t('dynamic-island:notificationCenter.onboardingConnectedTitle')
                       : t('dynamic-island:notificationCenter.onboardingPromptTitle')}
               </p>
-              <p className="mt-0.5 text-[10px] text-white/60">
+              <p className="mt-0.5 text-[10px] text-fg-secondary">
                 {listener.lastError ||
                   (listener.state === 'listening' && listener.permissionGranted
                     ? t('dynamic-island:notificationCenter.onboardingConnectedDesc')
@@ -239,7 +241,7 @@ export function NotificationCenterView({
                   if (listener.permissionGranted) void startListener();
                   else void requestAccess();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-sky-500/25 px-2 py-1 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/35"
+                className="inline-flex items-center gap-1 rounded-lg border border-glass-border bg-glass-hover px-2 py-1 text-[10px] font-semibold text-fg-info hover:bg-glass-active"
               >
                 <Play className="h-3 w-3" />
                 <span>
@@ -256,7 +258,7 @@ export function NotificationCenterView({
                   onActivity?.();
                   void stopListener();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[10px] font-medium hover:bg-white/20"
+                className="inline-flex items-center gap-1 rounded-lg bg-glass-subtle px-2 py-1 text-[10px] font-medium text-fg-interactive hover:bg-glass-hover"
               >
                 <Square className="h-3 w-3" />
                 <span>{t('dynamic-island:notificationCenter.stopListener')}</span>
@@ -268,7 +270,7 @@ export function NotificationCenterView({
                 onActivity?.();
                 void tauriClient.launchAppShortcut('ms-settings:privacy-notifications');
               }}
-              className="rounded-lg bg-white/10 px-2 py-1 text-[10px] font-medium hover:bg-white/20"
+              className="rounded-lg bg-glass-subtle px-2 py-1 text-[10px] font-medium text-fg-interactive hover:bg-glass-hover"
             >
               {t('dynamic-island:notificationCenter.openWindowsPrivacy')}
             </button>
@@ -284,7 +286,7 @@ export function NotificationCenterView({
                 className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-medium transition ${
                   listener.preferences.privacyHidePreviews
                     ? ''
-                    : 'bg-white/10 text-white/75 hover:bg-white/20'
+                    : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-interactive-hover'
                 }`}
                 style={
                   listener.preferences.privacyHidePreviews
@@ -301,7 +303,7 @@ export function NotificationCenterView({
       )}
 
       {error && (
-        <p className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-[10.5px] text-rose-200">{error}</p>
+        <p className="rounded-lg bg-glass-subtle px-2.5 py-1 text-[10.5px] text-fg-danger">{error}</p>
       )}
 
       {/* Grouped Notifications List */}
@@ -319,8 +321,8 @@ export function NotificationCenterView({
               style={{ borderColor: activeTone.softBorder, backgroundColor: activeTone.softBg }}
             >
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[11px] font-semibold text-white">{q.title}</p>
-                <p className="truncate text-[10px] text-white/65">
+                <p className="truncate text-[11px] font-semibold text-fg-primary">{q.title}</p>
+                <p className="truncate text-[10px] text-fg-secondary">
                   {q.app_name || t('dynamic-island:notifications.reminderMeta')}
                   {q.body ? ` · ${q.body}` : ''}
                 </p>
@@ -334,7 +336,7 @@ export function NotificationCenterView({
                     onDismissQueued(q.id);
                   }}
                   title={t('dynamic-island:notifications.done')}
-                  className="shrink-0 rounded-md p-1 text-white/70 hover:bg-white/15 hover:text-white"
+                  className="shrink-0 rounded-md p-1 text-fg-icon-muted hover:bg-glass-hover hover:text-fg-interactive-hover"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -342,12 +344,12 @@ export function NotificationCenterView({
             </div>
           ))}
         {loading && notifications.length === 0 && queuedNotifications.length === 0 ? (
-          <p className="py-6 text-center text-[11px] opacity-60">
+          <p className="py-6 text-center text-[11px] text-fg-muted">
             {t('dynamic-island:weather.loading')}
           </p>
         ) : groups.length === 0 && queuedNotifications.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center opacity-70">
-            <BellOff className="h-5 w-5" />
+          <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center text-fg-muted">
+            <BellOff className="h-5 w-5 text-fg-icon-muted" />
             <p className="text-[11px]">{t('dynamic-island:notificationCenter.empty')}</p>
           </div>
         ) : (
@@ -356,7 +358,7 @@ export function NotificationCenterView({
             return (
               <div
                 key={group.groupKey}
-                className="rounded-xl border border-white/12 bg-white/[0.05] p-1.5"
+                className="rounded-xl border border-glass-border bg-glass-subtle p-1.5"
               >
                 {/* Group Header */}
                 <div className="flex items-center justify-between gap-2 px-1 py-0.5">
@@ -366,9 +368,9 @@ export function NotificationCenterView({
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
                   >
                     {collapsed ? (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-icon-muted" />
                     ) : (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-icon-muted" />
                     )}
                     <AppIcon
                       name={group.application.name}
@@ -377,10 +379,10 @@ export function NotificationCenterView({
                       className="rounded"
                       fallback={<Bell className="h-3.5 w-3.5" style={{ color: activeTone.hex }} />}
                     />
-                    <span className="truncate font-semibold text-white/95">
+                    <span className="truncate font-semibold text-fg-primary">
                       {group.application.name}
                     </span>
-                    <span className="rounded-full bg-white/12 px-1.5 py-0.2 font-tabular text-[9.5px] opacity-80">
+                    <span className="rounded-full bg-glass-subtle px-1.5 py-0.2 font-tabular text-[9.5px] text-fg-secondary">
                       {group.items.length}
                     </span>
                     {group.unreadCount > 0 && (
@@ -398,7 +400,7 @@ export function NotificationCenterView({
                       void clearGroup(group.groupKey);
                     }}
                     title={t('dynamic-island:notificationCenter.clearGroup')}
-                    className="rounded p-1 opacity-55 transition hover:bg-rose-500/25 hover:text-rose-200 hover:opacity-100"
+                    className="rounded p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-danger"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -423,10 +425,10 @@ export function NotificationCenterView({
                           }}
                           className={`flex items-start justify-between gap-2 rounded-lg border px-2 py-1.5 transition ${
                             isSelected
-                              ? 'border-white/30 bg-white/14'
+                              ? 'border-glass-border-strong bg-glass-active'
                               : isUnread
-                                ? 'bg-white/[0.07] hover:bg-white/12'
-                                : 'border-white/5 bg-white/[0.03] opacity-75 hover:bg-white/10'
+                                ? 'bg-glass-subtle hover:bg-glass-hover'
+                                : 'border-glass-border bg-transparent opacity-80 hover:bg-glass-subtle'
                           }`}
                           style={
                             !isSelected && isUnread ? { borderColor: activeTone.softBorder } : undefined
@@ -440,21 +442,21 @@ export function NotificationCenterView({
                                   style={{ backgroundColor: activeTone.hex }}
                                 />
                               )}
-                              <p className="truncate font-semibold text-white">
+                              <p className="truncate font-semibold text-fg-primary">
                                 {item.title ?? group.application.name}
                               </p>
                               {timeText && (
-                                <span className="shrink-0 font-tabular text-[9.5px] opacity-50">
+                                <span className="shrink-0 font-tabular text-[9.5px] text-fg-muted">
                                   {timeText}
                                 </span>
                               )}
                             </div>
                             {item.body ? (
-                              <p className="mt-0.5 line-clamp-2 text-[10.5px] text-white/70">
+                              <p className="mt-0.5 line-clamp-2 text-[10.5px] text-fg-secondary">
                                 {item.body}
                               </p>
                             ) : listener.preferences.privacyHidePreviews ? (
-                              <p className="mt-0.5 text-[10px] italic text-white/45">
+                              <p className="mt-0.5 text-[10px] italic text-fg-muted">
                                 {t('dynamic-island:notificationCenter.previewHidden')}
                               </p>
                             ) : null}
@@ -470,7 +472,7 @@ export function NotificationCenterView({
                                   void openApp(item.id);
                                 }}
                                 title={t('dynamic-island:apps.open')}
-                                className="rounded p-1 opacity-65 transition hover:bg-white/18 hover:opacity-100"
+                                className="rounded p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
                               >
                                 <ExternalLink className="h-3 w-3" />
                               </button>
@@ -484,7 +486,7 @@ export function NotificationCenterView({
                                 void dismiss(item.id, true);
                               }}
                               title={t('dynamic-island:notificationCenter.dismiss')}
-                              className="rounded p-1 opacity-65 transition hover:bg-rose-500/25 hover:text-rose-200 hover:opacity-100"
+                              className="rounded p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-danger"
                             >
                               <X className="h-3 w-3" />
                             </button>

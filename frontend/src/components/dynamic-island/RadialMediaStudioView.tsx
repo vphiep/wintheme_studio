@@ -145,7 +145,7 @@ export function RadialMediaStudioView({
       }}
     >
       {/* Top Navigation Bar + Utility Actions */}
-      <div className="relative z-20 flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+      <div className="relative z-20 flex items-center justify-between gap-2 border-b border-glass-border pb-1.5">
         <div className="w-16 shrink-0" aria-hidden />
 
         <div className="flex flex-1 items-center justify-around max-w-[440px]">
@@ -162,7 +162,7 @@ export function RadialMediaStudioView({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className={`relative flex flex-col items-center gap-0.5 px-2 py-0.5 transition ${
-                active ? 'text-white' : 'text-white/55 hover:text-white/90'
+                active ? 'text-fg-primary' : 'text-fg-muted hover:text-fg-primary'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -190,7 +190,7 @@ export function RadialMediaStudioView({
               onPointerDown={(e) => e.stopPropagation()}
               title={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
               aria-label={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
-              className="rounded-full bg-white/10 p-1.5 text-white/75 transition hover:bg-white/20 hover:text-white"
+              className="rounded-full bg-glass-subtle p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary"
             >
               <LayoutTemplate className="h-3 w-3" />
             </button>
@@ -207,8 +207,8 @@ export function RadialMediaStudioView({
             aria-label={t('media:controls.lightingQuickSettings')}
             className={`rounded-full p-1.5 transition ${
               quickSettingsOpen
-                ? 'bg-white/25 text-white'
-                : 'bg-white/10 text-white/75 hover:bg-white/20 hover:text-white'
+                ? 'bg-glass-active text-fg-primary'
+                : 'bg-glass-subtle text-fg-icon hover:bg-glass-hover hover:text-fg-primary'
             }`}
           >
             <Sparkles className="h-3 w-3" style={{ color: warmAccent }} />
@@ -221,7 +221,7 @@ export function RadialMediaStudioView({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('media:controls.collapse')}
-            className="rounded-full bg-white/10 p-1.5 text-white/75 transition hover:bg-white/20 hover:text-white"
+            className="rounded-full bg-glass-subtle p-1.5 text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary"
           >
             <ChevronUp className="h-3 w-3" />
           </button>
@@ -299,13 +299,13 @@ export function RadialMediaStudioView({
               </div>
             </div>
             <div className="min-w-0 flex-1">
-              <MarqueeText className="text-[14.5px] font-bold leading-snug text-white">
+              <MarqueeText className="text-[14.5px] font-bold leading-snug text-fg-primary">
                 {displayTitle}
               </MarqueeText>
-              <p className="mt-0.5 truncate text-[12px] font-medium text-white/85">
+              <p className="mt-0.5 truncate text-[12px] font-medium text-fg-secondary">
                 {displayArtist}
               </p>
-              <p className="truncate text-[11px] text-white/55">{displayAlbum}</p>
+              <p className="truncate text-[11px] text-fg-muted">{displayAlbum}</p>
             </div>
           </div>
 
@@ -337,10 +337,10 @@ export function RadialMediaStudioView({
         </div>
 
         {/* Right (60%): Synced Lyrics + Source App Session Pill */}
-        <div className="flex h-full min-h-0 min-w-0 flex-col justify-between overflow-hidden border-l border-white/10 pl-3">
+        <div className="flex h-full min-h-0 min-w-0 flex-col justify-between overflow-hidden border-l border-glass-border pl-3">
           <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-white">
-              <MessageSquareText className="h-3.5 w-3.5 opacity-80" />
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-fg-primary">
+              <MessageSquareText className="h-3.5 w-3.5 text-fg-icon" />
               {t('media:lyrics.button')}
             </span>
             {onToggleMusicViewMode && (
@@ -354,7 +354,7 @@ export function RadialMediaStudioView({
                 onPointerDown={(e) => e.stopPropagation()}
                 title={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
                 aria-label={t('media:controls.nextView', { name: t('media:views.vinyl_deck') })}
-                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/75 hover:bg-white/20 hover:text-white"
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-glass-subtle text-fg-icon hover:bg-glass-hover hover:text-fg-primary"
               >
                 <MoreVertical className="h-3 w-3" />
               </button>
@@ -376,7 +376,7 @@ export function RadialMediaStudioView({
                 }
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex w-full items-center justify-between gap-2 rounded-xl bg-black/25 px-2.5 py-1.5 text-[11px] font-medium text-white/90 ring-1 ring-white/10 transition hover:bg-black/35"
+              className="flex w-full items-center justify-between gap-2 rounded-xl bg-glass-track px-2.5 py-1.5 text-[11px] font-medium text-fg-primary ring-1 ring-glass-border transition hover:bg-glass-hover"
             >
               <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
                 <Music2 className="h-3 w-3 shrink-0" style={{ color: warmAccent }} />
@@ -388,7 +388,8 @@ export function RadialMediaStudioView({
             {sessionMenuOpen && sessions.length > 0 && onSelectSession && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute bottom-9 right-0 z-40 w-48 space-y-1 rounded-xl border border-white/15 bg-slate-950/95 p-1.5 text-[11px] shadow-2xl backdrop-blur-xl"
+                data-foreground-scheme="light-content"
+                className="absolute bottom-9 right-0 z-40 w-48 space-y-1 rounded-xl border border-glass-border-strong bg-[var(--app-bg,#0b101b)]/95 p-1.5 text-[11px] text-fg-primary shadow-2xl backdrop-blur-xl"
               >
                 <button
                   type="button"
@@ -396,7 +397,7 @@ export function RadialMediaStudioView({
                     onSelectSession(null);
                     setSessionMenuOpen(false);
                   }}
-                  className="block w-full rounded-lg px-2 py-1 text-left text-white/80 hover:bg-white/10"
+                  className="block w-full rounded-lg px-2 py-1 text-left text-fg-secondary hover:bg-glass-hover hover:text-fg-primary"
                 >
                   {t('media:allSessionsAuto')}
                 </button>
@@ -410,8 +411,8 @@ export function RadialMediaStudioView({
                     }}
                     className={`block w-full truncate rounded-lg px-2 py-1 text-left ${
                       sess.session_id === state.media.active_session_id
-                        ? 'bg-white/15 font-semibold text-white'
-                        : 'text-white/75 hover:bg-white/10'
+                        ? 'bg-glass-active font-semibold text-fg-primary'
+                        : 'text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                     }`}
                   >
                     {sess.source_app_name || sess.title}

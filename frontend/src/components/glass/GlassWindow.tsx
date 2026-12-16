@@ -51,9 +51,12 @@ export function GlassWindow({
       transition={spring}
       style={{
         ...resolved.containerStyle,
+        ...resolved.foregroundCssVars,
         willChange: 'transform, opacity',
         ...style,
       }}
+      data-foreground-scheme={resolved.appearanceInfo.foregroundScheme}
+      data-glass-material={resolved.appearanceInfo.material}
       className={`lg-surface relative overflow-hidden ${className}`}
     >
       {resolved.renderSpecularLayer && (

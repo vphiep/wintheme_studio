@@ -178,7 +178,7 @@ export function DynamicIslandExpanded({
               onActivity();
               onToggleMute();
             }}
-            className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-white/15"
+            className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-glass-hover"
           >
             {localVol === 0 || localMuted ? (
               <VolumeX className="h-4 w-4 text-rose-400" />
@@ -192,7 +192,7 @@ export function DynamicIslandExpanded({
               onActivity();
               onToggleMic();
             }}
-            className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 hover:bg-white/15"
+            className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 hover:bg-glass-hover"
           >
             {localMic ? (
               <Mic className="h-3.5 w-3.5 text-amber-300" />
@@ -207,7 +207,7 @@ export function DynamicIslandExpanded({
         <button
           onClick={() => onModeChange('compact')}
           aria-label={t('dynamic-island:expanded.collapse')}
-          className="rounded-full bg-white/15 p-1 hover:bg-white/25"
+          className="rounded-full bg-glass-subtle p-1 hover:bg-glass-hover"
         >
           <X className="h-3 w-3" />
         </button>
@@ -264,16 +264,16 @@ export function DynamicIslandExpanded({
               fallback={<Bell className="h-4.5 w-4.5" style={{ color: severityTone }} />}
             />
             {queueCount > 0 && (
-              <span className="absolute -right-1 -top-1 rounded-full bg-white/90 px-1 text-[9px] font-bold text-slate-900 shadow">
+              <span className="absolute -right-1 -top-1 rounded-full border border-glass-border-strong bg-glass-active px-1 text-[9px] font-bold text-fg-primary shadow-sm backdrop-blur-sm">
                 +{queueCount}
               </span>
             )}
           </div>
           <div className="min-w-0">
-            <p className="truncate text-[13px] font-semibold leading-snug text-white">
+            <p className="truncate text-[13px] font-semibold leading-snug text-fg-primary">
               {notif?.title ?? t('dynamic-island:notifications.defaultTitle')}
             </p>
-            <p className="mt-0.5 truncate text-[11px] text-white/60">
+            <p className="mt-0.5 truncate text-[11px] text-fg-secondary">
               {notif?.app_name ?? t('dynamic-island:notifications.reminderMeta')}
               {timeLabel ? ` · ${timeLabel}` : ''}
               {notif?.body ? ` · ${notif.body}` : ''}
@@ -286,7 +286,7 @@ export function DynamicIslandExpanded({
             type="button"
             onClick={handleSnooze10Min}
             onPointerDown={(e) => e.stopPropagation()}
-            className="whitespace-nowrap rounded-full bg-white/12 px-3 py-1.5 text-[11px] font-medium text-white/90 transition hover:bg-white/22"
+            className="whitespace-nowrap rounded-full bg-glass-subtle px-3 py-1.5 text-[11px] font-medium text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             {t('dynamic-island:notifications.snooze10')}
           </button>
@@ -528,8 +528,8 @@ export function DynamicIslandExpanded({
               aria-label={pinned ? t('dynamic-island:interaction.unpin') : t('dynamic-island:interaction.pin')}
               className={`ml-0.5 rounded-full p-1 transition ${
                 pinned
-                  ? 'bg-white/25 text-white opacity-100 ring-1 ring-white/30'
-                  : 'opacity-70 hover:bg-white/15 hover:opacity-100'
+                  ? 'bg-glass-active text-fg-primary ring-1 ring-glass-border-strong'
+                  : 'text-fg-icon-muted hover:bg-glass-hover hover:text-fg-interactive-hover'
               }`}
             >
               {pinned ? <PinOff className="h-3 w-3" /> : <Pin className="h-3 w-3" />}
@@ -541,9 +541,9 @@ export function DynamicIslandExpanded({
       {/* HUB MODULE CONTENT */}
       {hubTab === 'media' && (
         <div className="space-y-2.5 py-1">
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/8 p-2.5">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-glass-border bg-glass-subtle p-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl ring-1 ring-white/20">
+              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl ring-1 ring-glass-border">
                 {state.media.has_session ? (
                   <MediaArtworkThumb
                     media={state.media}
@@ -552,16 +552,16 @@ export function DynamicIslandExpanded({
                     badgeSize="sm"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-white/10">
-                    <Disc3 className="h-5 w-5 opacity-75" />
+                  <div className="flex h-full w-full items-center justify-center bg-glass-subtle">
+                    <Disc3 className="h-5 w-5 text-fg-icon-muted" />
                   </div>
                 )}
               </div>
               <div className="min-w-0">
-                <MarqueeText className="text-xs font-semibold">
+                <MarqueeText className="text-xs font-semibold text-fg-primary">
                   {state.media.has_session ? state.media.title : t('media:noActiveMedia')}
                 </MarqueeText>
-                <p className="truncate text-[10px] opacity-70">
+                <p className="truncate text-[10px] text-fg-secondary">
                   {state.media.has_session
                     ? [
                         state.media.artist,
@@ -586,8 +586,8 @@ export function DynamicIslandExpanded({
           </div>
 
           <div className="max-h-24 space-y-1 overflow-y-auto pr-0.5">
-            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-65">
-              <Layers className="h-3 w-3" />
+            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-fg-secondary">
+              <Layers className="h-3 w-3 text-fg-icon-muted" />
               {t('media:sessions')} ({sessions.length})
             </p>
             {sessions.length > 0 ? (
@@ -601,12 +601,12 @@ export function DynamicIslandExpanded({
                   }}
                   className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[11px] transition ${
                     state.media.active_session_id === s.session_id
-                      ? 'bg-white/20 font-medium'
-                      : 'bg-white/5 opacity-80 hover:bg-white/12'
+                      ? 'bg-glass-active font-medium text-fg-primary'
+                      : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                   }`}
                 >
                   <span className="truncate">
-                    {s.title} · <span className="opacity-65">{s.source_app_name}</span>
+                    {s.title} · <span className="text-fg-muted">{s.source_app_name}</span>
                   </span>
                   {s.is_playing && (
                     <span
@@ -617,7 +617,7 @@ export function DynamicIslandExpanded({
                 </button>
               ))
             ) : (
-              <p className="text-[11px] opacity-60">{t('media:noActiveMedia')}</p>
+              <p className="text-[11px] text-fg-muted">{t('media:noActiveMedia')}</p>
             )}
           </div>
         </div>
@@ -636,8 +636,8 @@ export function DynamicIslandExpanded({
                 }}
                 className={`rounded-xl border px-2.5 py-1.5 text-left text-[10px] font-medium transition ${
                   aCfg.preset === p
-                    ? 'border-white/40 bg-white/20'
-                    : 'border-white/10 bg-white/5 opacity-80 hover:bg-white/12'
+                    ? 'border-glass-border-strong bg-glass-active text-fg-primary'
+                    : 'border-glass-border bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                 }`}
               >
                 {t(`lighting:modes.${p}.short`)}

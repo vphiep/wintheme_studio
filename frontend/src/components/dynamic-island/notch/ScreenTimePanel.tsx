@@ -105,8 +105,8 @@ export function ScreenTimePanel({
               onPointerDown={(e) => e.stopPropagation()}
               className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition ${
                 range === 'today'
-                  ? 'bg-white/[0.15] text-white'
-                  : 'text-white/55 hover:text-white'
+                  ? 'bg-glass-active text-fg-primary'
+                  : 'text-fg-secondary hover:text-fg-interactive-hover'
               }`}
             >
               {t('dynamic-island:screenTime.today')}
@@ -121,8 +121,8 @@ export function ScreenTimePanel({
               onPointerDown={(e) => e.stopPropagation()}
               className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
                 range === 'week'
-                  ? 'bg-white/[0.15] text-white'
-                  : 'text-white/55 hover:text-white'
+                  ? 'bg-glass-active text-fg-primary'
+                  : 'text-fg-secondary hover:text-fg-interactive-hover'
               }`}
             >
               {t('dynamic-island:screenTime.sevenDays')}
@@ -138,17 +138,17 @@ export function ScreenTimePanel({
             onPointerDown={(e) => e.stopPropagation()}
             title={t('dynamic-island:screenTime.clear')}
             aria-label={t('dynamic-island:screenTime.clear')}
-            className="rounded-lg p-1.5 text-white/45 transition hover:bg-white/10 hover:text-rose-300"
+            className="rounded-lg p-1.5 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-danger"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
 
         <div className="my-1">
-          <p className="font-tabular text-[26px] font-bold leading-tight tracking-tight text-white">
+          <p className="font-tabular text-[26px] font-bold leading-tight tracking-tight text-fg-primary">
             {formatDurationCompact(totalSecs)}
           </p>
-          <p className="mt-0.5 truncate text-[11px] text-white/55">{subtitle}</p>
+          <p className="mt-0.5 truncate text-[11px] text-fg-secondary">{subtitle}</p>
         </div>
 
         {/* 7-day bar chart */}
@@ -187,7 +187,7 @@ export function ScreenTimePanel({
                       height: `${barH}px`,
                       backgroundColor:
                         fg === 0
-                          ? 'rgba(255,255,255,0.14)'
+                          ? 'var(--glass-track-bg)'
                           : isHighlighted
                             ? activeTone.hex
                             : hexWithAlpha(activeTone.hex, 0.42),
@@ -197,10 +197,10 @@ export function ScreenTimePanel({
                 <span
                   className={`text-[10px] font-semibold ${
                     isHighlighted && fg > 0
-                      ? 'text-white'
+                      ? 'text-fg-primary'
                       : day?.is_today
-                        ? 'text-white/90'
-                        : 'text-white/45'
+                        ? 'text-fg-secondary'
+                        : 'text-fg-muted'
                   }`}
                 >
                   {lbl}
@@ -215,7 +215,7 @@ export function ScreenTimePanel({
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {apps.length === 0 ? (
           <div className="flex h-full items-center justify-center text-center">
-            <p className="max-w-[210px] text-[11px] leading-relaxed text-white/45">
+            <p className="max-w-[210px] text-[11px] leading-relaxed text-fg-muted">
               {t('dynamic-island:screenTime.empty')}
             </p>
           </div>
@@ -232,22 +232,22 @@ export function ScreenTimePanel({
                       iconUri={app.icon_uri}
                       size={22}
                       className="rounded-md"
-                      fallback={<AppWindow className="h-4.5 w-4.5 text-white/50" />}
+                      fallback={<AppWindow className="h-4.5 w-4.5 text-fg-icon-muted" />}
                     />
                   </div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[11.5px] font-medium text-white/95">
+                      <span className="truncate text-[11.5px] font-medium text-fg-primary">
                         {app.name}
                       </span>
-                      <span className="shrink-0 font-tabular text-[11px] font-medium text-white/85">
+                      <span className="shrink-0 font-tabular text-[11px] font-medium text-fg-secondary">
                         {formatDurationCompact(app.foreground_secs)}
                       </span>
                     </div>
 
                     <div className="mt-1 flex items-center gap-2">
-                      <div className="h-[3.5px] flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                      <div className="h-[3.5px] flex-1 overflow-hidden rounded-full bg-glass-track">
                         <div
                           className="h-full rounded-full transition-all duration-300"
                           style={{
@@ -257,7 +257,7 @@ export function ScreenTimePanel({
                         />
                       </div>
                       {hasBg && (
-                        <span className="shrink-0 font-tabular text-[9.5px] text-white/45">
+                        <span className="shrink-0 font-tabular text-[9.5px] text-fg-muted">
                           +{formatDurationCompact(app.background_secs)}{' '}
                           {t('dynamic-island:screenTime.background')}
                         </span>

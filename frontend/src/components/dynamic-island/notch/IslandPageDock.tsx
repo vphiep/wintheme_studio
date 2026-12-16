@@ -1,5 +1,6 @@
 import { Palette, ChevronsUp } from 'lucide-react';
 import { useI18n } from '../../../localization';
+import { useResolvedGlassMaterial } from '../../../design-system/liquid-glass';
 import type { GlassMaterialVariant, IslandPageDockSettings, IslandThemeId } from '../../../types/liquidGlass';
 import { NOTCH_HUB_PAGES, type NotchHubPage } from './NotchChrome';
 import { NAV_ITEMS } from './NotchIconNavBar';
@@ -74,6 +75,7 @@ export function IslandPageDock({
   onToggleQuickSettings,
   onCollapse,
   onActivity,
+  variant = 'regular',
   themeId,
   tone = 'dark',
   quickActiveColor,
@@ -81,6 +83,12 @@ export function IslandPageDock({
 }: IslandPageDockProps) {
   const { t } = useI18n();
   const normalized = normalizePageDock(settings);
+  const theme = resolveAccessoryThemeOverrides(themeId);
+  const previewGlass = useResolvedGlassMaterial({
+    preset: variant,
+    appearance: theme?.toneOverride ?? tone,
+    borderRadius: 16,
+  });
   if (!normalized.enabled) return null;
 
   const byId = new Map(NAV_ITEMS.map((item) => [item.id, item]));
@@ -92,13 +100,11 @@ export function IslandPageDock({
     items.length > 0 || normalized.show_quick_settings || normalized.show_collapse;
   if (!hasAnyItem) return null;
 
-  const theme = resolveAccessoryThemeOverrides(themeId);
-  const isLight = theme?.toneOverride === 'light' || (!theme?.toneOverride && tone === 'light');
-  const defaultActiveColor = isLight ? '#0F172A' : '#FFFFFF';
+  // Inherit semantic foreground tokens from enclosing DynamicIslandGlass (when `placement === 'top'`),
+  // or bind resolved preview glass tokens when rendered standalone in Studio preview.
+  const defaultActiveColor = 'var(--foreground-primary)';
   const customActiveColor = quickActiveColor ? getQuickActiveTone(quickActiveColor).hex : defaultActiveColor;
-  const inactiveColor = isLight ? 'rgba(15,23,42,0.45)' : 'rgba(255,255,255,0.46)';
-  const hoverBg = isLight ? 'hover:bg-black/8' : 'hover:bg-white/10';
-  const dividerColor = isLight ? 'bg-black/15' : 'bg-white/14';
+  const inactiveColor = 'var(--foreground-icon-muted)';
 
   const row = (
     <div
@@ -109,9 +115,10 @@ export function IslandPageDock({
         onActivity?.();
       }}
       onPointerDown={(e) => e.stopPropagation()}
+      style={placement === 'preview' ? (previewGlass.foregroundCssVars as React.CSSProperties) : undefined}
       className={
         placement === 'preview'
-          ? 'flex w-full max-w-full items-center justify-center rounded-2xl border border-white/15 bg-white/[0.06] px-3 py-1.5 backdrop-blur-md'
+          ? 'flex w-full max-w-full items-center justify-center rounded-2xl border border-glass-border bg-glass-subtle px-3 py-1.5 backdrop-blur-md'
           : 'flex h-[36px] w-full shrink-0 items-center justify-center px-3 pt-2 pb-1'
       }
     >
@@ -134,7 +141,7 @@ export function IslandPageDock({
                 onSelectPage(id);
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${hoverBg}`}
+              className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-glass-hover"
               style={{ color: active ? itemActiveColor : inactiveColor }}
             >
               <Icon
@@ -155,7 +162,7 @@ export function IslandPageDock({
         })}
 
         {(normalized.show_quick_settings || normalized.show_collapse) && items.length > 0 && (
-          <div className={`mx-1 h-3.5 w-[1px] shrink-0 ${dividerColor}`} />
+          <div className="mx-1 h-3.5 w-[1px] shrink-0 bg-glass-border" />
         )}
 
         {normalized.show_quick_settings && (
@@ -169,7 +176,7 @@ export function IslandPageDock({
               onToggleQuickSettings();
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${hoverBg}`}
+            className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-glass-hover hover:text-fg-interactive-hover"
             style={{ color: inactiveColor }}
           >
             <Palette className="h-[14.5px] w-[14.5px]" strokeWidth={1.6} />
@@ -187,7 +194,7 @@ export function IslandPageDock({
               onCollapse();
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${hoverBg}`}
+            className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-glass-hover hover:text-fg-interactive-hover"
             style={{ color: inactiveColor }}
           >
             <ChevronsUp className="h-[15px] w-[15px]" strokeWidth={1.6} />

@@ -75,16 +75,16 @@ export function IslandLightingStudioView({
       <div className="relative z-10 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div
-            className="flex h-7 w-7 items-center justify-center rounded-full bg-white/15"
+            className="flex h-7 w-7 items-center justify-center rounded-full bg-glass-subtle"
             style={{ boxShadow: `0 0 12px ${ambient.palette.primary}66` }}
           >
             <Sparkles className="h-3.5 w-3.5" style={{ color: ambient.palette.primary }} />
           </div>
           <div>
-            <p style={TYPOGRAPHY_TOKENS['body-medium']} className="font-semibold leading-tight">
+            <p style={TYPOGRAPHY_TOKENS['body-medium']} className="font-semibold leading-tight text-fg-primary">
               {t('lighting:presets.title')}
             </p>
-            <div className="flex items-center gap-2 text-[10px] font-tabular opacity-75">
+            <div className="flex items-center gap-2 text-[10px] font-tabular text-fg-muted">
               <span>L {Math.round(bass * 100)}%</span>
               <span>M {Math.round(mid * 100)}%</span>
               <span>H {Math.round(treble * 100)}%</span>
@@ -102,8 +102,8 @@ export function IslandLightingStudioView({
             }}
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-medium transition ${
               lighting.audio_reactivity_enabled
-                ? 'bg-white/22 text-white ring-1 ring-white/35'
-                : 'bg-white/10 opacity-75 hover:bg-white/15'
+                ? 'bg-glass-active text-fg-primary ring-1 ring-glass-border-strong'
+                : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
             }`}
           >
             <Waves className="h-3 w-3" />
@@ -117,7 +117,7 @@ export function IslandLightingStudioView({
               onClose();
             }}
             aria-label={t('common:actions.close')}
-            className="rounded-full bg-white/12 p-1.5 hover:bg-white/22"
+            className="rounded-full bg-glass-subtle p-1.5 text-fg-icon hover:bg-glass-hover hover:text-fg-primary"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -127,7 +127,7 @@ export function IslandLightingStudioView({
       {/* Live 3D Visualizer Stage Presets */}
       <div className="relative z-10 space-y-2.5 py-1">
         <div>
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-fg-muted">
             {t('lighting:presets.visualizerTitle')}
           </p>
           <div className="grid grid-cols-6 gap-1">
@@ -143,8 +143,8 @@ export function IslandLightingStudioView({
                   }}
                   className={`truncate rounded-xl border px-1.5 py-1 text-[10px] font-medium capitalize transition ${
                     active
-                      ? 'border-white/50 bg-white/24 text-white shadow'
-                      : 'border-white/10 bg-black/25 opacity-80 hover:bg-white/12'
+                      ? 'border-glass-border-strong bg-glass-active text-fg-primary shadow'
+                      : 'border-glass-border bg-glass-track text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                   }`}
                 >
                   {m}
@@ -167,8 +167,8 @@ export function IslandLightingStudioView({
                 }}
                 className={`truncate rounded-xl border px-2 py-1 text-[10px] font-medium transition ${
                   active
-                    ? 'border-white/45 bg-white/22 shadow'
-                    : 'border-white/10 bg-black/20 opacity-80 hover:bg-white/12'
+                    ? 'border-glass-border-strong bg-glass-active text-fg-primary shadow'
+                    : 'border-glass-border bg-glass-track text-fg-secondary hover:bg-glass-hover hover:text-fg-primary'
                 }`}
               >
                 {t(`lighting:modes.${preset}.short`)}

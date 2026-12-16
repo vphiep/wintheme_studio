@@ -51,7 +51,7 @@ function SubViewHeader({
 }) {
   const { t } = useI18n();
   return (
-    <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] pb-1.5">
+    <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2 border-b border-glass-border pb-1.5">
       <div className="flex min-w-0 items-center gap-1.5">
         <button
           type="button"
@@ -62,11 +62,11 @@ function SubViewHeader({
           }}
           onPointerDown={(e) => e.stopPropagation()}
           aria-label={t('dynamic-island:quickControls.back')}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/85 transition hover:bg-white/20"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover hover:text-fg-interactive-hover"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
         </button>
-        <span className="truncate text-[12.5px] font-semibold text-white">{title}</span>
+        <span className="truncate text-[12.5px] font-semibold text-fg-primary">{title}</span>
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
@@ -80,7 +80,7 @@ function SubViewHeader({
               onRefresh();
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/80 transition hover:bg-white/20"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             aria-label="Refresh"
           >
             <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
@@ -97,7 +97,7 @@ function SubViewHeader({
             onPointerDown={(e) => e.stopPropagation()}
             title={t('dynamic-island:quickControls.openWindowsSettings')}
             aria-label={t('dynamic-island:quickControls.openWindowsSettings')}
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/70 transition hover:bg-white/20 hover:text-white"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-glass-subtle text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             <ExternalLink className="h-3 w-3" />
           </button>
@@ -108,10 +108,10 @@ function SubViewHeader({
 }
 
 function WifiSignalIcon({ signal }: { signal: number }) {
-  if (signal >= 70) return <Wifi className="h-3.5 w-3.5 text-sky-300" />;
-  if (signal >= 45) return <WifiHigh className="h-3.5 w-3.5 text-white/85" />;
-  if (signal >= 20) return <WifiLow className="h-3.5 w-3.5 text-white/70" />;
-  return <WifiZero className="h-3.5 w-3.5 text-white/50" />;
+  if (signal >= 70) return <Wifi className="h-3.5 w-3.5 text-fg-info" />;
+  if (signal >= 45) return <WifiHigh className="h-3.5 w-3.5 text-fg-icon" />;
+  if (signal >= 20) return <WifiLow className="h-3.5 w-3.5 text-fg-secondary" />;
+  return <WifiZero className="h-3.5 w-3.5 text-fg-icon-muted" />;
 }
 
 export function WifiSubView({
@@ -210,7 +210,7 @@ export function WifiSubView({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-              radioState !== false ? '' : 'bg-white/12 text-white/70 hover:bg-white/20'
+              radioState !== false ? '' : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-interactive-hover'
             }`}
             style={
               radioState !== false
@@ -224,7 +224,7 @@ export function WifiSubView({
       />
 
       {errorMsg && (
-        <div className="mb-1 truncate rounded-lg bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-200">
+        <div className="mb-1 truncate rounded-lg bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-danger">
           {errorMsg}
         </div>
       )}
@@ -234,8 +234,8 @@ export function WifiSubView({
         onWheel={(e) => e.stopPropagation()}
       >
         {radioState === false || (!loading && networks.length === 0) ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center text-[11px] text-white/60">
-            <WifiOff className="h-5 w-5 text-white/40" />
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center text-[11px] text-fg-muted">
+            <WifiOff className="h-5 w-5 text-fg-icon-muted" />
             <span>{t('dynamic-island:quickControls.noWifiFound')}</span>
           </div>
         ) : (
@@ -248,7 +248,7 @@ export function WifiSubView({
                 className={`rounded-xl border px-2.5 py-1.5 transition ${
                   net.connected
                     ? ''
-                    : 'border-white/[0.06] bg-white/[0.06] hover:bg-white/[0.1]'
+                    : 'border-glass-border bg-glass-subtle hover:bg-glass-hover'
                 }`}
                 style={
                   net.connected
@@ -264,12 +264,12 @@ export function WifiSubView({
                     <WifiSignalIcon signal={net.signal_percent} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[11.5px] font-medium text-white">
+                        <span className="truncate text-[11.5px] font-medium text-fg-primary">
                           {net.ssid}
                         </span>
-                        {net.secured && <Lock className="h-2.5 w-2.5 shrink-0 text-white/45" />}
+                        {net.secured && <Lock className="h-2.5 w-2.5 shrink-0 text-fg-icon-muted" />}
                       </div>
-                      <span className="text-[9.5px] text-white/50">
+                      <span className="text-[9.5px] text-fg-secondary">
                         {net.connected
                           ? t('dynamic-island:quickControls.connected')
                           : net.has_profile
@@ -284,7 +284,7 @@ export function WifiSubView({
                       type="button"
                       onClick={() => void handleDisconnect()}
                       onPointerDown={(e) => e.stopPropagation()}
-                      className="shrink-0 rounded-full bg-white/12 px-2.5 py-1 text-[10px] font-medium text-white/85 transition hover:bg-rose-400/25 hover:text-rose-100"
+                      className="shrink-0 rounded-full bg-glass-subtle px-2.5 py-1 text-[10px] font-medium text-fg-interactive transition hover:bg-glass-hover hover:text-fg-danger"
                     >
                       {t('dynamic-island:quickControls.disconnect')}
                     </button>
@@ -321,7 +321,7 @@ export function WifiSubView({
                       }}
                       placeholder={t('dynamic-island:quickControls.passwordPlaceholder')}
                       autoFocus
-                      className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/35 px-2 py-1 text-[11px] text-white outline-none placeholder:text-white/40"
+                      className="min-w-0 flex-1 rounded-lg border border-glass-border-strong bg-glass-subtle px-2 py-1 text-[11px] text-fg-primary outline-none placeholder:text-fg-placeholder"
                     />
                     <button
                       type="submit"
@@ -343,7 +343,7 @@ export function WifiSubView({
 }
 
 function BluetoothCategoryIcon({ category, connected }: { category: string; connected: boolean }) {
-  const cls = `h-3.5 w-3.5 ${connected ? 'text-sky-300' : 'text-white/75'}`;
+  const cls = `h-3.5 w-3.5 ${connected ? 'text-fg-info' : 'text-fg-icon'}`;
   if (category === 'audio') return <Headphones className={cls} />;
   if (category === 'peripheral') return <Keyboard className={cls} />;
   if (category === 'phone') return <Smartphone className={cls} />;
@@ -421,7 +421,7 @@ export function BluetoothSubView({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold transition ${
-              radioState !== false ? '' : 'bg-white/12 text-white/70 hover:bg-white/20'
+              radioState !== false ? '' : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-interactive-hover'
             }`}
             style={
               radioState !== false
@@ -435,20 +435,20 @@ export function BluetoothSubView({
       />
 
       {errorMsg && (
-        <div className="mb-1 truncate rounded-lg bg-rose-500/20 px-2 py-0.5 text-[10px] text-rose-200">
+        <div className="mb-1 truncate rounded-lg bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-danger">
           {errorMsg}
         </div>
       )}
 
       <div className="flex-1 space-y-1 overflow-y-auto pr-1" onWheel={(e) => e.stopPropagation()}>
         {!loading && devices.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-[11px] text-white/60">
-            <Bluetooth className="h-5 w-5 text-white/40" />
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-[11px] text-fg-muted">
+            <Bluetooth className="h-5 w-5 text-fg-icon-muted" />
             <span>{t('dynamic-island:quickControls.noBluetoothFound')}</span>
             <button
               type="button"
               onClick={() => void tauriClient.openWindowsSettingsPage('bluetooth')}
-              className="rounded-full bg-white/12 px-3 py-1 text-[10.5px] font-medium text-white hover:bg-white/20"
+              className="rounded-full bg-glass-subtle px-3 py-1 text-[10.5px] font-medium text-fg-primary hover:bg-glass-hover"
             >
               {t('dynamic-island:quickControls.pairNewDevice')}
             </button>
@@ -461,15 +461,15 @@ export function BluetoothSubView({
                 key={dev.id}
                 className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 transition ${
                   dev.connected
-                    ? 'border-sky-300/35 bg-sky-300/12'
-                    : 'border-white/[0.06] bg-white/[0.06] hover:bg-white/[0.1]'
+                    ? 'border-glass-border-strong bg-glass-active'
+                    : 'border-glass-border bg-glass-subtle hover:bg-glass-hover'
                 }`}
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <BluetoothCategoryIcon category={dev.category} connected={dev.connected} />
                   <div className="min-w-0">
-                    <div className="truncate text-[11.5px] font-medium text-white">{dev.name}</div>
-                    <div className="text-[9.5px] text-white/50">
+                    <div className="truncate text-[11.5px] font-medium text-fg-primary">{dev.name}</div>
+                    <div className="text-[9.5px] text-fg-secondary">
                       {dev.connected
                         ? t('dynamic-island:quickControls.connected')
                         : dev.paired
@@ -485,7 +485,7 @@ export function BluetoothSubView({
                   onPointerDown={(e) => e.stopPropagation()}
                   className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition disabled:opacity-50 ${
                     dev.connected
-                      ? 'bg-white/12 text-white/90 hover:bg-rose-400/25'
+                      ? 'bg-glass-subtle text-fg-interactive hover:bg-glass-hover hover:text-fg-danger'
                       : 'hover:opacity-90'
                   }`}
                   style={
@@ -584,15 +584,15 @@ export function VolumeMixerSubView({
             onToggleMute();
           }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/12 text-white"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon"
         >
           {localMuted || localVol === 0 ? (
-            <VolumeX className="h-3.5 w-3.5 text-rose-300" />
+            <VolumeX className="h-3.5 w-3.5 text-fg-danger" />
           ) : (
             <Volume2 className="h-3.5 w-3.5" />
           )}
         </button>
-        <span className="w-[104px] shrink-0 truncate text-[11px] font-semibold text-white">
+        <span className="w-[104px] shrink-0 truncate text-[11px] font-semibold text-fg-primary">
           {t('dynamic-island:quickControls.master')}
         </span>
         <input
@@ -608,27 +608,27 @@ export function VolumeMixerSubView({
           className="h-1.5 flex-1 cursor-pointer"
           style={{ accentColor: activeTone.hex }}
         />
-        <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-white/75">
+        <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-fg-secondary">
           {localMuted ? 0 : localVol}%
         </span>
       </div>
 
       <div className="flex-1 space-y-1 overflow-y-auto pr-1" onWheel={(e) => e.stopPropagation()}>
         {!loading && sessions.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-[11px] text-white/55">
+          <div className="flex h-full items-center justify-center text-[11px] text-fg-muted">
             {t('dynamic-island:quickControls.noAudioSessions')}
           </div>
         ) : (
           sessions.map((s) => (
             <div
               key={s.session_id}
-              className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.06] px-2.5 py-1.5"
+              className="flex items-center gap-2 rounded-xl border border-glass-border bg-glass-subtle px-2.5 py-1.5"
             >
               <button
                 type="button"
                 onClick={() => updateSession(s.session_id, undefined, !s.muted)}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/10"
+                className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-glass-subtle"
               >
                 {s.icon_uri ? (
                   <AppIcon
@@ -636,20 +636,20 @@ export function VolumeMixerSubView({
                     iconUri={s.icon_uri}
                     size={16}
                     className="rounded"
-                    fallback={<Volume2 className="h-3 w-3 text-white/80" />}
+                    fallback={<Volume2 className="h-3 w-3 text-fg-icon" />}
                   />
                 ) : s.muted ? (
-                  <VolumeX className="h-3 w-3 text-rose-300" />
+                  <VolumeX className="h-3 w-3 text-fg-danger" />
                 ) : (
-                  <Volume2 className="h-3 w-3 text-white/80" />
+                  <Volume2 className="h-3 w-3 text-fg-icon" />
                 )}
                 {s.muted && s.icon_uri && (
-                  <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-rose-400 ring-1 ring-slate-950" />
+                  <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-fg-danger ring-1 ring-glass-border" />
                 )}
               </button>
               <div className="flex w-[98px] shrink-0 items-center gap-1">
-                {s.active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />}
-                <span className="truncate text-[11px] text-white/90">{s.name}</span>
+                {s.active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-fg-success" />}
+                <span className="truncate text-[11px] text-fg-primary">{s.name}</span>
               </div>
               <input
                 type="range"
@@ -661,7 +661,7 @@ export function VolumeMixerSubView({
                 className="h-1.5 flex-1 cursor-pointer"
                 style={{ accentColor: activeTone.hex }}
               />
-              <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-white/65">
+              <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-fg-secondary">
                 {s.muted ? 0 : s.volume_percent}%
               </span>
             </div>
@@ -723,11 +723,11 @@ export function DeviceChooserSubView({
               onToggleMic?.();
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/12 text-white"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon"
           >
-            {micMuted ? <MicOff className="h-3.5 w-3.5 text-rose-300" /> : <Mic className="h-3.5 w-3.5" />}
+            {micMuted ? <MicOff className="h-3.5 w-3.5 text-fg-danger" /> : <Mic className="h-3.5 w-3.5" />}
           </button>
-          <span className="w-[82px] shrink-0 truncate text-[11px] font-medium text-white">
+          <span className="w-[82px] shrink-0 truncate text-[11px] font-medium text-fg-primary">
             {t('dynamic-island:quickControls.micLevel')}
           </span>
           <input
@@ -743,7 +743,7 @@ export function DeviceChooserSubView({
             className="h-1.5 flex-1 cursor-pointer"
             style={{ accentColor: activeTone.hex }}
           />
-          <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-white/75">
+          <span className="font-tabular w-8 shrink-0 text-right text-[10.5px] text-fg-secondary">
             {micMuted ? 0 : micVolume ?? 100}%
           </span>
         </div>
@@ -751,7 +751,7 @@ export function DeviceChooserSubView({
 
       <div className="flex-1 space-y-1 overflow-y-auto pr-1" onWheel={(e) => e.stopPropagation()}>
         {devices.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-[11px] text-white/55">
+          <div className="flex h-full items-center justify-center text-[11px] text-fg-muted">
             {kind === 'input'
               ? t('dynamic-island:quickControls.noInputDevice')
               : t('dynamic-island:utilities.noOutputDevice')}
@@ -765,8 +765,8 @@ export function DeviceChooserSubView({
               onPointerDown={(e) => e.stopPropagation()}
               className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-[11.5px] transition ${
                 dev.is_default
-                  ? 'text-white'
-                  : 'border-white/[0.06] bg-white/[0.06] text-white/85 hover:bg-white/[0.12]'
+                  ? 'text-fg-primary'
+                  : 'border-glass-border bg-glass-subtle text-fg-interactive hover:bg-glass-hover hover:text-fg-interactive-hover'
               }`}
               style={
                 dev.is_default
@@ -776,9 +776,9 @@ export function DeviceChooserSubView({
             >
               <div className="flex min-w-0 items-center gap-2">
                 {kind === 'input' ? (
-                  <Mic className="h-3.5 w-3.5 shrink-0 text-white/60" />
+                  <Mic className="h-3.5 w-3.5 shrink-0 text-fg-icon-muted" />
                 ) : (
-                  <Speaker className="h-3.5 w-3.5 shrink-0 text-white/60" />
+                  <Speaker className="h-3.5 w-3.5 shrink-0 text-fg-icon-muted" />
                 )}
                 <span className="truncate">{dev.name}</span>
               </div>

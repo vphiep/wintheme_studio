@@ -216,6 +216,8 @@ export function DynamicIslandGlass({
     preset: variant,
     borderRadius: radius,
     appearance: resolvedPolarity,
+    backgroundLuminance: backdrop?.luminance ?? (resolvedPolarity === 'light' ? 0.82 : 0.18),
+    backgroundColor: backdrop?.color,
     opacity: isDesktopOverlay ? 0.56 : undefined,
   });
 
@@ -256,6 +258,8 @@ export function DynamicIslandGlass({
       preset: variant,
       borderRadius: radius,
       appearance: resolvedPolarity,
+      backgroundLuminance: backdrop?.luminance ?? (resolvedPolarity === 'light' ? 0.82 : 0.18),
+      backgroundColor: backdrop?.color,
       tint: effectiveAmbientHex,
       brightness: ambient.enabled
         ? Math.max(
@@ -269,6 +273,8 @@ export function DynamicIslandGlass({
       variant,
       radius,
       resolvedPolarity,
+      backdrop?.luminance,
+      backdrop?.color,
       effectiveAmbientHex,
       ambient.enabled,
       ambient.visuals.brightnessFactor,
@@ -1477,10 +1483,14 @@ export function DynamicIslandGlass({
       {/* Unified continuous Liquid Glass surface — body and both curved ends are ONE element */}
       <div
         ref={clipContainerRef}
+        data-foreground-scheme={optics.appearanceInfo.foregroundScheme}
+        data-glass-material={optics.appearanceInfo.material}
+        data-contrast-mode={optics.appearanceInfo.contrastMode}
         style={{
+          ...(optics.foregroundCssVars as React.CSSProperties),
           width: '100%',
           height: '100%',
-          color: resolved.textColor,
+          color: optics.foregroundTokens.primary,
           isolation: 'isolate',
           overflow: 'hidden',
           clipPath: `path("${initialPaths.fillPath}")`,

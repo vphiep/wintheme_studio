@@ -23,6 +23,10 @@
 
 import type { LiquidGlassMaterialConfig } from './LiquidGlassOptics.ts';
 import { hexToRgbTuple, isValidHexColor } from './LiquidGlassEngine.ts';
+import {
+  resolveGlassAppearance,
+  type ResolvedGlassForegroundBundle,
+} from './foregroundContrast.ts';
 
 export type Rgb = [number, number, number];
 
@@ -385,4 +389,29 @@ export function lensSpillStyle(params: Pick<LensParams, 'specular' | 'family'>):
 /** Labels on the glass: a soft shadow that keeps them readable over any backdrop. */
 export function lensLabelShadow(isLightSurface: boolean): string {
   return isLightSurface ? '0 1px 1px rgba(255, 255, 255, 0.35)' : '0 1px 2px rgba(0, 0, 0, 0.38)';
+}
+
+/**
+ * Resolves full semantic foreground tokens + contrast telemetry for a WebGL2 lens surface.
+ * Shared by Glass Test Lab and overlay lens containers.
+ */
+export function resolveLensForeground(opts: {
+  family: GlassFamily;
+  isLightSurface: boolean;
+  veilAlpha: number;
+  backgroundLuminance: number;
+  backgroundColor?: string | null;
+  hovered?: boolean;
+}): ResolvedGlassForegroundBundle {
+  return resolveGlassAppearance({
+    material: opts.family,
+    explicitSurfaceMode: opts.isLightSurface ? 'light' : 'dark',
+    backgroundLuminance: opts.backgroundLuminance,
+    backgroundColor: opts.backgroundColor,
+    surfaceColor: opts.isLightSurface ? '#F4F7FC' : '#121826',
+    surfaceAlpha: opts.family === 'clear' ? 0.08 : opts.family === 'frosted' ? 0.52 : 0.24,
+    veilColor: opts.isLightSurface ? '#FAFBFC' : '#0A0C10',
+    veilAlpha: opts.veilAlpha,
+    hovered: opts.hovered,
+  });
 }

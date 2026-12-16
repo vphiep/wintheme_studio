@@ -37,12 +37,12 @@ function SparklineStatCard({ label, valueText, color, samples, maxVal }: SparkCa
   const lastPt = coords[coords.length - 1] ?? [100, 30];
 
   return (
-    <div className="flex h-[62px] flex-col justify-between overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.07] px-2.5 pb-1 pt-2">
+    <div className="flex h-[62px] flex-col justify-between overflow-hidden rounded-xl border border-glass-border bg-glass-subtle px-2.5 pb-1 pt-2">
       <div className="flex items-baseline justify-between gap-1">
-        <span className="text-[9.5px] font-semibold uppercase tracking-wide text-white/55">
+        <span className="text-[9.5px] font-semibold uppercase tracking-wide text-fg-secondary">
           {label}
         </span>
-        <span className="truncate font-tabular text-[10.5px] font-bold text-white">
+        <span className="truncate font-tabular text-[10.5px] font-bold text-fg-primary">
           {valueText}
         </span>
       </div>
@@ -230,8 +230,8 @@ export function SystemMonitorPanel({
 
       {/* Search + CPU/Memory Sort + Task Manager button */}
       <div className="flex shrink-0 items-center justify-between gap-2">
-        <div className="flex w-[184px] items-center gap-1.5 rounded-full border border-white/[0.06] bg-white/[0.08] px-2.5 py-1 focus-within:border-white/30">
-          <Search className="h-3 w-3 shrink-0 text-white/45" />
+        <div className="flex w-[184px] items-center gap-1.5 rounded-full border border-glass-border bg-glass-subtle px-2.5 py-1 focus-within:border-glass-border-strong">
+          <Search className="h-3 w-3 shrink-0 text-fg-icon-muted" />
           <input
             type="text"
             value={query}
@@ -249,12 +249,12 @@ export function SystemMonitorPanel({
               }
             }}
             placeholder={t('dynamic-island:systemMonitor.searchPlaceholder')}
-            className="min-w-0 flex-1 bg-transparent text-[11px] text-white outline-none placeholder:text-white/45"
+            className="min-w-0 flex-1 bg-transparent text-[11px] text-fg-primary outline-none placeholder:text-fg-placeholder"
           />
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center rounded-full bg-white/[0.07] p-0.5 text-[10.5px]">
+          <div className="flex items-center rounded-full bg-glass-subtle p-0.5 text-[10.5px]">
             <button
               type="button"
               onClick={(e) => {
@@ -264,7 +264,7 @@ export function SystemMonitorPanel({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
-                sortBy === 'cpu' ? '' : 'text-white/55 hover:text-white'
+                sortBy === 'cpu' ? '' : 'text-fg-secondary hover:text-fg-interactive-hover'
               }`}
               style={
                 sortBy === 'cpu'
@@ -283,7 +283,7 @@ export function SystemMonitorPanel({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
-                sortBy === 'memory' ? '' : 'text-white/55 hover:text-white'
+                sortBy === 'memory' ? '' : 'text-fg-secondary hover:text-fg-interactive-hover'
               }`}
               style={
                 sortBy === 'memory'
@@ -305,7 +305,7 @@ export function SystemMonitorPanel({
               void tauriClient.openTaskManager();
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="rounded-lg p-1 text-white/55 transition hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </button>
@@ -315,14 +315,14 @@ export function SystemMonitorPanel({
       {/* Process table */}
       <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-0.5">
         {visibleProcesses.length === 0 ? (
-          <p className="py-4 text-center text-[11px] text-white/45">
+          <p className="py-4 text-center text-[11px] text-fg-muted">
             {t('dynamic-island:systemMonitor.noProcesses')}
           </p>
         ) : (
           visibleProcesses.map((proc) => (
             <div
               key={proc.key}
-              className="flex items-center gap-2.5 rounded-lg px-1.5 py-[3px] transition hover:bg-white/[0.06]"
+              className="flex items-center gap-2.5 rounded-lg px-1.5 py-[3px] transition hover:bg-glass-subtle"
             >
               <div className="flex h-4 w-4 shrink-0 items-center justify-center">
                 <AppIcon
@@ -330,24 +330,24 @@ export function SystemMonitorPanel({
                   iconUri={proc.icon_uri}
                   size={15}
                   className="rounded-[3px]"
-                  fallback={<AppWindow className="h-3.5 w-3.5 text-white/45" />}
+                  fallback={<AppWindow className="h-3.5 w-3.5 text-fg-icon-muted" />}
                 />
               </div>
 
-              <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-white/90">
+              <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-fg-primary">
                 {proc.name}
               </span>
 
               <div className="flex shrink-0 items-center gap-2.5 font-tabular text-[11px]">
-                <span className="w-[42px] text-right font-semibold text-white/85">
+                <span className="w-[42px] text-right font-semibold text-fg-primary">
                   {proc.cpu_percent.toFixed(1)}%
                 </span>
-                <span className="w-[50px] text-right text-white/55">
+                <span className="w-[50px] text-right text-fg-secondary">
                   {proc.memory_mb} MB
                 </span>
                 <div className="flex w-[32px] justify-end">
                   {proc.is_admin_or_protected ? (
-                    <span className="text-[9.5px] font-medium text-white/35">
+                    <span className="text-[9.5px] font-medium text-fg-disabled">
                       {proc.key === 'dwm.exe' || proc.key === 'system' ? '' : 'admin'}
                     </span>
                   ) : (
@@ -361,7 +361,7 @@ export function SystemMonitorPanel({
                       onPointerDown={(e) => e.stopPropagation()}
                       title={t('dynamic-island:systemMonitor.endTask', { name: proc.name })}
                       aria-label={t('dynamic-island:systemMonitor.endTask', { name: proc.name })}
-                      className="flex h-4 w-6 items-center justify-center rounded-full bg-white/[0.09] text-white/70 transition hover:bg-rose-500/75 hover:text-white disabled:opacity-40"
+                      className="flex h-4 w-6 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-rose-500/80 hover:text-white disabled:opacity-40"
                     >
                       <X className="h-2.5 w-2.5" />
                     </button>

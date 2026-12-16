@@ -103,7 +103,9 @@ export function MusicControlRow({
       aria-pressed={active || undefined}
       title={enabled ? label : notSupported}
       className={`flex shrink-0 items-center justify-center rounded-full transition active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 ${s.btn} ${
-        active ? 'bg-white/20 text-white' : 'text-white/80 hover:bg-white/14 hover:text-white'
+        active
+          ? 'bg-glass-active text-fg-primary'
+          : 'text-fg-icon hover:bg-glass-hover hover:text-fg-interactive-hover'
       }`}
     >
       {node}

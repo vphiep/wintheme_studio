@@ -98,7 +98,7 @@ export function CalendarPanel({
       {/* Left column: Large Day + Weekday / Week / Live Clock + Reminders + Add Reminder Pill */}
       <div className="flex w-[44%] min-w-0 flex-col justify-between">
         <div className="flex items-start gap-3">
-          <span className="font-tabular text-[44px] font-semibold leading-[0.94] tracking-tight text-white">
+          <span className="font-tabular text-[44px] font-semibold leading-[0.94] tracking-tight text-fg-primary">
             {selectedDate.getDate()}
           </span>
           <div className="min-w-0 pt-0.5">
@@ -108,13 +108,13 @@ export function CalendarPanel({
             >
               {weekdayLabel}
             </p>
-            <p className="mt-0.5 truncate font-tabular text-[11px] font-medium text-white/55">
+            <p className="mt-0.5 truncate font-tabular text-[11px] font-medium text-fg-secondary">
               {isTodaySelected
                 ? t('dynamic-island:calendar.today')
                 : formatSelectedShortDate(selectedDate, locale)}{' '}
               · W{isoWeek}
             </p>
-            <p className="mt-0.5 font-tabular text-[12.5px] font-bold leading-tight text-white">
+            <p className="mt-0.5 font-tabular text-[12.5px] font-bold leading-tight text-fg-primary">
               {clockLabel}
             </p>
           </div>
@@ -123,7 +123,7 @@ export function CalendarPanel({
         {/* Selected day's reminder list or calm empty state */}
         <div className="my-2 min-h-0 flex-1 overflow-y-auto pr-1">
           {dayReminders.length === 0 ? (
-            <p className="pt-1 text-[11.5px] text-white/50">
+            <p className="pt-1 text-[11.5px] text-fg-muted">
               {t('dynamic-island:calendar.emptyDay')}
             </p>
           ) : (
@@ -131,7 +131,7 @@ export function CalendarPanel({
               {dayReminders.map((rem) => (
                 <li
                   key={rem.id}
-                  className="group flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-2 py-1 text-[11px] transition hover:bg-white/[0.1]"
+                  className="group flex items-center gap-1.5 rounded-lg bg-glass-subtle px-2 py-1 text-[11px] transition hover:bg-glass-hover"
                 >
                   <button
                     type="button"
@@ -144,7 +144,7 @@ export function CalendarPanel({
                     className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition ${
                       rem.done
                         ? 'border-transparent'
-                        : 'border-white/35 hover:border-white/70'
+                        : 'border-glass-border-strong hover:border-fg-primary'
                     }`}
                     style={
                       rem.done
@@ -157,7 +157,7 @@ export function CalendarPanel({
                   </button>
                   <span
                     className={`min-w-0 flex-1 truncate ${
-                      rem.done ? 'text-white/40 line-through' : 'text-white/90'
+                      rem.done ? 'text-fg-disabled line-through' : 'text-fg-primary'
                     }`}
                   >
                     {rem.text}
@@ -171,7 +171,7 @@ export function CalendarPanel({
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                     aria-label={t('dynamic-island:calendar.removeReminder')}
-                    className="shrink-0 rounded p-0.5 text-white/35 opacity-0 transition hover:bg-white/10 hover:text-white/85 group-hover:opacity-100"
+                    className="shrink-0 rounded p-0.5 text-fg-icon-muted opacity-0 transition hover:bg-glass-hover hover:text-fg-interactive-hover group-hover:opacity-100"
                   >
                     <X className="h-2.5 w-2.5" />
                   </button>
@@ -188,7 +188,7 @@ export function CalendarPanel({
             e.stopPropagation();
             handleAddReminder();
           }}
-          className="flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.09] px-3 py-1.5 transition focus-within:border-white/30 focus-within:bg-white/[0.13]"
+          className="flex items-center gap-2 rounded-full border border-glass-border bg-glass-subtle px-3 py-1.5 transition focus-within:border-glass-border-strong focus-within:bg-glass-hover"
         >
           <Plus className="h-3.5 w-3.5 shrink-0" style={{ color: activeTone.hex }} />
           <input
@@ -206,7 +206,7 @@ export function CalendarPanel({
             }}
             placeholder={t('dynamic-island:calendar.reminderPlaceholder')}
             aria-label={t('dynamic-island:calendar.addReminder')}
-            className="min-w-0 flex-1 bg-transparent text-[11px] text-white outline-none placeholder:text-white/45"
+            className="min-w-0 flex-1 bg-transparent text-[11px] text-fg-primary outline-none placeholder:text-fg-placeholder"
           />
         </form>
       </div>
@@ -222,7 +222,7 @@ export function CalendarPanel({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             title={t('dynamic-island:calendar.jumpToToday')}
-            className="truncate text-left text-[13px] font-bold tracking-tight text-white transition hover:opacity-80"
+            className="truncate text-left text-[13px] font-bold tracking-tight text-fg-primary transition hover:opacity-80"
           >
             {monthYearLabel}
           </button>
@@ -236,7 +236,7 @@ export function CalendarPanel({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('dynamic-island:calendar.prevMonth')}
-              className="rounded-full p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
+              className="rounded-full p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -248,7 +248,7 @@ export function CalendarPanel({
               }}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={t('dynamic-island:calendar.nextMonth')}
-              className="rounded-full p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
+              className="rounded-full p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -256,7 +256,7 @@ export function CalendarPanel({
         </div>
 
         {/* Monday-first weekday headers */}
-        <div className="grid grid-cols-7 text-center text-[10.5px] font-semibold text-white/60">
+        <div className="grid grid-cols-7 text-center text-[10.5px] font-semibold text-fg-secondary">
           {weekdayHeaders.map((wd) => (
             <div key={wd} className="py-0.5">
               {wd}
@@ -286,10 +286,10 @@ export function CalendarPanel({
                   selected
                     ? 'shadow-sm'
                     : cell.isToday
-                      ? 'hover:bg-white/10'
+                      ? 'hover:bg-glass-hover'
                       : cell.inCurrentMonth
-                        ? 'text-white/90 hover:bg-white/12'
-                        : 'text-white/30 hover:bg-white/8 hover:text-white/60'
+                        ? 'text-fg-primary hover:bg-glass-hover'
+                        : 'text-fg-disabled hover:bg-glass-subtle hover:text-fg-secondary'
                 }`}
                 style={
                   selected

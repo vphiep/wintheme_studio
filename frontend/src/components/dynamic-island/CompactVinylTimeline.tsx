@@ -87,13 +87,13 @@ export function CompactTimeline({ media, tint }: { media: MediaSessionInfo; tint
   }, [engine, duration, media.timeline_available]);
 
   return (
-    <div className="flex items-center gap-1.5 font-tabular text-[9.5px] leading-none text-white/60">
+    <div className="flex items-center gap-1.5 font-tabular text-[9.5px] leading-none text-fg-secondary">
       <span ref={elapsedRef} className="w-[26px] text-right">0:00</span>
-      <span className="relative h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-white/18">
+      <span className="relative h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-glass-track">
         <span
           ref={fillRef}
           className="absolute inset-0 origin-left rounded-full"
-          style={{ background: `linear-gradient(90deg, ${tint}, #ffffff)`, transform: 'scaleX(0)' }}
+          style={{ background: `linear-gradient(90deg, ${tint}, var(--foreground-primary))`, transform: 'scaleX(0)' }}
         />
       </span>
       <span ref={totalRef} className="w-[26px]">--:--</span>

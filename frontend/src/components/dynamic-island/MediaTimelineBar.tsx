@@ -189,7 +189,7 @@ export function MediaTimelineBar({
     >
       {timelineStyle === 'wavy' ? (
         <div className="relative flex h-4 w-full items-center">
-          <div className="h-[2px] w-full rounded-full bg-white/22" />
+          <div className="h-[2px] w-full rounded-full bg-glass-track" />
           <div
             ref={waveFillRef}
             aria-hidden
@@ -207,7 +207,7 @@ export function MediaTimelineBar({
               <path
                 d={WAVY_SVG_PATH}
                 fill="none"
-                stroke={seeking ? '#FFFFFF' : accentColor}
+                stroke={seeking ? 'var(--foreground-primary)' : accentColor}
                 strokeWidth={2.5}
                 strokeLinecap="round"
               />
@@ -217,15 +217,14 @@ export function MediaTimelineBar({
             <span
               ref={thumbRef}
               aria-hidden
-              className="pointer-events-none absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow will-change-[left]"
+              className="pointer-events-none absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-primary shadow will-change-[left]"
               style={{ left: '0%' }}
             />
           )}
         </div>
       ) : (
         <div
-          className={`relative ${trackHeightClass} w-full rounded-full transition-[height] group-hover:h-2`}
-          style={{ backgroundColor: 'rgba(148, 163, 184, 0.28)' }}
+          className={`relative ${trackHeightClass} w-full rounded-full bg-glass-track transition-[height] group-hover:h-2`}
         >
           {fillGradient ? (
             <div
@@ -253,7 +252,7 @@ export function MediaTimelineBar({
             <span
               ref={thumbRef}
               aria-hidden
-              className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-sm will-change-[left]"
+              className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-primary shadow-sm will-change-[left]"
               style={{ left: '0%' }}
             />
           )}

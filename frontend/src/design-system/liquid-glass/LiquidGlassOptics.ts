@@ -10,6 +10,11 @@
  */
 
 import { hexToRgbTuple, isValidHexColor } from './LiquidGlassEngine.ts';
+import {
+  resolveGlassAppearance,
+  type ResolvedGlassAppearance,
+  type SemanticForegroundTokens,
+} from './foregroundContrast.ts';
 
 export interface LiquidGlassMaterialConfig {
   thickness: number; // 0..1
@@ -137,6 +142,9 @@ export interface ResolvedLiquidGlassOptics {
   dispersion: { enabled: boolean; alpha: number; offset: number };
   outerShadow: { color: string; alpha: number; blur: number; dx: number; dy: number };
   textColor: string;
+  appearanceInfo: ResolvedGlassAppearance;
+  foregroundTokens: SemanticForegroundTokens;
+  foregroundCssVars: Record<string, string>;
   /** Spring tuning shared by geometry, deformation and material interpolation. */
   motion: { deformation: number; stiffnessScale: number };
 }
@@ -423,6 +431,20 @@ export function resolveLiquidGlassOptics(
   const lensRimEnabled =
     !isMatte && !lowQ && cfg.refraction > 0.03 && (canSee || hasSpatialOverlayBackdrop);
 
+  const fgBundle = resolveGlassAppearance({
+    material: env.variant,
+    surfaceStyle,
+    explicitSurfaceMode: isLight ? 'light' : 'dark',
+    backgroundLuminance: env.backdrop ? lum : isLight ? 0.82 : 0.18,
+    backgroundColor: env.backdrop?.color ?? null,
+    surfaceColor: rgb(baseRgb),
+    surfaceAlpha: bodyAlpha,
+    veilColor: isLight ? '#FAFBFC' : '#0A0C10',
+    veilAlpha: live ? (isLight ? 0.14 : clamp(lum * 0.28, 0.04, 0.35, 0.1)) : 0,
+    hovered: env.hovered,
+    active: env.pressed,
+  });
+
   return {
     light,
     lightAxis: {
@@ -505,7 +527,10 @@ export function resolveLiquidGlassOptics(
       dx: 0,
       dy: 0,
     },
-    textColor: isLight ? '#0F172A' : '#F8FAFC',
+    textColor: fgBundle.tokens.primary,
+    appearanceInfo: fgBundle.appearanceInfo,
+    foregroundTokens: fgBundle.tokens,
+    foregroundCssVars: fgBundle.cssVars,
     motion: {
       deformation: cfg.fluidMotion,
       stiffnessScale: 0.85 + (1 - cfg.fluidMotion) * 0.3,

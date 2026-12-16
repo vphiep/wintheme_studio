@@ -448,8 +448,8 @@ export function QuickControlsPanel({
               aria-pressed={selected}
               className={`h-3 w-3 rounded-full border transition ${
                 selected
-                  ? 'scale-[1.15] border-white ring-1 ring-white/70'
-                  : 'border-white/25 opacity-80 hover:scale-110 hover:opacity-100'
+                  ? 'scale-[1.15] border-fg-primary ring-1 ring-glass-border-strong'
+                  : 'border-glass-border-strong opacity-80 hover:scale-110 hover:opacity-100'
               }`}
               style={{ backgroundColor: preset.hex }}
             />
@@ -461,8 +461,8 @@ export function QuickControlsPanel({
           onPointerDown={(e) => e.stopPropagation()}
           className={`relative h-3 w-3 cursor-pointer rounded-full border transition ${
             isCustomColor
-              ? 'scale-[1.15] border-white ring-1 ring-white/70'
-              : 'border-white/30 opacity-85 hover:scale-110 hover:opacity-100'
+              ? 'scale-[1.15] border-fg-primary ring-1 ring-glass-border-strong'
+              : 'border-glass-border-strong opacity-85 hover:scale-110 hover:opacity-100'
           }`}
           style={{
             background: isCustomColor
@@ -487,7 +487,7 @@ export function QuickControlsPanel({
       {/* Left Column: Volume + Output/Mixer, Brightness, and Mic Chooser */}
       <div className="flex w-[42%] min-w-0 flex-col justify-between gap-1.5">
         {/* Volume Card */}
-        <div className="flex flex-1 flex-col justify-between rounded-2xl border border-white/[0.06] bg-white/[0.07] px-2.5 py-2">
+        <div className="flex flex-1 flex-col justify-between rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-2">
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5">
               <button
@@ -498,33 +498,33 @@ export function QuickControlsPanel({
                   onToggleMute();
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-white transition hover:bg-white/[0.18]"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover"
                 aria-label={t('dynamic-island:notch.muted')}
               >
                 {localMuted || localVol === 0 ? (
-                  <VolumeX className="h-3 w-3 text-rose-300" />
+                  <VolumeX className="h-3 w-3 text-fg-danger" />
                 ) : (
                   <Volume2 className="h-3 w-3" />
                 )}
               </button>
-              <span className="text-[11.5px] font-semibold text-white">
+              <span className="text-[11.5px] font-semibold text-fg-primary">
                 {t('dynamic-island:notch.volume')}
               </span>
             </div>
-            <span className="font-tabular text-[10.5px] font-medium text-white/60">
+            <span className="font-tabular text-[10.5px] font-medium text-fg-secondary">
               {localVol}%
             </span>
           </div>
 
           {/* Volume Slider */}
           <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
-            <div className="relative h-[4px] w-full rounded-full bg-white/15">
+            <div className="relative h-[4px] w-full rounded-full bg-glass-track">
               <div
                 className="h-full rounded-full"
                 style={{ width: `${displayVol}%`, backgroundColor: activeTone.hex }}
               />
               <div
-                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-glass-border-strong bg-white shadow"
                 style={{ left: `${displayVol}%` }}
               />
             </div>
@@ -552,13 +552,13 @@ export function QuickControlsPanel({
                 setSubView('outputs');
               }}
               onPointerDown={(e) => e.stopPropagation()}
-              className="flex min-w-0 flex-1 items-center justify-between gap-1 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] text-white/85 transition hover:bg-white/[0.15]"
+              className="flex min-w-0 flex-1 items-center justify-between gap-1 rounded-full bg-glass-subtle px-2 py-0.5 text-[10px] text-fg-interactive transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
-              <Speaker className="h-2.5 w-2.5 shrink-0 text-white/55" />
+              <Speaker className="h-2.5 w-2.5 shrink-0 text-fg-icon-muted" />
               <span className="min-w-0 flex-1 truncate text-left">
                 {defaultOutput?.name ?? t('dynamic-island:utilities.noOutputDevice')}
               </span>
-              <ChevronRight className="h-2.5 w-2.5 shrink-0 text-white/55" />
+              <ChevronRight className="h-2.5 w-2.5 shrink-0 text-fg-icon-muted" />
             </button>
 
             <button
@@ -571,7 +571,7 @@ export function QuickControlsPanel({
               onPointerDown={(e) => e.stopPropagation()}
               title={t('dynamic-island:quickControls.volumeMixer')}
               aria-label={t('dynamic-island:quickControls.volumeMixer')}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.09] text-white/80 transition hover:bg-white/[0.18] hover:text-white"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon transition hover:bg-glass-hover hover:text-fg-interactive-hover"
             >
               <SlidersHorizontal className="h-2.5 w-2.5" />
             </button>
@@ -579,7 +579,7 @@ export function QuickControlsPanel({
         </div>
 
         {/* Mic Input Selector Bar */}
-        <div className="flex items-center gap-1.5 rounded-2xl border border-white/[0.06] bg-white/[0.07] px-2.5 py-1.5">
+        <div className="flex items-center gap-1.5 rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-1.5">
           <button
             type="button"
             onClick={(e) => {
@@ -590,7 +590,7 @@ export function QuickControlsPanel({
             onPointerDown={(e) => e.stopPropagation()}
             aria-label={t('dynamic-island:quickControls.micChooser')}
             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition ${
-              localMic ? '' : 'bg-white/[0.1] text-rose-300 hover:bg-white/[0.18]'
+              localMic ? '' : 'bg-glass-subtle text-fg-danger hover:bg-glass-hover'
             }`}
             style={
               localMic
@@ -609,28 +609,28 @@ export function QuickControlsPanel({
               setSubView('mic');
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            className="flex min-w-0 flex-1 items-center justify-between gap-1 text-left text-[10.5px] text-white/85 transition hover:text-white"
+            className="flex min-w-0 flex-1 items-center justify-between gap-1 text-left text-[10.5px] text-fg-interactive transition hover:text-fg-interactive-hover"
           >
             <span className="truncate">
               {defaultInput?.name ?? t('dynamic-island:quickControls.micChooser')}
             </span>
-            <ChevronRight className="h-3 w-3 shrink-0 text-white/50" />
+            <ChevronRight className="h-3 w-3 shrink-0 text-fg-icon-muted" />
           </button>
         </div>
 
         {/* Brightness Card */}
-        <div className="flex flex-col justify-between gap-1 rounded-2xl border border-white/[0.06] bg-white/[0.07] px-2.5 py-1.5">
+        <div className="flex flex-col justify-between gap-1 rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-1.5">
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5">
-              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/[0.1] text-white">
+              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon">
                 <Sun className="h-3 w-3" />
               </div>
-              <span className="text-[11.5px] font-semibold text-white">
+              <span className="text-[11.5px] font-semibold text-fg-primary">
                 {t('dynamic-island:notch.brightness')}
               </span>
             </div>
             <div className="flex items-center gap-1">
-              <span className="font-tabular text-[10.5px] font-medium text-white/60">
+              <span className="font-tabular text-[10.5px] font-medium text-fg-secondary">
                 {snap.brightness_supported ? `${localBrightness}%` : '--'}
               </span>
               <button
@@ -643,7 +643,7 @@ export function QuickControlsPanel({
                 onPointerDown={(e) => e.stopPropagation()}
                 title={t('dynamic-island:quickControls.displaySettings')}
                 aria-label={t('dynamic-island:quickControls.displaySettings')}
-                className="rounded p-0.5 text-white/45 transition hover:text-white"
+                className="rounded p-0.5 text-fg-icon-muted transition hover:text-fg-interactive-hover"
               >
                 <Settings className="h-2.5 w-2.5" />
               </button>
@@ -651,13 +651,13 @@ export function QuickControlsPanel({
           </div>
 
           <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
-            <div className="relative h-[4px] w-full rounded-full bg-white/15">
+            <div className="relative h-[4px] w-full rounded-full bg-glass-track">
               <div
                 className="h-full rounded-full"
                 style={{ width: `${localBrightness}%`, backgroundColor: activeTone.hex }}
               />
               <div
-                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow"
+                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-glass-border-strong bg-white shadow"
                 style={{ left: `${localBrightness}%` }}
               />
             </div>
@@ -699,7 +699,7 @@ export function QuickControlsPanel({
                     className={`flex w-full flex-1 overflow-hidden rounded-2xl border transition ${
                       tile.active
                         ? 'border-transparent'
-                        : 'border-white/[0.06] bg-white/[0.08] text-white hover:bg-white/[0.13]'
+                        : 'border-glass-border bg-glass-subtle text-fg-primary hover:bg-glass-hover'
                     }`}
                     style={
                       tile.active
@@ -723,7 +723,7 @@ export function QuickControlsPanel({
                     {tile.onDetail && (
                       <>
                         <div
-                          className={`my-2 w-[1px] ${tile.active ? '' : 'bg-white/12'}`}
+                          className={`my-2 w-[1px] ${tile.active ? '' : 'bg-glass-border'}`}
                           style={tile.active ? { backgroundColor: activeTone.dividerColor } : undefined}
                         />
                         <button
@@ -734,14 +734,14 @@ export function QuickControlsPanel({
                           }}
                           onPointerDown={(e) => e.stopPropagation()}
                           aria-label={`${tile.label} options`}
-                          className="flex h-full w-6 shrink-0 items-center justify-center transition hover:bg-black/10"
+                          className="flex h-full w-6 shrink-0 items-center justify-center transition hover:bg-glass-hover"
                         >
                           <ChevronRight className="h-3 w-3" />
                         </button>
                       </>
                     )}
                   </div>
-                  <span className="max-w-full truncate text-[9.5px] font-medium text-white/85">
+                  <span className="max-w-full truncate text-[9.5px] font-medium text-fg-secondary">
                     {tile.label}
                   </span>
                 </div>
@@ -767,7 +767,7 @@ export function QuickControlsPanel({
                 aria-label={`Page ${idx + 1}`}
                 aria-current={active ? 'page' : undefined}
                 className={`w-1.5 rounded-full transition-all ${
-                  active ? 'h-4 bg-white' : 'h-1.5 bg-white/35 hover:bg-white/65'
+                  active ? 'h-4 bg-fg-primary' : 'h-1.5 bg-fg-disabled hover:bg-fg-secondary'
                 }`}
               />
             );

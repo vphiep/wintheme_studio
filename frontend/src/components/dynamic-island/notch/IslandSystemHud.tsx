@@ -48,21 +48,18 @@ export function IslandSystemHud({ hud, radius, accentHex, themeId }: IslandSyste
                 : themeOverride.style?.background ?? 'rgba(8, 10, 14, 0.94)',
               backdropFilter: themeOverride.style?.backdropFilter ?? 'blur(20px)',
               WebkitBackdropFilter: themeOverride.style?.WebkitBackdropFilter ?? 'blur(20px)',
-              color: themeOverride.style?.color ?? (isLight ? '#0F172A' : '#FFFFFF'),
+              color: themeOverride.style?.color ?? 'var(--foreground-primary)',
               boxShadow: isBrightness
                 ? 'inset 0 1px 0 rgba(253,230,138,0.22)'
                 : 'inset 0 1px 0 rgba(255,255,255,0.12)',
             }}
           >
             <HudIcon hud={hud} accentHex={accentHex} />
-            <span className="shrink-0 text-[11px] font-medium opacity-80">
+            <span className="shrink-0 text-[11px] font-medium text-fg-secondary">
               {isBrightness ? t('dynamic-island:notch.brightness') : t('dynamic-island:notch.volume')}
             </span>
             <div
-              className="relative h-2 flex-1 overflow-hidden rounded-full"
-              style={{
-                background: isLight ? 'rgba(15,23,42,0.14)' : 'rgba(255,255,255,0.16)',
-              }}
+              className="relative h-2 flex-1 overflow-hidden rounded-full bg-glass-track"
             >
               <motion.div
                 className="absolute inset-y-0 left-0 rounded-full"

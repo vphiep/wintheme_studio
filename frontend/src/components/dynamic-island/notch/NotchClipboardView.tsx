@@ -147,13 +147,13 @@ export function NotchClipboardView({
       case 'file':
         return <File className="h-5 w-5 text-amber-400" />;
       default:
-        return <Type className="h-5 w-5 text-slate-300" />;
+        return <Type className="h-5 w-5 text-fg-icon-muted" />;
     }
   };
 
   return (
     <div
-      className="flex h-full min-w-0 flex-col justify-between px-4 pb-2.5 pt-3"
+      className="flex h-full min-w-0 flex-col justify-between px-4 pb-2.5 pt-3 text-fg-primary"
       onClick={(e) => {
         e.stopPropagation();
         onActivity();
@@ -175,7 +175,7 @@ export function NotchClipboardView({
                 className={`rounded-full px-2.5 py-0.5 font-semibold transition ${
                   active
                     ? 'shadow-sm'
-                    : 'bg-white/10 opacity-75 hover:bg-white/18 hover:opacity-100'
+                    : 'bg-glass-subtle text-fg-secondary hover:bg-glass-hover hover:text-fg-interactive-hover'
                 }`}
                 style={
                   active
@@ -197,7 +197,7 @@ export function NotchClipboardView({
               void syncSystemClipboard();
             }}
             title={t('dynamic-island:clipboard.syncNow')}
-            className="rounded-full bg-white/10 p-1 opacity-75 hover:bg-white/20 hover:opacity-100"
+            className="rounded-full bg-glass-subtle p-1 text-fg-icon-muted transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             <RefreshCw className="h-3 w-3" />
           </button>
@@ -207,7 +207,7 @@ export function NotchClipboardView({
               onActivity();
               clearClipboard();
             }}
-            className="rounded-full px-2 py-0.5 opacity-65 hover:bg-white/12 hover:opacity-100"
+            className="rounded-full px-2 py-0.5 text-fg-secondary transition hover:bg-glass-hover hover:text-fg-interactive-hover"
           >
             {t('dynamic-island:clipboard.clear')}
           </button>
@@ -216,7 +216,7 @@ export function NotchClipboardView({
 
       {/* Rich Preview Cards Row */}
       {visibleItems.length === 0 ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-[11px] opacity-65">
+        <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-glass-border bg-glass-subtle text-[11px] text-fg-muted">
           {t('dynamic-island:clipboard.empty')}
         </div>
       ) : (
@@ -228,7 +228,7 @@ export function NotchClipboardView({
               onClick={() => scrollByCards(-1)}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label="Scroll clipboard left"
-              className="absolute left-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-slate-950/75 text-white shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-slate-900/90"
+              className="absolute left-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-glass-border-strong bg-glass-active text-fg-primary shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-glass-hover"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -248,7 +248,7 @@ export function NotchClipboardView({
                   data-clipboard-card
                   onClick={() => handleCopy(item)}
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="group relative flex h-full w-[134px] shrink-0 flex-col justify-between overflow-hidden rounded-2xl border border-white/12 bg-white/[0.06] text-left transition hover:border-white/28 hover:bg-white/[0.11]"
+                  className="group relative flex h-full w-[134px] shrink-0 flex-col justify-between overflow-hidden rounded-2xl border border-glass-border bg-glass-subtle text-left transition hover:border-glass-border-strong hover:bg-glass-hover"
                 >
                   <div
                     className="flex shrink-0 items-center justify-between px-2.5 py-1 text-[9.5px] font-semibold"
@@ -257,7 +257,7 @@ export function NotchClipboardView({
                     <span className="truncate capitalize">
                       {t(`dynamic-island:clipboard.filters.${item.category}`)}
                     </span>
-                    <span className="opacity-80">{isCopied ? '✓' : item.timestampLabel}</span>
+                    <span className="opacity-85">{isCopied ? '✓' : item.timestampLabel}</span>
                   </div>
 
                   <div className="flex min-h-0 flex-1 flex-col justify-between p-2">
@@ -266,22 +266,22 @@ export function NotchClipboardView({
                         <img
                           src={item.imageDataUrl}
                           alt={item.title}
-                          className="h-[58px] w-full rounded-lg bg-black/30 object-cover ring-1 ring-white/15"
+                          className="h-[58px] w-full rounded-lg bg-glass-subtle object-cover ring-1 ring-glass-border"
                         />
-                        <span className="truncate text-[9px] font-medium opacity-65">{item.meta}</span>
+                        <span className="truncate text-[9px] font-medium text-fg-secondary">{item.meta}</span>
                       </div>
                     ) : (
                       <>
                         <div className="flex items-center gap-2">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/10">
-                            {isCopied ? <Check className="h-4 w-4 text-emerald-400" /> : renderIcon(item)}
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-glass-subtle">
+                            {isCopied ? <Check className="h-4 w-4 text-fg-success" /> : renderIcon(item)}
                           </div>
                           <div className="min-w-0">
-                            <p className="truncate text-[11px] font-bold leading-tight">{item.title}</p>
-                            <p className="mt-0.5 truncate text-[9.5px] opacity-60">{item.preview}</p>
+                            <p className="truncate text-[11px] font-bold leading-tight text-fg-primary">{item.title}</p>
+                            <p className="mt-0.5 truncate text-[9.5px] text-fg-secondary">{item.preview}</p>
                           </div>
                         </div>
-                        <span className="truncate text-[9px] font-medium opacity-50">{item.meta}</span>
+                        <span className="truncate text-[9px] font-medium text-fg-muted">{item.meta}</span>
                       </>
                     )}
                   </div>
@@ -296,7 +296,7 @@ export function NotchClipboardView({
               onClick={() => scrollByCards(1)}
               onPointerDown={(e) => e.stopPropagation()}
               aria-label="Scroll clipboard right"
-              className="absolute right-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-white/20 bg-slate-950/75 text-white shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-slate-900/90"
+              className="absolute right-1 top-1/2 z-20 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-glass-border-strong bg-glass-active text-fg-primary shadow-lg backdrop-blur-md transition hover:scale-105 hover:bg-glass-hover"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>

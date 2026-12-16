@@ -1,15 +1,25 @@
+import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { CheckCircle2, AlertTriangle, Sparkles, Sliders, Check } from 'lucide-react';
 import { LiquidGlassLensRenderer } from '../design-system/liquid-glass/LiquidGlassLensRenderer.ts';
 import {
   LENS_MARGIN_PX,
   lensLabelShadow,
   lensShapeFor,
   lensSpillStyle,
+  resolveLensForeground,
   resolveLensParams,
   type GlassFamily,
   type LensParams,
 } from '../design-system/liquid-glass/liquidGlassLens.ts';
+import {
+  LiquidGlassEngine,
+  type GlassAppearanceMode,
+  type GlassMaterialPresetId,
+} from '../design-system/liquid-glass/LiquidGlassEngine.ts';
+import { useLiquidGlass } from '../design-system/liquid-glass';
+import type { GlassMaterialCategory } from '../design-system/liquid-glass/foregroundContrast.ts';
 import { materialConfigFromSettings } from '../design-system/liquid-glass/LiquidGlassOptics.ts';
 import {
   StudioButton,
@@ -47,6 +57,174 @@ const FAMILY_LABEL: Record<GlassFamily, string> = {
   clear: 'Clear',
   regular: 'Regular',
   frosted: 'Frosted',
+};
+
+const SCENE_BG_ESTIMATE: Record<Scene, { luminance: number; color: string }> = {
+  colorful: { luminance: 0.42, color: '#5E5CE6' },
+  'light-ui': { luminance: 0.88, color: '#F1F4F8' },
+  'dark-ui': { luminance: 0.11, color: '#1A1D24' },
+  swatches: { luminance: 0.46, color: '#78718C' },
+  contrast: { luminance: 0.50, color: '#808080' },
+  desktop: { luminance: 0.35, color: '#3B4252' },
+};
+
+interface ContrastLabSurfaceCase {
+  id: string;
+  label: string;
+  category: 'surface' | 'wallpaper' | 'material';
+  defaultMaterial: GlassMaterialCategory;
+  preset: GlassMaterialPresetId;
+  appearance: GlassAppearanceMode;
+  tint: string;
+  opacityOverride?: number;
+  backgroundLuminance: number;
+  backgroundColor: string;
+  backdropCss: string;
+  description: string;
+}
+
+const CONTRAST_SURFACE_CASES: ContrastLabSurfaceCase[] = [
+  {
+    id: 'white-glass',
+    label: 'White Glass',
+    category: 'surface',
+    defaultMaterial: 'frosted',
+    preset: 'light',
+    appearance: 'light',
+    tint: '#FFFFFF',
+    opacityOverride: 0.62,
+    backgroundLuminance: 0.94,
+    backgroundColor: '#F8FAFC',
+    backdropCss: 'linear-gradient(135deg, #F8FAFC 0%, #E2E8F0 100%)',
+    description: 'High-luminance white frosted panel',
+  },
+  {
+    id: 'black-glass',
+    label: 'Black Glass',
+    category: 'surface',
+    defaultMaterial: 'regular',
+    preset: 'dark',
+    appearance: 'dark',
+    tint: '#090C14',
+    opacityOverride: 0.72,
+    backgroundLuminance: 0.04,
+    backgroundColor: '#05070B',
+    backdropCss: 'linear-gradient(135deg, #05070B 0%, #111827 100%)',
+    description: 'Deep obsidian smoked glass panel',
+  },
+  {
+    id: 'light-gray-glass',
+    label: 'Light Gray Glass',
+    category: 'surface',
+    defaultMaterial: 'regular',
+    preset: 'light',
+    appearance: 'light',
+    tint: '#D8DDE6',
+    opacityOverride: 0.46,
+    backgroundLuminance: 0.72,
+    backgroundColor: '#D8DDE6',
+    backdropCss: 'linear-gradient(135deg, #CBD5E1 0%, #E2E8F0 100%)',
+    description: 'Neutral neutral-light mid-bright glass',
+  },
+  {
+    id: 'dark-gray-glass',
+    label: 'Dark Gray Glass',
+    category: 'surface',
+    defaultMaterial: 'frosted',
+    preset: 'dark',
+    appearance: 'dark',
+    tint: '#2B313D',
+    opacityOverride: 0.56,
+    backgroundLuminance: 0.16,
+    backgroundColor: '#2B313D',
+    backdropCss: 'linear-gradient(135deg, #1E2430 0%, #334155 100%)',
+    description: 'Slate charcoal frosted glass',
+  },
+  {
+    id: 'colorful-background',
+    label: 'Colorful Background',
+    category: 'wallpaper',
+    defaultMaterial: 'regular',
+    preset: 'regular',
+    appearance: 'adaptive',
+    tint: '#8B5CF6',
+    backgroundLuminance: 0.36,
+    backgroundColor: '#6D28D9',
+    backdropCss: 'linear-gradient(135deg, #06B6D4 0%, #7C3AED 52%, #EC4899 100%)',
+    description: 'High-saturation prism backdrop',
+  },
+  {
+    id: 'bright-wallpaper',
+    label: 'Bright Wallpaper',
+    category: 'wallpaper',
+    defaultMaterial: 'clear',
+    preset: 'clear',
+    appearance: 'adaptive',
+    tint: '#FFFFFF',
+    backgroundLuminance: 0.89,
+    backgroundColor: '#E0F2FE',
+    backdropCss: 'linear-gradient(135deg, #BAE6FD 0%, #F8FAFC 55%, #FEF3C7 100%)',
+    description: 'Daylight sky & bright pastel cloud wallpaper',
+  },
+  {
+    id: 'dark-wallpaper',
+    label: 'Dark Wallpaper',
+    category: 'wallpaper',
+    defaultMaterial: 'clear',
+    preset: 'clear',
+    appearance: 'adaptive',
+    tint: '#0F172A',
+    backgroundLuminance: 0.09,
+    backgroundColor: '#1E113A',
+    backdropCss: 'linear-gradient(135deg, #090617 0%, #3B1674 60%, #1E1B4B 100%)',
+    description: 'Purple Glow midnight wallpaper',
+  },
+  {
+    id: 'clear-material',
+    label: 'Clear Material',
+    category: 'material',
+    defaultMaterial: 'clear',
+    preset: 'clear',
+    appearance: 'adaptive',
+    tint: '#FFFFFF',
+    backgroundLuminance: 0.64,
+    backgroundColor: '#7DD3FC',
+    backdropCss: 'linear-gradient(135deg, #38BDF8 0%, #FDE047 52%, #F472B6 100%)',
+    description: 'Low-fill clear optical glass over vivid scene',
+  },
+  {
+    id: 'regular-material',
+    label: 'Regular Material',
+    category: 'material',
+    defaultMaterial: 'regular',
+    preset: 'regular',
+    appearance: 'adaptive',
+    tint: '#FFFFFF',
+    backgroundLuminance: 0.24,
+    backgroundColor: '#3730A3',
+    backdropCss: 'linear-gradient(135deg, #1E293B 0%, #4F46E5 55%, #0EA5E9 100%)',
+    description: 'Balanced standard Liquid Glass surface',
+  },
+  {
+    id: 'frosted-material',
+    label: 'Frosted Material',
+    category: 'material',
+    defaultMaterial: 'frosted',
+    preset: 'thick',
+    appearance: 'light',
+    tint: '#FFFFFF',
+    opacityOverride: 0.56,
+    backgroundLuminance: 0.78,
+    backgroundColor: '#E2E8F0',
+    backdropCss: 'linear-gradient(135deg, #CBD5E1 0%, #FFFFFF 52%, #E2E8F0 100%)',
+    description: 'Thick diffused frost surface',
+  },
+];
+
+const MATERIAL_PRESET_FOR_CATEGORY: Record<GlassMaterialCategory, GlassMaterialPresetId> = {
+  clear: 'clear',
+  regular: 'regular',
+  frosted: 'thick',
 };
 
 interface Tuning {
@@ -195,6 +373,7 @@ function paintScene(g: CanvasRenderingContext2D, scene: Scene, W: number, H: num
 }
 
 export function GlassLabPage() {
+  const { theme } = useLiquidGlass();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bgRef = useRef<HTMLCanvasElement | null>(null);
   const glRef = useRef<HTMLCanvasElement | null>(null);
@@ -209,8 +388,65 @@ export function GlassLabPage() {
   const statsRef = useRef({ draw: 0, upload: 0, frames: 0, since: performance.now() });
   const desktopReadyRef = useRef(false);
   const timeRef = useRef(0);
+  const [labMaterialFilter, setLabMaterialFilter] = useState<'all' | GlassMaterialCategory>('all');
+  const [labHighContrast, setLabHighContrast] = useState(false);
 
   const tiles = useMemo(() => layoutTiles(stageW, STAGE_H, tuning.size), [stageW, tuning.size]);
+
+  const tileForegrounds = useMemo(() => {
+    const bgEst = SCENE_BG_ESTIMATE[scene];
+    const out = new Map<string, ReturnType<typeof resolveLensForeground>>();
+    for (const t of tiles) {
+      out.set(
+        t.key,
+        resolveLensForeground({
+          family: t.family,
+          isLightSurface: t.light,
+          veilAlpha: tuning.tint * 0.45,
+          backgroundLuminance: bgEst.luminance,
+          backgroundColor: bgEst.color,
+        })
+      );
+    }
+    return out;
+  }, [tiles, scene, tuning.tint]);
+
+  const contrastLabResults = useMemo(() => {
+    return CONTRAST_SURFACE_CASES.map((item) => {
+      const materialCategory =
+        labMaterialFilter === 'all' ? item.defaultMaterial : labMaterialFilter;
+      const preset =
+        labMaterialFilter === 'all'
+          ? item.preset
+          : MATERIAL_PRESET_FOR_CATEGORY[labMaterialFilter];
+      const resolved = LiquidGlassEngine.resolve(
+        {
+          preset,
+          appearance: item.appearance,
+          tint: item.tint,
+          ...(item.opacityOverride !== undefined && labMaterialFilter === 'all'
+            ? { opacity: item.opacityOverride }
+            : {}),
+          borderRadius: 16,
+          backgroundLuminance: item.backgroundLuminance,
+          backgroundColor: item.backgroundColor,
+          highContrast: labHighContrast,
+          shadowIntensity: 0,
+        },
+        theme
+      );
+      return {
+        item,
+        materialCategory,
+        resolved,
+      };
+    });
+  }, [labMaterialFilter, labHighContrast, theme]);
+
+  const aaPassCount = useMemo(
+    () => contrastLabResults.filter((r) => r.resolved.appearanceInfo.primaryContrast >= 4.5).length,
+    [contrastLabResults]
+  );
 
   const params = useMemo(() => {
     const cfg = materialConfigFromSettings(
@@ -503,23 +739,35 @@ export function GlassLabPage() {
           className="pointer-events-none absolute inset-0"
           style={{ width: stageW, height: STAGE_H }}
         />
-        {tiles.map((t) => (
-          <div
-            key={`${t.key}-label`}
-            className="pointer-events-none absolute flex flex-col items-center justify-center text-center"
-            style={{
-              left: t.x,
-              top: t.y,
-              width: t.w,
-              height: t.h,
-              color: t.light ? '#0b0b0c' : '#ffffff',
-              textShadow: lensLabelShadow(t.light),
-            }}
-          >
-            <span className="text-[13px] font-semibold leading-tight">{t.label}</span>
-            {t.sub && <span className="mt-1 text-[11px] font-medium opacity-75">{t.sub}</span>}
-          </div>
-        ))}
+        {tiles.map((t) => {
+          const fg = tileForegrounds.get(t.key);
+          return (
+            <div
+              key={`${t.key}-label`}
+              data-foreground-scheme={fg?.appearanceInfo.foregroundScheme}
+              className="pointer-events-none absolute flex flex-col items-center justify-center text-center"
+              style={{
+                ...(fg?.cssVars as React.CSSProperties),
+                left: t.x,
+                top: t.y,
+                width: t.w,
+                height: t.h,
+                color: fg?.tokens.primary ?? (t.light ? '#0F172A' : '#F8FAFC'),
+                textShadow: lensLabelShadow(fg ? fg.appearanceInfo.foregroundScheme === 'dark-content' : t.light),
+              }}
+            >
+              <span className="text-[13px] font-semibold leading-tight text-fg-primary">
+                {t.label}
+              </span>
+              {t.sub && (
+                <span className="mt-1 text-[11px] font-medium text-fg-secondary">
+                  {t.sub}
+                  {fg ? ` · ${fg.appearanceInfo.primaryContrast.toFixed(1)}:1` : ''}
+                </span>
+              )}
+            </div>
+          );
+        })}
         {!glOk && (
           <div className="absolute inset-0 grid place-items-center bg-black/60 text-sm text-white">
             WebGL2 is unavailable: the glass falls back to its CSS look.
@@ -550,6 +798,141 @@ export function GlassLabPage() {
           </div>
         </StudioSection>
       </div>
+
+      <StudioSection
+        title="Typography & Adaptive Contrast Lab"
+        description="Live verification using LiquidGlassEngine.resolve() and semantic CSS tokens across white, black, gray, colorful, wallpaper, and Clear/Regular/Frosted glass surfaces."
+      >
+        <div data-contrast-lab className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--app-bg)] p-1">
+              {(['all', 'clear', 'regular', 'frosted'] as const).map((mat) => {
+                const active = labMaterialFilter === mat;
+                return (
+                  <button
+                    key={mat}
+                    type="button"
+                    data-lab-material={mat}
+                    onClick={() => setLabMaterialFilter(mat)}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium capitalize transition ${
+                      active
+                        ? 'bg-[var(--accent)] text-white shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-white'
+                    }`}
+                  >
+                    {mat === 'all' ? 'All Materials (Spec Matrix)' : `${mat} Over All Surfaces`}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span
+                data-lab-summary
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1 text-[11px] font-semibold text-emerald-300"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {aaPassCount}/{contrastLabResults.length} WCAG AA Pass (&gt;= 4.5:1)
+              </span>
+              <div className="min-w-[180px]">
+                <StudioToggle
+                  checked={labHighContrast}
+                  onChange={setLabHighContrast}
+                  label="High Contrast"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {contrastLabResults.map(({ item, materialCategory, resolved }) => {
+              const info = resolved.appearanceInfo;
+              const passPrimary = info.primaryContrast >= 4.5;
+              const passSecondary = info.secondaryContrast >= 3.0;
+              return (
+                <div
+                  key={item.id}
+                  data-contrast-card={item.id}
+                  className="overflow-hidden rounded-2xl border border-[var(--border-subtle)] p-3"
+                  style={{ background: item.backdropCss }}
+                >
+                  <div
+                    data-foreground-scheme={info.foregroundScheme}
+                    data-glass-material={info.material}
+                    data-contrast-mode={info.contrastMode}
+                    style={resolved.containerStyle}
+                    className="relative space-y-2.5 p-3.5"
+                  >
+                    {/* Specimen 1 & 2 & 6: Primary Heading, Secondary Heading, Icon */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h4 className="text-[13px] font-bold leading-tight text-fg-primary">
+                          {item.label}
+                        </h4>
+                        <p className="text-[11px] font-semibold text-fg-secondary">
+                          {materialCategory.toUpperCase()} · {info.foregroundScheme}
+                        </p>
+                      </div>
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-glass-subtle text-fg-icon">
+                        <Sparkles className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+
+                    {/* Specimen 3, 4, 5: Body text, Description, Metadata */}
+                    <div className="space-y-1">
+                      <p className="text-[12px] font-medium leading-snug text-fg-primary">
+                        Primary body text remains crisp on every surface.
+                      </p>
+                      <p className="text-[11px] leading-snug text-fg-secondary">
+                        {item.description}
+                      </p>
+                      <p className="text-[10px] font-medium text-fg-tertiary">
+                        Metadata · Lum {info.effectiveLuminance.toFixed(2)} · {info.contrastMode} contrast
+                      </p>
+                    </div>
+
+                    {/* Specimen 7, 8, 9: Button, Selected Item, Disabled Item */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-lg border border-glass-border bg-glass-subtle px-2.5 py-1 text-[10.5px] font-medium text-fg-primary transition hover:bg-glass-hover"
+                      >
+                        <Sliders className="h-3 w-3 text-fg-icon" />
+                        Button
+                      </button>
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-glass-border-strong bg-glass-active px-2.5 py-1 text-[10.5px] font-semibold text-fg-primary">
+                        <Check className="h-3 w-3 text-fg-interactive" />
+                        Selected
+                      </span>
+                      <span
+                        aria-disabled="true"
+                        className="inline-flex items-center rounded-lg px-2 py-1 text-[10.5px] font-medium text-fg-disabled"
+                      >
+                        Disabled
+                      </span>
+                    </div>
+
+                    {/* Live WCAG Contrast Telemetry Bar */}
+                    <div className="flex items-center justify-between gap-2 border-t border-glass-border pt-2 text-[10px] font-tabular">
+                      <span className="inline-flex items-center gap-1 font-semibold text-fg-primary">
+                        {passPrimary ? (
+                          <CheckCircle2 className="h-3 w-3 text-fg-success" />
+                        ) : (
+                          <AlertTriangle className="h-3 w-3 text-fg-warning" />
+                        )}
+                        Primary {info.primaryContrast.toFixed(1)}:1 ({passPrimary ? 'AA' : 'Low'})
+                      </span>
+                      <span className="text-fg-secondary">
+                        Secondary {info.secondaryContrast.toFixed(1)}:1 ({passSecondary ? 'Pass' : 'Warn'})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </StudioSection>
     </div>
   );
 }
