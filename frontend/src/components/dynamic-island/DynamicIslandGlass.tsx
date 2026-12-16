@@ -52,6 +52,9 @@ import type {
 } from '../../types/liquidGlass';
 import { getIslandTheme, getThemeSolidHex } from './islandThemes';
 import { AudioReactiveGlow } from './lighting/AudioReactiveGlow';
+import { glowColorFromArtwork, musicGlowStrength, musicGlowTarget, stepMusicGlow } from './lighting/musicEdgeGlow';
+import { getLatestSpectrum, subscribeSpectrum } from '../../media/spectrumBus';
+import type { IslandEdgeCue } from './notch/islandHudQueue';
 import { GlassReflection } from './lighting/GlassReflection';
 import { AudioVisualizer } from './visualizer/AudioVisualizer';
 import {
@@ -116,6 +119,12 @@ interface DynamicIslandGlassProps {
   /** Container top offset in px when floating as Dynamic Island (0 when attached as Notch). */
   topOffsetPx?: number;
   spectrum?: AudioSpectrumFrame;
+  /** Edge glow in the artwork's colour, pulsing with the beat while media plays. */
+  musicGlow?: boolean;
+  /** One-shot light on the edge (charger plugged in / battery low); a new `seq` replays it. */
+  edgeCue?: { kind: IslandEdgeCue; seq: number } | null;
+  /** Bump to give the island a short sideways shake (timer finished, battery low). */
+  shakeSeq?: number;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
   onMouseMove: () => void;
@@ -154,6 +163,9 @@ export function DynamicIslandGlass({
   playEntranceOnMount = false,
   topOffsetPx,
   spectrum,
+  musicGlow = false,
+  edgeCue = null,
+  shakeSeq = 0,
   onMouseEnter,
   onMouseLeave,
   onMouseMove,
@@ -528,6 +540,7 @@ export function DynamicIslandGlass({
     soft: `lg-soft-${uid}`,
     clip: `lg-clip-${uid}`,
     refract: `lg-refract-${uid}`,
+    halo: `lg-halo-${uid}`,
   };
 
   // Imperative Motion springs drive size, radius AND every optical layer's geometry in lockstep
@@ -1188,6 +1201,60 @@ export function DynamicIslandGlass({
   silhouetteRef.current = silhouette;
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
+
+  // ── Music edge glow: intensity follows the beat at frame rate, without React renders ──
+  // Mounted for the whole media session; playback only moves the target, so a pause, a quiet
+  // passage or a brief playback-state blip fades smoothly instead of popping on and off.
+  const musicGlowMounted = musicGlow && hasMediaSession;
+  const musicGlowColor = glowColorFromArtwork(ambient.palette.primary);
+  const musicGlowPeak = musicGlowStrength(themeId);
+  const musicGlowRef = useRef<SVGGElement | null>(null);
+  const musicGlowLevelRef = useRef(0);
+  const glowPlaying = !!isPlaying;
+  useEffect(() => {
+    const el = musicGlowRef.current;
+    if (!musicGlowMounted || !el) return;
+    if (reducedMotion) {
+      musicGlowLevelRef.current = glowPlaying ? 0.4 : 0;
+      el.style.opacity = (musicGlowLevelRef.current * musicGlowPeak).toFixed(3);
+      return;
+    }
+    let latest = getLatestSpectrum();
+    const unsubscribe = subscribeSpectrum((frame) => {
+      latest = frame;
+    });
+    let last = performance.now();
+    let raf = requestAnimationFrame(function tick(now) {
+      const level = stepMusicGlow(
+        musicGlowLevelRef.current,
+        musicGlowTarget(latest, glowPlaying, now),
+        now - last
+      );
+      last = now;
+      musicGlowLevelRef.current = level;
+      el.style.opacity = (level * musicGlowPeak).toFixed(3);
+      // Paused and fully faded: nothing left to animate until playback resumes.
+      if (!glowPlaying && level < 0.002) {
+        el.style.opacity = '0';
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      unsubscribe();
+    };
+  }, [musicGlowMounted, glowPlaying, reducedMotion, musicGlowPeak]);
+
+  // ── Shake: a short sideways wiggle on the shared x value (never during an entrance) ──
+  useEffect(() => {
+    if (!shakeSeq || reducedMotion || entranceRunningRef.current) return;
+    const controls = animate(exMv, [0, -7, 6, -4, 3, -1.5, 0], { duration: 0.55, ease: 'easeInOut' });
+    return () => {
+      controls.stop();
+      exMv.set(0);
+    };
+  }, [shakeSeq]);
   const entrancePlaySeqRef = useRef(0);
 
   const waitForCompositorSettled = (seq: number, maxWaitMs = 1500): Promise<boolean> =>
@@ -1682,7 +1749,8 @@ export function DynamicIslandGlass({
         >
           <defs>
             <path id={ids.fill} ref={fillPathRef} d={initialPaths.fillPath} />
-            <path id={ids.edge} ref={edgePathRef} d={initialPaths.edgePath} />
+            {/* pathLength normalises dash lengths for the edge cue's running light. */}
+            <path id={ids.edge} ref={edgePathRef} d={initialPaths.edgePath} pathLength={100} />
             <clipPath id={ids.clip}>
               <use href={`#${ids.fill}`} />
             </clipPath>
@@ -1833,6 +1901,9 @@ export function DynamicIslandGlass({
                 <feGaussianBlur stdDeviation={optics.innerShadow.blur} />
               </filter>
             )}
+            <filter id={ids.halo} x="-10%" y="-30%" width="120%" height="160%">
+              <feGaussianBlur stdDeviation={2.6} />
+            </filter>
           </defs>
           <g clipPath={`url(#${ids.clip})`}>
             {/* Inner shadow (soft, curvature-following) */}
@@ -1941,6 +2012,61 @@ export function DynamicIslandGlass({
         >
           {children}
         </div>
+
+        {/* Edge glow & cues above the content, so an opaque card (status toast, expanded player)
+            never hides them; both are clipped to the inside of the contour. */}
+        <svg ref={registerSvg} aria-hidden viewBox={vb0} className={`${svgLayer} z-[11]`}>
+          <g clipPath={`url(#${ids.clip})`}>
+            {/* Music: the edge glows in the artwork's colour, its intensity following the beat.
+                Drawn on the contour itself, so in Notch mode it curves through both ears. */}
+            {musicGlowMounted && (
+              <g ref={musicGlowRef} style={{ opacity: 0, willChange: 'opacity' }}>
+                <use
+                  href={`#${ids.edge}`}
+                  fill="none"
+                  stroke={musicGlowColor}
+                  strokeWidth={musicGlowPeak >= 1 ? 12 : 9}
+                  strokeOpacity={0.8}
+                  filter={`url(#${ids.halo})`}
+                  style={{ transition: 'stroke 600ms ease' }}
+                />
+                <use
+                  href={`#${ids.edge}`}
+                  fill="none"
+                  stroke={musicGlowColor}
+                  strokeWidth={2.4}
+                  strokeOpacity={0.95}
+                  style={{ transition: 'stroke 600ms ease' }}
+                />
+              </g>
+            )}
+            {/* Charger plugged in: a light runs around the edge; battery low: the edge pulses red. */}
+            {edgeCue && (
+              <g
+                key={edgeCue.seq}
+                className={`island-edge-cue island-edge-cue--${edgeCue.kind}${reducedMotion ? ' island-edge-cue--still' : ''}`}
+              >
+                <use
+                  href={`#${ids.edge}`}
+                  className="island-edge-cue__stroke"
+                  fill="none"
+                  stroke={edgeCue.kind === 'charging' ? '#34D399' : '#F43F5E'}
+                  strokeWidth={10}
+                  strokeLinecap="round"
+                  filter={`url(#${ids.halo})`}
+                />
+                <use
+                  href={`#${ids.edge}`}
+                  className="island-edge-cue__stroke"
+                  fill="none"
+                  stroke={edgeCue.kind === 'charging' ? '#A7F3D0' : '#FDA4AF'}
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                />
+              </g>
+            )}
+          </g>
+        </svg>
       </div>
     </div>
   );

@@ -174,23 +174,11 @@ function defaultExpandedViewForActivity(
   }
 }
 
-function isMediaCompactMusicPill(activity: IslandActivity | null): boolean {
-  if (!activity || activity.type !== 'MEDIA') return false;
-  const payload = activity.payload as MediaActivityPayload;
-  return Boolean(payload.media.has_session && payload.contentType === 'music');
-}
-
-function shouldHoverExpandToExpanded(activity: IslandActivity | null): boolean {
-  if (!activity) return false;
-  if (activity.type === 'MEDIA') {
-    const payload = activity.payload as MediaActivityPayload;
-    return (
-      Boolean(payload.media.has_session && payload.media.is_playing) &&
-      !payload.pinnedUnavailable &&
-      !isMediaCompactMusicPill(activity)
-    );
+function canHoverExpand(activity: IslandActivity | null): boolean {
+  if (activity?.type === 'MEDIA') {
+    return !(activity.payload as MediaActivityPayload).pinnedUnavailable;
   }
-  return false;
+  return true;
 }
 
 /**
@@ -540,18 +528,23 @@ export function reduceIslandController(
       const primary = state.primaryActivityId ? state.activities[state.primaryActivityId] : null;
       let nextPresentation = state.presentation;
       let nextReason = state.interaction.expansionReason;
+      let nextView = state.activeExpandedView;
 
-      if (state.presentation === 'MINIMAL') {
-        nextPresentation = 'COMPACT';
-        nextReason = 'hover';
-      } else if (state.presentation === 'COMPACT' && shouldHoverExpandToExpanded(primary)) {
+      // Hovering opens the island just like a click does (same view), and leaving collapses it
+      // again (expansionReason 'hover'). A pin whose app is gone has nothing to open.
+      if (
+        (state.presentation === 'MINIMAL' || state.presentation === 'COMPACT') &&
+        canHoverExpand(primary)
+      ) {
         nextPresentation = 'EXPANDED';
         nextReason = 'hover';
+        nextView = defaultExpandedViewForActivity(primary, state.policy.defaultExpandedView);
       }
 
       return bumpEpoch({
         ...state,
         presentation: nextPresentation,
+        activeExpandedView: nextView,
         interaction: {
           ...state.interaction,
           hovered: true,

@@ -19,6 +19,7 @@ use crate::services::app_icon_service::ApplicationIconService;
 use crate::services::app_identity_service::ApplicationIdentityService;
 use crate::services::app_state_manager::ApplicationStateManager;
 use crate::services::island_service::IslandService;
+use crate::services::music_import::UniversalMusicImporter;
 use crate::services::notification_manager::NotificationManager;
 use crate::services::queue_service::QueueService;
 use crate::services::screen_time::ScreenTimeService;
@@ -35,6 +36,7 @@ pub struct AppState {
     pub paths: AppPaths,
     pub island: IslandService,
     pub queue: QueueService,
+    pub music_import: Arc<UniversalMusicImporter>,
     pub audio_viz: AudioVisualizerService,
     pub osd: OsdWatcher,
     pub app_icons: Arc<ApplicationIconService>,
@@ -249,6 +251,9 @@ pub fn run() {
             // Smart Island: event-driven foreground observation + placement worker.
             crate::services::smart_island::start(app.handle().clone());
 
+            // Island status toasts: startup / wake greeting, network, Bluetooth, charger.
+            crate::services::system_alerts::start(app.handle().clone());
+
             if workspace.island.enabled && workspace.island.overlay_window_open {
                 let _ = IslandWindowManager::open_or_update(
                     app.handle(),
@@ -276,11 +281,14 @@ pub fn run() {
             }
             let screen_time = ScreenTimeService::new(&paths.data_dir, app_identity.clone());
 
+            let music_import = Arc::new(UniversalMusicImporter::new(&db, queue.spotify_provider()));
+
             app.manage(AppState {
                 db,
                 paths,
                 island,
                 queue,
+                music_import,
                 audio_viz,
                 osd,
                 app_icons,
@@ -411,6 +419,18 @@ pub fn run() {
             commands::queue::connect_spotify_oauth,
             commands::queue::disconnect_spotify_oauth,
             commands::queue::refresh_external_queue,
+            commands::music_library::music_import_detect,
+            commands::music_library::music_import_prepare,
+            commands::music_library::music_import_commit,
+            commands::music_library::music_import_cancel,
+            commands::music_library::music_import_settings,
+            commands::music_library::music_import_set_youtube_key,
+            commands::music_library::music_import_set_soundcloud_credentials,
+            commands::music_library::music_import_read_shortcut,
+            commands::music_library::music_library_list,
+            commands::music_library::music_library_tracks,
+            commands::music_library::music_library_delete,
+            commands::music_library::music_library_open,
         ])
         .on_window_event(|window, event| {
             WindowLifecycleManager::handle_main_window_event(window, event);

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useI18n } from '../../../localization';
 import { startNotchServices } from './notchStores';
+import { POMODORO_ROUNDS, pomodoroMinutes } from './pomodoro';
 import { playPleasantChime } from './useNotchUtilities';
 
 /**
@@ -17,6 +18,19 @@ export function NotchServices() {
       () => ({
         timerTitle: tRef.current('dynamic-island:utilities.timerFinishedTitle'),
         timerBody: tRef.current('dynamic-island:utilities.timerFinishedBody'),
+        pomodoroStarted: (next) => {
+          const vars = { round: next.round, total: POMODORO_ROUNDS, minutes: pomodoroMinutes(next.phase) };
+          const key =
+            next.phase === 'focus' ? 'pomodoroFocus' : next.phase === 'long_break' ? 'pomodoroLongBreak' : 'pomodoroBreak';
+          return {
+            title: tRef.current(`dynamic-island:utilities.${key}Title`),
+            body: tRef.current(`dynamic-island:utilities.${key}Body`, vars),
+          };
+        },
+        pomodoroCycleDone: {
+          title: tRef.current('dynamic-island:utilities.pomodoroDoneTitle'),
+          body: tRef.current('dynamic-island:utilities.pomodoroDoneBody'),
+        },
         bedtimeTitle: tRef.current('dynamic-island:utilities.bedtimeTitle'),
         bedtimeBody: tRef.current('dynamic-island:utilities.bedtimeBody'),
         wakeTitle: tRef.current('dynamic-island:utilities.wakeTitle'),

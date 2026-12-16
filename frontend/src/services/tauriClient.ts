@@ -40,12 +40,33 @@ import type {
   SystemTelemetry,
 } from '../types/liquidGlass';
 
+import type {
+  DetectedResource,
+  ImportErrorPayload,
+  ImportPreview,
+  ImportProgress,
+  ImportedPlaylist,
+  ImportedTrack,
+  LibraryQuery,
+  MusicImportSettings,
+} from '../types/musicLibrary';
+
 export interface ScreenshotOutcome {
   method: 'snip' | 'capture';
   width?: number | null;
   height?: number | null;
   saved_path?: string | null;
   copied_to_clipboard: boolean;
+}
+
+/** Browser-preview fallback for features that only exist in the desktop app. */
+function desktopOnly(): never {
+  const err: ImportErrorPayload = {
+    // `blocked` offers no follow-up action: there is nothing to configure outside the desktop app.
+    code: 'blocked',
+    message: 'Music import is available in the WinTheme Studio desktop app.',
+  };
+  throw err;
 }
 
 export function formatIpcError(err: unknown, fallback = 'Operation failed'): string {
@@ -107,6 +128,8 @@ let previewWorkspace: LiquidGlassWorkspace = {
     audio_visualization_enabled: true,
     visualization_fps: 30,
     system_hud_enabled: true,
+    system_alerts_enabled: true,
+    music_edge_glow_enabled: true,
     hide_windows_osd: false,
     appearance_mode: 'adaptive',
     enable_hover_expansion: true,
@@ -1080,5 +1103,56 @@ export const tauriClient = {
     return listen<NotificationListenerSnapshot>('notifications:listener-status', (ev) => {
       handler(ev.payload);
     });
+  },
+
+  // ── Universal Music Importer / Music Library ────────────────────────────────
+  musicImportDetect: (input: string) =>
+    call<DetectedResource>('music_import_detect', { input }, desktopOnly),
+
+  musicImportPrepare: (jobId: string, input: string) =>
+    call<ImportPreview>('music_import_prepare', { jobId, input }, desktopOnly),
+
+  musicImportCommit: (jobId: string) =>
+    call<ImportedPlaylist>('music_import_commit', { jobId }, desktopOnly),
+
+  musicImportCancel: (jobId: string) =>
+    call<boolean>('music_import_cancel', { jobId }, () => false),
+
+  musicImportSettings: () =>
+    call<MusicImportSettings>('music_import_settings', undefined, desktopOnly),
+
+  musicImportSetYoutubeKey: (apiKey: string | null) =>
+    call<MusicImportSettings>('music_import_set_youtube_key', { apiKey }, desktopOnly),
+
+  musicImportSetSoundcloudCredentials: (clientId: string | null, clientSecret: string | null) =>
+    call<MusicImportSettings>(
+      'music_import_set_soundcloud_credentials',
+      { clientId, clientSecret },
+      desktopOnly
+    ),
+
+  musicImportReadShortcut: (path: string) =>
+    call<string>('music_import_read_shortcut', { path }, desktopOnly),
+
+  musicLibraryList: (query: LibraryQuery) =>
+    call<ImportedPlaylist[]>('music_library_list', { query }, () => []),
+
+  musicLibraryTracks: (playlistId: string, offset: number, limit: number) =>
+    call<ImportedTrack[]>('music_library_tracks', { playlistId, offset, limit }, () => []),
+
+  musicLibraryDelete: (playlistId: string) =>
+    call<boolean>('music_library_delete', { playlistId }, () => false),
+
+  musicLibraryOpen: (playlistId: string, trackId?: string | null) =>
+    call<void>('music_library_open', { playlistId, trackId: trackId ?? null }, desktopOnly),
+
+  onMusicImportProgress: async (handler: (progress: ImportProgress) => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => undefined;
+    return listen<ImportProgress>('music-import:progress', (ev) => handler(ev.payload));
+  },
+
+  onMusicLibraryChanged: async (handler: () => void): Promise<UnlistenFn> => {
+    if (!isTauriRuntime()) return () => undefined;
+    return listen('music-library:changed', () => handler());
   },
 };

@@ -209,6 +209,16 @@
 }
 
 /* Compact island pill: spinning vinyl artwork (compositor-only transform). */
+/* Music Library: indeterminate progress sweep (provider hasn't reported a total yet). */
+@keyframes library-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
 @keyframes island-vinyl-spin {
   to {
     transform: rotate(360deg);
@@ -241,4 +251,72 @@
 }
 .liquid-glass-scroll-x:hover::-webkit-scrollbar-thumb {
   background: var(--glass-border-strong);
+}
+
+/* Dynamic Island edge cues (drawn on the island contour, which has pathLength 100). */
+.island-edge-cue {
+  opacity: 0;
+  pointer-events: none;
+}
+.island-edge-cue--charging {
+  animation: island-edge-cue-fade 2.6s ease-out forwards;
+}
+.island-edge-cue--charging .island-edge-cue__stroke {
+  stroke-dasharray: 22 78;
+  animation: island-edge-cue-run 2.6s cubic-bezier(0.45, 0.05, 0.25, 1) forwards;
+}
+.island-edge-cue--low_battery {
+  animation: island-edge-cue-pulse 2.2s ease-in-out forwards;
+}
+.island-edge-cue--still,
+.island-edge-cue--still .island-edge-cue__stroke {
+  stroke-dasharray: none;
+  animation: island-edge-cue-still 2.4s ease-in-out forwards;
+}
+@keyframes island-edge-cue-run {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -200;
+  }
+}
+@keyframes island-edge-cue-fade {
+  0% {
+    opacity: 0;
+  }
+  10%,
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes island-edge-cue-pulse {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  18%,
+  52% {
+    opacity: 1;
+  }
+  35%,
+  70% {
+    opacity: 0.25;
+  }
+  82% {
+    opacity: 0.8;
+  }
+}
+@keyframes island-edge-cue-still {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  25%,
+  70% {
+    opacity: 0.8;
+  }
 }

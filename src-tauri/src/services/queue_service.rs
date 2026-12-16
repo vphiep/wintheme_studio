@@ -912,6 +912,11 @@ impl QueueService {
         self.spotify.status()
     }
 
+    /// Shared Spotify OAuth session (one sign-in serves both Up Next and playlist import).
+    pub fn spotify_provider(&self) -> Arc<SpotifyQueueProvider> {
+        self.spotify.clone()
+    }
+
     pub fn set_spotify_client_id(
         &self,
         app: &AppHandle,

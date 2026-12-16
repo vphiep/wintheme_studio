@@ -87,6 +87,10 @@ pub struct SpotifyAuthStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_name: Option<String>,
     pub has_playback_scope: bool,
+    /// `playlist-read-private` granted (needed to import playlist items).
+    pub has_playlist_scope: bool,
+    /// Where the Client ID comes from: `built_in` (developer build config), `user`, or `none`.
+    pub client_id_source: String,
     pub availability: ExternalQueueAvailability,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_message: Option<String>,

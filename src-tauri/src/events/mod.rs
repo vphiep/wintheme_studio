@@ -19,6 +19,8 @@ pub const EVENT_NOTIFICATION_UPDATED: &str = "notifications:updated";
 pub const EVENT_NOTIFICATION_REMOVED: &str = "notifications:removed";
 pub const EVENT_NOTIFICATION_CENTER: &str = "notifications:center-updated";
 pub const EVENT_NOTIFICATION_LISTENER_STATUS: &str = "notifications:listener-status";
+pub const EVENT_MUSIC_IMPORT_PROGRESS: &str = "music-import:progress";
+pub const EVENT_MUSIC_LIBRARY_CHANGED: &str = "music-library:changed";
 
 pub fn emit_island_state(app: &AppHandle, state: &DynamicIslandState) {
     if let Err(err) = app.emit(EVENT_ISLAND_STATE, state) {

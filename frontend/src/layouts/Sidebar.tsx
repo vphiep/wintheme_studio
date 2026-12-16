@@ -4,6 +4,7 @@ import {
   Disc3,
   FlaskConical,
   Home,
+  Library,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
@@ -15,18 +16,26 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { MIT_LICENSE_TEXT } from '../constants/appLicense';
+import { MUSIC_LIBRARY_ENABLED } from '../constants/features';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type { NavSection } from '../types/settings';
 
-const PRIMARY_NAV_ITEMS: Array<{ id: NavSection; labelKey: string; icon: LucideIcon }> = [
+type NavItem = { id: NavSection; labelKey: string; icon: LucideIcon };
+
+const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'home', labelKey: 'common:nav.home', icon: Home },
   { id: 'appearance', labelKey: 'common:nav.appearance', icon: Palette },
   { id: 'lighting', labelKey: 'common:nav.lighting', icon: Sparkles },
   { id: 'media', labelKey: 'common:nav.media', icon: Disc3 },
+  { id: 'library', labelKey: 'common:nav.library', icon: Library },
   { id: 'behavior', labelKey: 'common:nav.behavior', icon: SlidersHorizontal },
   { id: 'glass-lab', labelKey: 'common:nav.glassLab', icon: FlaskConical },
 ];
+
+const PRIMARY_NAV_ITEMS: NavItem[] = ALL_NAV_ITEMS.filter(
+  (item) => item.id !== 'library' || MUSIC_LIBRARY_ENABLED
+);
 
 interface SidebarProps {
   collapsed: boolean;

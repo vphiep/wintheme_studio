@@ -60,6 +60,13 @@ pub struct DynamicIslandConfig {
     /// Show a volume / brightness HUD on the island when they change (NotchNook/MediaMate style).
     #[serde(default = "default_true")]
     pub system_hud_enabled: bool,
+    /// Small status toasts on the island: startup / wake greeting, Wi-Fi / Ethernet and
+    /// Bluetooth connections, charger plugged in or out.
+    #[serde(default = "default_true")]
+    pub system_alerts_enabled: bool,
+    /// Glow the island's edge in the artwork's colour, pulsing with the music's beat.
+    #[serde(default = "default_true")]
+    pub music_edge_glow_enabled: bool,
     /// Best-effort: hide the legacy Windows volume/brightness OSD while the island HUD is active.
     #[serde(default)]
     pub hide_windows_osd: bool,
@@ -523,6 +530,8 @@ impl Default for DynamicIslandConfig {
             audio_visualization_enabled: true,
             visualization_fps: 30,
             system_hud_enabled: true,
+            system_alerts_enabled: true,
+            music_edge_glow_enabled: true,
             hide_windows_osd: false,
             appearance_mode: IslandAppearanceMode::Adaptive,
             enable_hover_expansion: true,
@@ -551,12 +560,28 @@ impl Default for DynamicIslandConfig {
     }
 }
 
-/// Transient HUD payload for `island:hud` (volume / brightness changed outside the app).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Transient HUD payload for `island:hud`: volume / brightness changed outside the app
+/// (`kind` = `volume` | `brightness`), or a small system status toast (`kind` = `status`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IslandHudEvent {
     pub kind: String,
+    /// Volume / brightness percent, or the battery percent for power toasts.
     pub value: u8,
     pub muted: bool,
+    /// Status toasts only: `startup`, `wake`, `wifi_connected`, `ethernet_connected`,
+    /// `cellular_connected`, `network_lost`, `bluetooth_connected`, `bluetooth_disconnected`,
+    /// `charging`, `unplugged`. The frontend localises the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// Network name (SSID) or Bluetooth device name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Bluetooth device category (`audio`, `peripheral`, `phone`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Bluetooth device battery percent, when Windows reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -998,6 +1023,14 @@ pub struct SystemTelemetry {
     /// True while any app is capturing from the microphone (Windows privacy indicator).
     #[serde(default)]
     pub mic_in_use: bool,
+    /// True while any app is using the camera.
+    #[serde(default)]
+    pub camera_in_use: bool,
+    /// Display names of the apps using the microphone / camera right now.
+    #[serde(default)]
+    pub mic_apps: Vec<String>,
+    #[serde(default)]
+    pub camera_apps: Vec<String>,
     pub network_connected: bool,
     pub network_label: String,
     /// "wifi" | "ethernet" | "cellular" | "none"
@@ -1029,6 +1062,9 @@ impl Default for SystemTelemetry {
             muted: false,
             mic_active: false,
             mic_in_use: false,
+            camera_in_use: false,
+            mic_apps: Vec::new(),
+            camera_apps: Vec::new(),
             network_connected: true,
             network_label: "Wi-Fi 6E · Connected".into(),
             network_type: "wifi".into(),

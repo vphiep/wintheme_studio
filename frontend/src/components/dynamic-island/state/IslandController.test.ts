@@ -107,12 +107,14 @@ test('hover activation (~120ms) and mouse-leave collapse (400ms) follow approved
   assert.equal(c.state.interaction.hovered, false);
 
   h.advance(1);
-  assert.equal(c.state.presentation, 'COMPACT', 'activates at 120ms');
+  assert.equal(c.state.presentation, 'EXPANDED', 'hover opens the island at 120ms, like a click');
+  assert.equal(c.state.interaction.expansionReason, 'hover');
+  assert.equal(c.state.activeExpandedView, 'widgets', 'same view a click opens');
   assert.equal(c.state.interaction.hovered, true);
 
   c.dispatch({ type: 'POINTER_LEAVE' });
   h.advance(399);
-  assert.equal(c.state.presentation, 'COMPACT', 'must not collapse before 400ms');
+  assert.equal(c.state.presentation, 'EXPANDED', 'must not collapse before 400ms');
 
   h.advance(1);
   assert.equal(c.state.presentation, 'MINIMAL', 'collapses at 400ms');
@@ -139,7 +141,7 @@ test('rapid pointer movement creates no conflicting timers and re-hovering cance
   // Hover -> activate -> leave -> re-enter during 400ms collapse cancels collapse
   c.dispatch({ type: 'POINTER_ENTER' });
   h.advance(120);
-  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.state.presentation, 'EXPANDED');
 
   c.dispatch({ type: 'POINTER_LEAVE' });
   assert.equal(c.state.interaction.collapsePending, true);
@@ -147,7 +149,7 @@ test('rapid pointer movement creates no conflicting timers and re-hovering cance
   c.dispatch({ type: 'POINTER_ENTER' });
   assert.equal(c.state.interaction.collapsePending, false);
   h.advance(500);
-  assert.equal(c.state.presentation, 'COMPACT', 'hovering expanded/active content prevents collapse');
+  assert.equal(c.state.presentation, 'EXPANDED', 'hovering expanded/active content prevents collapse');
   c.dispose();
 });
 
@@ -157,7 +159,7 @@ test('clicking during a pending collapse cancels collapse and opens EXPANDED', (
 
   c.dispatch({ type: 'POINTER_ENTER' });
   h.advance(120);
-  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.state.presentation, 'EXPANDED');
 
   c.dispatch({ type: 'POINTER_LEAVE' });
   assert.equal(c.state.interaction.collapsePending, true);

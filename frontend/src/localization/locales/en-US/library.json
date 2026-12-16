@@ -1,0 +1,158 @@
+{
+  "title": "Music Library",
+  "subtitle": "Import playlists from YouTube, Spotify and SoundCloud. WinTheme saves track info and links only — music plays in each service's own app, and the Dynamic Island follows along.",
+  "import": {
+    "title": "Import a playlist",
+    "description": "Paste a link, drop an Internet shortcut, or scan a QR code. The service is detected automatically.",
+    "placeholder": "Paste a YouTube, YouTube Music, Spotify or SoundCloud playlist link",
+    "paste": "Paste",
+    "scan": "Scan QR",
+    "load": "Load playlist",
+    "clear": "Clear",
+    "dropHint": "Drop the link here",
+    "detecting": "Checking link…",
+    "detected": "{{provider}} playlist",
+    "detectedKind": {
+      "track": "{{provider}} track",
+      "album": "{{provider}} album",
+      "profile": "{{provider}} profile",
+      "mix": "{{provider}} mix",
+      "personal_list": "{{provider}} personal list"
+    },
+    "signIn": "Sign in with {{provider}}",
+    "signingIn": "Waiting for sign-in in your browser…",
+    "reconsent": "Sign in again to allow playlist access",
+    "addCredentials": "Set up credentials",
+    "phase": {
+      "resolving": "Resolving link…",
+      "metadata": "Reading playlist details…",
+      "tracks": "Loading tracks…",
+      "enriching": "Checking durations and availability…",
+      "ready": "Preparing preview…"
+    },
+    "progressCount": "{{fetched}} of {{total}}",
+    "progressCountOpen": "{{fetched}} loaded",
+    "cancel": "Cancel",
+    "confirmNew": "Add to Library",
+    "confirmUpdate": "Update in Library",
+    "saving": "Saving…",
+    "alreadyInLibrary": "Already in your library — importing again refreshes it.",
+    "summary": "{{count}} tracks",
+    "summaryUnavailable": "{{count}} unavailable",
+    "summaryDuration": "{{duration}} known length",
+    "previewShowing": "Showing the first {{shown}} of {{total}} tracks",
+    "saved": "Added to your library",
+    "warnings": {
+      "partial": "Some tracks are unavailable (private, deleted, region-restricted or blocked). They're kept and marked so you can see what's missing.",
+      "duplicates": "Duplicate entries skipped: {{count}}.",
+      "truncated": "This playlist is very large; only the first {{max}} tracks were imported.",
+      "count_mismatch": "The service reports more tracks than it returned. Some items may be hidden from third-party apps."
+    },
+    "retry": "Try again",
+    "editLink": "Check the link and try again.",
+    "rateLimitedIn": "Try again in {{seconds}}s.",
+    "summaryOne": "{{count}} track"
+  },
+  "qr": {
+    "title": "Scan a playlist QR code",
+    "hint": "Hold the QR code up to your camera. Nothing is recorded or uploaded.",
+    "starting": "Starting camera…",
+    "noCamera": "No camera is available. You can choose an image of the QR code instead.",
+    "denied": "Camera access was blocked. Allow it, or choose an image of the QR code instead.",
+    "chooseImage": "Choose image",
+    "noCode": "No QR code found in that image.",
+    "notLink": "That QR code doesn't contain a link.",
+    "close": "Close"
+  },
+  "library": {
+    "title": "Your playlists",
+    "count": "{{count}} playlists",
+    "search": "Search playlists, tracks or artists",
+    "allProviders": "All services",
+    "sort": {
+      "recently_imported": "Recently imported",
+      "recently_synced": "Recently synced",
+      "title": "Title",
+      "track_count": "Most tracks"
+    },
+    "empty": "No playlists yet. Import one above to get started.",
+    "noResults": "No playlists match your filters.",
+    "tracks": "{{count}} tracks",
+    "unavailable": "{{count}} unavailable",
+    "by": "by {{owner}}",
+    "synced": "Synced {{when}}",
+    "loadError": "Couldn't load the library.",
+    "tracksOne": "{{count}} track",
+    "countOne": "{{count}} playlist"
+  },
+  "detail": {
+    "open": "Open in {{provider}}",
+    "resync": "Re-sync",
+    "resyncing": "Syncing…",
+    "cancelSync": "Stop",
+    "syncFailed": "Sync failed",
+    "delete": "Remove",
+    "confirmDelete": "Remove from library?",
+    "confirmDeleteYes": "Remove",
+    "confirmDeleteNo": "Keep",
+    "loadMore": "Show more",
+    "untitled": "Untitled",
+    "unknownArtist": "Unknown artist",
+    "importedOn": "Imported {{date}}",
+    "playbackNote": "Plays in {{provider}}. WinTheme shows it in the Dynamic Island through Windows media controls; imported tracks aren't added to the local-file queue.",
+    "close": "Close"
+  },
+  "availability": {
+    "available": "Available",
+    "preview": "Preview only",
+    "region_restricted": "Not available in your region",
+    "private": "Private",
+    "deleted": "Deleted",
+    "unavailable": "Unavailable"
+  },
+  "providers": {
+    "title": "Services & credentials",
+    "description": "What each service allows, and the credentials WinTheme uses. Keys are stored encrypted with Windows DPAPI and never shown again.",
+    "status": {
+      "ready": "Ready",
+      "needs_sign_in": "Sign-in required",
+      "needs_reconsent": "Sign in again",
+      "not_configured": "Not configured"
+    },
+    "source": {
+      "built_in": "Built into this build",
+      "user": "Your credentials",
+      "none": "Not set"
+    },
+    "capabilities": {
+      "public": "Public playlists",
+      "private": "Your private playlists",
+      "signIn": "Requires sign-in",
+      "openIn": "Opens in the service's app",
+      "noInAppPlayback": "No in-app playback or downloads"
+    },
+    "limitations": {
+      "youtube_api_key": "Uses a YouTube Data API key with a daily quota.",
+      "youtube_public_unlisted_only": "Only public and unlisted playlists can be read.",
+      "youtube_no_mixes": "Mixes, Watch Later and Liked videos aren't available through the API.",
+      "spotify_sign_in": "Every Spotify request needs your Spotify sign-in.",
+      "spotify_owned_or_collaborative_only": "Spotify only shares track lists of playlists you own or collaborate on.",
+      "spotify_allowlist": "Until Spotify grants extended access, only accounts on the app's allowlist can sign in.",
+      "spotify_no_editorial": "Spotify-made editorial and algorithmic playlists aren't available.",
+      "soundcloud_app_credentials": "SoundCloud requires a client secret that can't be shipped in a desktop app. Use your own SoundCloud app credentials.",
+      "soundcloud_public_sets_only": "Only public sets (and private sets shared with their secret link) can be read.",
+      "no_in_app_playback": "Metadata only: music is never streamed or downloaded by WinTheme."
+    },
+    "youtubeKey": "YouTube Data API key",
+    "youtubeKeyPlaceholder": "AIza…",
+    "soundcloudId": "SoundCloud Client ID",
+    "soundcloudSecret": "SoundCloud Client Secret",
+    "save": "Save",
+    "remove": "Remove",
+    "saved": "Saved",
+    "spotifyConnected": "Signed in as {{name}}",
+    "spotifyConnectedNoName": "Signed in",
+    "spotifyDisconnect": "Sign out",
+    "spotifyNotConfigured": "This build has no Spotify Client ID. Spotify sign-in is unavailable."
+  }
+}

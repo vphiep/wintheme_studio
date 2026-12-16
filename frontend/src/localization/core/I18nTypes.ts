@@ -5,6 +5,7 @@ export type I18nNamespace =
   | 'settings'
   | 'dynamic-island'
   | 'media'
+  | 'library'
   | 'lighting'
   | 'studio';
 

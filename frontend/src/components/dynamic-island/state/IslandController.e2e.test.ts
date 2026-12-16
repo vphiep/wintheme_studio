@@ -63,13 +63,13 @@ test('real-timer E2E: 120ms hover, 400ms leave collapse, and click-during-collap
   await sleep(60);
   assert.equal(c.state.presentation, 'MINIMAL');
   await sleep(90); // total ~150ms > 120ms
-  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.state.presentation, 'EXPANDED', 'hover opens the island like a click');
   assert.equal(c.state.interaction.hovered, true);
 
   // 2. Pointer leaves -> waits 400ms before collapsing
   c.dispatch({ type: 'POINTER_LEAVE' });
   await sleep(180);
-  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.state.presentation, 'EXPANDED');
 
   // 3. Click during pending collapse -> cancels collapse and opens EXPANDED
   c.dispatch({ type: 'CLICK' });
@@ -83,7 +83,7 @@ test('real-timer E2E: 120ms hover, 400ms leave collapse, and click-during-collap
   assert.equal(c.state.presentation, 'MINIMAL');
   c.dispatch({ type: 'POINTER_ENTER' });
   await sleep(150);
-  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.state.presentation, 'EXPANDED');
   c.dispatch({ type: 'POINTER_LEAVE' });
   await sleep(450);
   assert.equal(c.state.presentation, 'MINIMAL');

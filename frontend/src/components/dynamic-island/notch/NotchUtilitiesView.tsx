@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AlarmClock,
   BatteryCharging,
+  Brain,
   Camera,
   ChevronLeft,
   Crop,
@@ -15,10 +16,12 @@ import {
   Plus,
   RotateCcw,
   Timer as TimerIcon,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import { formatIpcError, tauriClient } from '../../../services/tauriClient';
 import { captureClipboardNow } from './notchStores';
+import { POMODORO_ROUNDS } from './pomodoro';
 import type { DynamicIslandState } from '../../../types/liquidGlass';
 import type { NotchHubPage } from './NotchIconNavBar';
 import {
@@ -454,6 +457,39 @@ export function NotchUtilitiesView({
             </button>
           </div>
         </div>
+
+        {/* Pomodoro: 25 min focus / 5 min breaks / a long break after 4 rounds, on the timer above */}
+        <button
+          type="button"
+          onClick={() => {
+            onActivity();
+            if (utils.pomodoro) utils.resetTimer();
+            else utils.startPomodoro();
+          }}
+          title={t('dynamic-island:utilities.pomodoroHint')}
+          className={`flex items-center justify-center gap-2 rounded-full py-2 text-[11px] font-semibold transition ${
+            utils.pomodoro
+              ? 'bg-rose-500/20 text-rose-100 ring-1 ring-rose-400/45 hover:bg-rose-500/28'
+              : 'bg-white/10 hover:bg-white/18'
+          }`}
+        >
+          <Brain className="h-3.5 w-3.5" />
+          <span>
+            {utils.pomodoro
+              ? `${t(
+                  utils.pomodoro.phase === 'focus'
+                    ? 'dynamic-island:utilities.pomodoroFocus'
+                    : utils.pomodoro.phase === 'long_break'
+                    ? 'dynamic-island:utilities.pomodoroLongBreak'
+                    : 'dynamic-island:utilities.pomodoroShortBreak'
+                )} · ${t('dynamic-island:utilities.pomodoroRound', {
+                  round: utils.pomodoro.round,
+                  total: POMODORO_ROUNDS,
+                })}`
+              : t('dynamic-island:utilities.pomodoroStart')}
+          </span>
+          {utils.pomodoro && <X className="h-3 w-3 opacity-70" />}
+        </button>
 
         {/* 2x2 Utility Quick Action Grid */}
         <div className="grid grid-cols-2 gap-1.5 text-[11px] font-medium">

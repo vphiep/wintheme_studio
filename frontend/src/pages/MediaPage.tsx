@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Sun, Trash2, Volume2 } from 'lucide-react';
+import { BellRing, Sun, Trash2, Volume2 } from 'lucide-react';
 import { useI18n } from '../localization';
 import { useMediaOverrideStore } from '../media/MediaOverrideStore';
 import type { MediaContentType } from '../media/MediaTypeClassifier';
@@ -8,6 +8,7 @@ import { useAppStore } from '../stores/useAppStore';
 import type { DefaultMediaPresentation } from '../types/liquidGlass';
 import { SideHudPill } from '../components/dynamic-island/SideHudPill';
 import type { ActiveIslandHud } from '../components/dynamic-island/notch/useIslandHud';
+import { hudVisibleMs } from '../components/dynamic-island/notch/islandHudQueue';
 import { PlaybackQueuePanel } from '../components/queue/PlaybackQueuePanel';
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import {
@@ -38,6 +39,17 @@ const SUPPORTED_APPS = [
   { name: 'Chrome / Edge / Firefox / Brave / Arc', protocol: 'GSMTC + Browser Context', classification: 'Hybrid' },
 ];
 
+/** Samples cycled by the "Preview" button (generic names; real toasts show the actual network / device). */
+const STATUS_TOAST_SAMPLES: Array<Omit<ActiveIslandHud, 'seq'>> = [
+  { kind: 'status', event: 'startup', value: 0, muted: false },
+  { kind: 'status', event: 'wifi_connected', label: 'Home Wi-Fi', value: 0, muted: false },
+  { kind: 'status', event: 'bluetooth_connected', label: 'Buds Pro', detail: 'audio', battery: 80, value: 0, muted: false },
+  { kind: 'status', event: 'charging', value: 76, muted: false },
+  { kind: 'status', event: 'battery_low', value: 14, muted: false },
+  { kind: 'status', event: 'camera_in_use', label: 'Zoom', value: 0, muted: false },
+  { kind: 'status', event: 'network_lost', label: 'Home Wi-Fi', value: 0, muted: false },
+];
+
 export function MediaPage() {
   const { t } = useI18n();
   const islandState = useAppStore((s) => s.islandState);
@@ -66,7 +78,13 @@ export function MediaPage() {
     previewHudTimerRef.current = window.setTimeout(() => {
       previewHudTimerRef.current = null;
       setPreviewHud(null);
-    }, 1800);
+    }, hudVisibleMs(next) + 200);
+  };
+  const statusSampleRef = useRef(0);
+  const previewNextStatusToast = () => {
+    const sample = STATUS_TOAST_SAMPLES[statusSampleRef.current % STATUS_TOAST_SAMPLES.length];
+    statusSampleRef.current += 1;
+    triggerPreviewHud(sample);
   };
   const overrides = useMediaOverrideStore((s) => s.overrides);
   const setOverride = useMediaOverrideStore((s) => s.setOverride);
@@ -184,6 +202,21 @@ export function MediaPage() {
               />
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-3 py-2.5">
+            <div>
+              <p className="text-[11px] font-medium text-[var(--text-primary)]">
+                {t('dynamic-island:notch.alertsTitle')}
+              </p>
+              <p className="text-[10.5px] text-[var(--text-secondary)]">
+                {t('dynamic-island:notch.alertsPreviewDesc')}
+              </p>
+            </div>
+            <StudioButton size="sm" onClick={previewNextStatusToast}>
+              <BellRing className="h-3.5 w-3.5" />
+              {t('dynamic-island:notch.alertsPreview')}
+            </StudioButton>
+          </div>
         </div>
       </StudioSection>
 
@@ -244,6 +277,22 @@ export function MediaPage() {
               }
               label={t('dynamic-island:notch.hudTitle')}
               description={t('dynamic-island:notch.hudDesc')}
+            />
+            <StudioToggle
+              checked={cfg.system_alerts_enabled !== false}
+              onChange={(checked) =>
+                void updateIslandConfig({ ...cfg, system_alerts_enabled: checked })
+              }
+              label={t('dynamic-island:notch.alertsTitle')}
+              description={t('dynamic-island:notch.alertsDesc')}
+            />
+            <StudioToggle
+              checked={cfg.music_edge_glow_enabled !== false}
+              onChange={(checked) =>
+                void updateIslandConfig({ ...cfg, music_edge_glow_enabled: checked })
+              }
+              label={t('dynamic-island:notch.musicGlow')}
+              description={t('dynamic-island:notch.musicGlowDesc')}
             />
           </div>
         </StudioSection>

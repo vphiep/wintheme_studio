@@ -23,6 +23,9 @@ const LightingStudioPage = lazy(() =>
   import('./pages/LightingStudioPage').then((m) => ({ default: m.LightingStudioPage }))
 );
 const MediaPage = lazy(() => import('./pages/MediaPage').then((m) => ({ default: m.MediaPage })));
+const LibraryPage = lazy(() =>
+  import('./pages/LibraryPage').then((m) => ({ default: m.LibraryPage }))
+);
 const BehaviorPage = lazy(() =>
   import('./pages/BehaviorPage').then((m) => ({ default: m.BehaviorPage }))
 );
@@ -110,6 +113,8 @@ export function App() {
         return <LightingStudioPage />;
       case 'media':
         return <MediaPage />;
+      case 'library':
+        return <LibraryPage />;
       case 'behavior':
         return <BehaviorPage />;
       case 'preferences':

@@ -454,6 +454,9 @@ function SpotifyProviderCard({
       {!compact && !status.connected && (
         <div className="space-y-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* A developer Client ID compiled into this build needs no user setup. */}
+            {status.client_id_source !== 'built_in' && (
+              <>
             <input
               type="text"
               value={clientIdDraft}
@@ -478,6 +481,8 @@ function SpotifyProviderCard({
               >
                 {t('media:queue.spotifySaveId')}
               </button>
+            )}
+              </>
             )}
             <button
               type="button"

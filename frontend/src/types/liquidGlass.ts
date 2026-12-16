@@ -47,6 +47,10 @@ export interface DynamicIslandConfig {
   audio_visualization_enabled: boolean;
   visualization_fps: number;
   system_hud_enabled: boolean;
+  /** Small island toasts for startup / wake, network, Bluetooth and charger changes. */
+  system_alerts_enabled?: boolean;
+  /** Edge glow in the artwork's colour, pulsing with the beat. */
+  music_edge_glow_enabled?: boolean;
   hide_windows_osd: boolean;
   appearance_mode?: IslandAppearanceMode;
   enable_hover_expansion?: boolean;
@@ -76,10 +80,35 @@ export interface DynamicIslandConfig {
   global_hotkey_action?: 'toggle_expand' | 'toggle_visibility';
 }
 
+export type IslandStatusEvent =
+  | 'startup'
+  | 'wake'
+  | 'wifi_connected'
+  | 'ethernet_connected'
+  | 'cellular_connected'
+  | 'network_lost'
+  | 'bluetooth_connected'
+  | 'bluetooth_disconnected'
+  | 'charging'
+  | 'unplugged'
+  | 'battery_low'
+  | 'battery_critical'
+  | 'mic_in_use'
+  | 'camera_in_use';
+
 export interface IslandHudEvent {
-  kind: 'volume' | 'brightness';
+  /** `status` = small system toast (see `event`); the others are level HUDs. */
+  kind: 'volume' | 'brightness' | 'status';
+  /** Level percent; battery percent for `charging` / `unplugged`. */
   value: number;
   muted: boolean;
+  event?: IslandStatusEvent;
+  /** Network name or Bluetooth device name. */
+  label?: string;
+  /** Bluetooth device category: audio, peripheral, phone, computer, imaging, other. */
+  detail?: string;
+  /** Bluetooth device battery percent, when Windows reports one. */
+  battery?: number;
 }
 
 export interface IslandNotification {
@@ -207,6 +236,10 @@ export interface SpotifyAuthStatus {
   connected: boolean;
   account_name?: string | null;
   has_playback_scope: boolean;
+  /** `playlist-read-private` granted (playlist import). Absent on older payloads. */
+  has_playlist_scope?: boolean;
+  /** Where the Client ID comes from: developer build config, the user, or nowhere. */
+  client_id_source?: 'built_in' | 'user' | 'none';
   availability: ExternalQueueAvailability;
   status_message?: string | null;
   redirect_uri: string;
@@ -342,6 +375,10 @@ export interface SystemTelemetry {
   mic_active: boolean;
   /** An app is currently capturing from the microphone. */
   mic_in_use?: boolean;
+  camera_in_use?: boolean;
+  /** Apps using the microphone / camera right now. */
+  mic_apps?: string[];
+  camera_apps?: string[];
   network_connected: boolean;
   network_label: string;
   network_type?: 'wifi' | 'ethernet' | 'cellular' | 'none';

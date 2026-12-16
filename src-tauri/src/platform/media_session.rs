@@ -1092,7 +1092,10 @@ mod tests {
             updated_at_ms: 0.0,
             ..BrowserMediaContext::default()
         }));
-        let loaded = read_fresh_browser_context().expect("browser context cached");
+        let loaded = read_fresh_browser_snapshots()
+            .into_iter()
+            .next()
+            .expect("browser context cached");
         assert_eq!(loaded.host, "www.youtube.com");
         assert_eq!(loaded.video_width, 1920);
         set_browser_media_context(None);

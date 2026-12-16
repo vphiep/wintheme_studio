@@ -136,4 +136,11 @@ test('iPhone Dynamic Island hides page dock items on mouse leave and when smartC
     }),
     false
   );
+
+  // Player pinned open (Notch too): the dock hides on mouse leave and returns on hover
+  assert.equal(
+    shouldShowPageDock({ ...base, silhouette: 'notch', islandInteracting: false, pinnedOpen: true }),
+    false
+  );
+  assert.equal(shouldShowPageDock({ ...base, silhouette: 'notch', pinnedOpen: true }), true);
 });

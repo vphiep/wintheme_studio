@@ -151,5 +151,6 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Technical Feasibility & Windows 11 APIs](docs/FEASIBILITY_AND_WINDOWS_APIS.md)
 - [Windows Notification Listener](docs/WINDOWS_NOTIFICATION_LISTENER.md)
+- [Universal Music Importer & Music Library](docs/MUSIC_IMPORT.md)
 - [Theme Package Schema (`theme.json`)](docs/THEME_SCHEMA.md)
 - [Development Roadmap](docs/ROADMAP.md)

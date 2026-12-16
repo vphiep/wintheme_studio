@@ -1,7 +1,9 @@
-import { Check, Hourglass, Pause, Timer, X } from 'lucide-react';
+import { Brain, Check, Coffee, Hourglass, Pause, Timer, X } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import { formatCountdown, formatElapsed, type TimerActivity } from './islandActivityCoordinator';
 import { useLiveTimerActivity } from './useTimerActivity';
+import { useNotchTimers } from '../notch/notchStores';
+import { POMODORO_ROUNDS } from '../notch/pomodoro';
 
 export function timerDigits(a: TimerActivity): string {
   return a.kind === 'stopwatch' ? formatElapsed(a.valueMs) : formatCountdown(a.valueMs);
@@ -46,14 +48,29 @@ interface IslandTimerCompactProps {
 export function IslandTimerCompact({ completionHoldMs, style, accentHex, onOpen, onAcknowledge }: IslandTimerCompactProps) {
   const { t } = useI18n();
   const a = useLiveTimerActivity(completionHoldMs);
+  const pomodoro = useNotchTimers((s) => s.pomodoro);
   if (!a) return null;
   const done = a.status === 'COMPLETED';
   const paused = a.status === 'PAUSED';
   const cancelled = a.status === 'CANCELLED';
-  const tint = done ? '#34D399' : cancelled ? '#F87171' : accentHex;
+  // Pomodoro: "Focus · 2/4" in the accent colour, breaks in a calm green.
+  const pomo = a.kind === 'countdown' && !done && !cancelled ? pomodoro : null;
+  const onBreak = pomo !== null && pomo.phase !== 'focus';
+  const tint = done ? '#34D399' : cancelled ? '#F87171' : onBreak ? '#4ADE80' : accentHex;
+  const pomoLabel = pomo
+    ? `${t(
+        pomo.phase === 'focus'
+          ? 'dynamic-island:utilities.pomodoroFocus'
+          : pomo.phase === 'long_break'
+          ? 'dynamic-island:utilities.pomodoroLongBreak'
+          : 'dynamic-island:utilities.pomodoroShortBreak'
+      )} · ${t('dynamic-island:utilities.pomodoroRound', { round: pomo.round, total: POMODORO_ROUNDS })}`
+    : null;
   const label =
     a.kind === 'stopwatch'
       ? t('dynamic-island:utilities.stopwatch')
+      : pomoLabel && !paused
+      ? pomoLabel
       : done
       ? t('dynamic-island:interaction.timerDone')
       : cancelled
@@ -61,7 +78,19 @@ export function IslandTimerCompact({ completionHoldMs, style, accentHex, onOpen,
       : paused
       ? t('dynamic-island:interaction.timerPaused')
       : t('dynamic-island:utilities.timer');
-  const Icon = done ? Check : cancelled ? X : paused ? Pause : a.kind === 'stopwatch' ? Timer : Hourglass;
+  const Icon = done
+    ? Check
+    : cancelled
+    ? X
+    : paused
+    ? Pause
+    : a.kind === 'stopwatch'
+    ? Timer
+    : pomo
+    ? onBreak
+      ? Coffee
+      : Brain
+    : Hourglass;
 
   return (
     <button

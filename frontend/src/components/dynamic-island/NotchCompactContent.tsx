@@ -1,5 +1,6 @@
 import { CloudSun, Cpu, LayoutGrid, Sliders, Sun } from 'lucide-react';
 import { NetworkIcon } from './NetworkIcon';
+import { PrivacyDot } from './PrivacyDot';
 import { useLiveTelemetry } from './useLiveTelemetry';
 import { useNotchWeatherCity } from './notch/useNotchTodos';
 import { useWeather, weatherKind } from './notch/useWeather';
@@ -166,10 +167,8 @@ function NotchIdleStats({
         </div>
       </div>
 
-      {/* Privacy indicator: only when the microphone is in use */}
-      {telemetry.mic_in_use && (
-        <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_6px_#F59E0B]" />
-      )}
+      {/* Privacy indicator: green = camera, orange = microphone in use */}
+      <PrivacyDot telemetry={telemetry} />
 
       <div className="flex shrink-0 items-center gap-2">
         <MiniGauge pct={telemetry.cpu_usage_percent} label="CPU" />

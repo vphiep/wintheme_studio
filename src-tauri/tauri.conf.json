@@ -28,7 +28,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://lrclib.net https://geocoding-api.open-meteo.com https://api.open-meteo.com; img-src 'self' asset: http://asset.localhost appicon: http://appicon.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://lrclib.net https://geocoding-api.open-meteo.com https://api.open-meteo.com; img-src 'self' asset: http://asset.localhost appicon: http://appicon.localhost data: blob: https://i.ytimg.com https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com https://i.scdn.co https://*.scdn.co https://*.spotifycdn.com https://*.sndcdn.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
     }
   },
   "bundle": {

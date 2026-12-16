@@ -9,7 +9,18 @@ const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub struct HttpResponse {
     pub status: u16,
     pub retry_after_secs: Option<u64>,
+    /// `Location` header, captured only when automatic redirects are disabled.
+    pub location: Option<String>,
     pub body: Vec<u8>,
+}
+
+/// Per-request transport options.
+#[derive(Debug, Clone, Copy)]
+pub struct HttpOptions {
+    pub timeout_ms: i32,
+    /// When `false`, 3xx responses are returned as-is (with `location`) so the caller can
+    /// validate the redirect target before following it (SSRF / open-redirect protection).
+    pub follow_redirects: bool,
 }
 
 pub fn base64_encode(input: &[u8]) -> String {
@@ -302,7 +313,6 @@ fn parse_url(url: &str) -> AppResult<ParsedHttpsUrl<'_>> {
     })
 }
 
-#[cfg(target_os = "windows")]
 pub fn http_request(
     method: &str,
     url: &str,
@@ -310,16 +320,38 @@ pub fn http_request(
     body: Option<&[u8]>,
     timeout_ms: i32,
 ) -> AppResult<HttpResponse> {
+    http_request_ex(
+        method,
+        url,
+        headers,
+        body,
+        HttpOptions {
+            timeout_ms,
+            follow_redirects: true,
+        },
+    )
+}
+
+#[cfg(target_os = "windows")]
+pub fn http_request_ex(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+    options: HttpOptions,
+) -> AppResult<HttpResponse> {
     use std::ffi::c_void;
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Networking::WinHttp::{
         WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
         WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
-        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_ADDREQ_FLAG_REPLACE,
-        WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS,
+        WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
         WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE,
     };
+    let timeout_ms = options.timeout_ms;
 
     struct WinHttpHandle(*mut c_void);
     impl Drop for WinHttpHandle {
@@ -373,6 +405,11 @@ pub fn http_request(
         if req.0.is_null() {
             return Err(AppError::WindowsApi("WinHttpOpenRequest failed".into()));
         }
+        if !options.follow_redirects {
+            let flag = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
+            WinHttpSetOption(Some(req.0 as *const c_void), WINHTTP_OPTION_DISABLE_FEATURE, Some(&flag))
+                .map_err(|e| AppError::WindowsApi(format!("Could not disable HTTP redirects: {e}")))?;
+        }
 
         for (k, v) in headers {
             let line: Vec<u16> = format!("{k}: {v}\r\n").encode_utf16().collect();
@@ -419,6 +456,23 @@ pub fn http_request(
         .ok()
         .map(|_| retry_after_num as u64);
 
+        let location = if !options.follow_redirects && (300..400).contains(&status_code) {
+            let mut buf = vec![0u16; 2048];
+            let mut size: u32 = (buf.len() * 2) as u32;
+            WinHttpQueryHeaders(
+                req.0,
+                WINHTTP_QUERY_LOCATION,
+                PCWSTR::null(),
+                Some(buf.as_mut_ptr() as *mut c_void),
+                &mut size,
+                std::ptr::null_mut(),
+            )
+            .ok()
+            .map(|_| String::from_utf16_lossy(&buf[..(size as usize / 2).min(buf.len())]))
+        } else {
+            None
+        };
+
         let mut out = Vec::new();
         loop {
             let mut avail: u32 = 0;
@@ -444,18 +498,19 @@ pub fn http_request(
         Ok(HttpResponse {
             status: status_code as u16,
             retry_after_secs,
+            location,
             body: out,
         })
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn http_request(
+pub fn http_request_ex(
     _method: &str,
     _url: &str,
     _headers: &[(&str, &str)],
     _body: Option<&[u8]>,
-    _timeout_ms: i32,
+    _options: HttpOptions,
 ) -> AppResult<HttpResponse> {
     Err(AppError::WindowsApi("WinHTTP only available on Windows".into()))
 }

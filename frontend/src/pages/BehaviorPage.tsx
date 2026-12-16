@@ -263,6 +263,14 @@ export function BehaviorPage() {
               label={t('dynamic-island:notch.hideOsd')}
               description={t('dynamic-island:notch.hideOsdDesc')}
             />
+            <StudioToggle
+              checked={cfg.system_alerts_enabled !== false}
+              onChange={(checked) =>
+                void updateIslandConfig({ ...cfg, system_alerts_enabled: checked })
+              }
+              label={t('dynamic-island:notch.alertsTitle')}
+              description={t('dynamic-island:notch.alertsDesc')}
+            />
           </div>
         </StudioSection>
       </div>

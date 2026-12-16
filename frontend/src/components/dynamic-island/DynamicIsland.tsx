@@ -82,8 +82,10 @@ import {
   measureInteractiveHitShapes,
   shouldShowPageDock,
 } from './windowGeometry';
-import { useNotchTimers } from './notch/notchStores';
+import { onTimerCompleted, useNotchTimers } from './notch/notchStores';
+import { edgeCueFor } from './notch/islandHudQueue';
 import { IslandPageDock, normalizePageDock, TOP_DOCK_HEIGHT } from './notch/IslandPageDock';
+import { IslandPinOpenContext, type IslandPinOpen } from './activity/islandPinOpenContext';
 import type { IslandVisibilityState } from './visibility/IslandVisibilityController';
 
 
@@ -319,6 +321,13 @@ function DynamicIslandView({
   const focusWithin = ctrl.interaction.focusWithin;
   const fileDragActive = ctrl.interaction.dragging;
   const islandPinned = ctrl.interaction.pinned;
+  const pinOpen = useMemo<IslandPinOpen>(
+    () => ({
+      pinned: islandPinned,
+      setPinned: (pinned) => dispatchController({ type: 'SET_PINNED', pinned }),
+    }),
+    [islandPinned, dispatchController]
+  );
 
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
 
@@ -801,6 +810,7 @@ function DynamicIslandView({
     silhouette,
     islandInteracting,
     openByDefault: pageDock.open_by_default,
+    pinnedOpen: ctrl.interaction.pinned,
   });
   const topDockExtra = topDockActive ? TOP_DOCK_HEIGHT : 0;
 
@@ -1493,6 +1503,18 @@ function DynamicIslandView({
 
   // NotchNook / MediaMate: system volume & brightness HUD over the island.
   const systemHud = useIslandHud(state.config.system_hud_enabled !== false);
+  const shownHud = systemHudOverride ?? systemHud;
+  // Charger plugged in / battery low: a light on the island edge (and a shake for low battery).
+  const edgeCue = useMemo(() => {
+    const kind = edgeCueFor(shownHud);
+    return kind && shownHud ? { kind, seq: shownHud.seq } : null;
+  }, [shownHud]);
+  const [shakeSeq, setShakeSeq] = useState(0);
+  useEffect(() => {
+    if (edgeCue?.kind === 'low_battery') setShakeSeq((n) => n + 1);
+  }, [edgeCue?.kind, edgeCue?.seq]);
+  // Timer / Pomodoro phase finished: a gentle shake along with the chime.
+  useEffect(() => onTimerCompleted(() => setShakeSeq((n) => n + 1)), []);
 
   // NotchNook file shelf hook lifted above for state machine synchronization.
   const [requestedHubTab, setRequestedHubTab] = useState<{ tab: HubTab; nonce: number } | null>(null);
@@ -1698,6 +1720,7 @@ function DynamicIslandView({
     />
   ) : null;
   return (
+    <IslandPinOpenContext.Provider value={pinOpen}>
     <div
       ref={rootWrapperRef}
       onMouseEnter={handleGroupPointerEnter}
@@ -1772,6 +1795,9 @@ function DynamicIslandView({
               : 24
           }
           spectrum={effectiveSpectrum}
+          musicGlow={state.config.music_edge_glow_enabled !== false}
+          edgeCue={edgeCue}
+          shakeSeq={shakeSeq}
           onMouseEnter={() => {}}
           onMouseLeave={() => {}}
           onMouseMove={handleGroupPointerMove}
@@ -2130,7 +2156,7 @@ function DynamicIslandView({
         </div>
 
         <IslandSystemHud
-          hud={systemHudOverride ?? systemHud}
+          hud={shownHud}
           radius={dims.radius}
           accentHex={accentHex}
           themeId={state.config.theme_id}
@@ -2221,5 +2247,6 @@ function DynamicIslandView({
         )}
       </AnimatePresence>
     </div>
+    </IslandPinOpenContext.Provider>
   );
 }

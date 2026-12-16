@@ -13,6 +13,7 @@ import {
   isPinnedSession,
   type MediaProvider,
 } from './islandActivityCoordinator';
+import { useIslandPinOpen } from './islandPinOpenContext';
 
 export type PinScope = 'activity' | 'always';
 
@@ -69,8 +70,18 @@ export function PinMediaButton({
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   }, [open]);
+  const pinOpen = useIslandPinOpen();
   const pinnedHere = settings.pin_activity_enabled && isPinnedSession(media, settings.pin);
-  const scope: PinScope | null = pinnedHere ? (settings.always_visible ? 'always' : 'activity') : null;
+  // "Player & HUD bar": the expanded player itself stays open (island-level pin).
+  const playerPinned = Boolean(pinOpen?.pinned);
+  const scope: PinScope | 'player' | null = playerPinned
+    ? 'player'
+    : pinnedHere
+    ? settings.always_visible
+      ? 'always'
+      : 'activity'
+    : null;
+  const anyPin = pinnedHere || playerPinned;
 
   useEffect(() => {
     if (!open) return;
@@ -84,9 +95,16 @@ export function PinMediaButton({
 
   if (!media.has_session) return null;
 
-  const choose = (action: PinScope | 'unpin') => {
+  const choose = (action: PinScope | 'player' | 'unpin') => {
     onActivity?.();
     setOpen(false);
+    if (action === 'player') {
+      // Keep the player open on screen, and keep it on this app's session.
+      if (!pinnedHere) onChange(applyPinAction(settings, media, 'activity'));
+      pinOpen?.setPinned(true);
+      return;
+    }
+    pinOpen?.setPinned(false);
     onChange(applyPinAction(settings, media, action));
   };
 
@@ -96,7 +114,7 @@ export function PinMediaButton({
     void tauriClient.setMediaFullscreen(true);
   };
 
-  const item = (action: PinScope | 'unpin', label: string, active: boolean, hint?: string, detail?: string) => (
+  const item = (action: PinScope | 'player' | 'unpin', label: string, active: boolean, hint?: string, detail?: string) => (
     <button
       type="button"
       key={action}
@@ -124,9 +142,9 @@ export function PinMediaButton({
       <button
         type="button"
         data-pin-media={scope ?? 'none'}
-        aria-label={pinnedHere ? t('dynamic-island:interaction.unpin') : t('dynamic-island:interaction.pin')}
+        aria-label={anyPin ? t('dynamic-island:interaction.unpin') : t('dynamic-island:interaction.pin')}
         aria-expanded={open}
-        title={pinnedHere ? t('dynamic-island:interaction.pinned') : t('dynamic-island:interaction.pin')}
+        title={anyPin ? t('dynamic-island:interaction.pinned') : t('dynamic-island:interaction.pin')}
         onClick={(e) => {
           e.stopPropagation();
           onActivity?.();
@@ -134,12 +152,12 @@ export function PinMediaButton({
         }}
         onPointerDown={(e) => e.stopPropagation()}
         className={`rounded-full p-2 transition-colors ${
-          pinnedHere
+          anyPin
             ? 'bg-glass-active text-fg-primary ring-1 ring-glass-border-strong'
             : 'bg-glass-subtle text-fg-icon hover:bg-glass-hover hover:text-fg-primary'
         }`}
       >
-        <Pin className={`h-4 w-4 ${pinnedHere ? 'fill-current' : ''}`} />
+        <Pin className={`h-4 w-4 ${anyPin ? 'fill-current' : ''}`} />
       </button>
       {typeof document !== 'undefined' &&
         createPortal(
@@ -201,7 +219,15 @@ export function PinMediaButton({
                   t('dynamic-island:interaction.pinAlwaysShort'),
                   t('dynamic-island:interaction.pinAlwaysHint')
                 )}
-                {pinnedHere && item('unpin', t('dynamic-island:interaction.unpin'), false)}
+                {pinOpen &&
+                  item(
+                    'player',
+                    t('dynamic-island:interaction.pinPlayer'),
+                    scope === 'player',
+                    t('dynamic-island:interaction.pinPlayerShort'),
+                    t('dynamic-island:interaction.pinPlayerHint')
+                  )}
+                {anyPin && item('unpin', t('dynamic-island:interaction.unpin'), false)}
                 <span className="my-1 block h-px bg-glass-border" />
                 <button
                   type="button"

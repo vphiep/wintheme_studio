@@ -2,6 +2,7 @@ pub mod app_discovery;
 pub mod audio;
 pub mod audio_viz;
 pub mod backdrop_sampler;
+pub mod bluetooth_battery;
 pub mod clipboard;
 pub mod displays;
 pub mod local_player;

@@ -1,0 +1,158 @@
+{
+  "title": "Thư viện nhạc",
+  "subtitle": "Nhập playlist từ YouTube, Spotify và SoundCloud. WinTheme chỉ lưu thông tin bài hát và liên kết — nhạc phát trong ứng dụng của từng dịch vụ, và Dynamic Island sẽ hiển thị theo.",
+  "import": {
+    "title": "Nhập playlist",
+    "description": "Dán liên kết, thả tệp lối tắt Internet hoặc quét mã QR. Dịch vụ được nhận diện tự động.",
+    "placeholder": "Dán liên kết playlist YouTube, YouTube Music, Spotify hoặc SoundCloud",
+    "paste": "Dán",
+    "scan": "Quét QR",
+    "load": "Tải playlist",
+    "clear": "Xóa",
+    "dropHint": "Thả liên kết vào đây",
+    "detecting": "Đang kiểm tra liên kết…",
+    "detected": "Playlist {{provider}}",
+    "detectedKind": {
+      "track": "Bài hát {{provider}}",
+      "album": "Album {{provider}}",
+      "profile": "Trang cá nhân {{provider}}",
+      "mix": "Mix {{provider}}",
+      "personal_list": "Danh sách cá nhân {{provider}}"
+    },
+    "signIn": "Đăng nhập {{provider}}",
+    "signingIn": "Đang chờ đăng nhập trong trình duyệt…",
+    "reconsent": "Đăng nhập lại để cho phép truy cập playlist",
+    "addCredentials": "Thiết lập thông tin xác thực",
+    "phase": {
+      "resolving": "Đang phân giải liên kết…",
+      "metadata": "Đang đọc thông tin playlist…",
+      "tracks": "Đang tải bài hát…",
+      "enriching": "Đang kiểm tra thời lượng và khả dụng…",
+      "ready": "Đang chuẩn bị bản xem trước…"
+    },
+    "progressCount": "{{fetched}} / {{total}}",
+    "progressCountOpen": "Đã tải {{fetched}}",
+    "cancel": "Hủy",
+    "confirmNew": "Thêm vào Thư viện",
+    "confirmUpdate": "Cập nhật trong Thư viện",
+    "saving": "Đang lưu…",
+    "alreadyInLibrary": "Đã có trong thư viện — nhập lại sẽ làm mới playlist.",
+    "summary": "{{count}} bài hát",
+    "summaryUnavailable": "{{count}} không khả dụng",
+    "summaryDuration": "tổng {{duration}} đã biết",
+    "previewShowing": "Đang hiển thị {{shown}} / {{total}} bài đầu tiên",
+    "saved": "Đã thêm vào thư viện",
+    "warnings": {
+      "partial": "Một số bài không khả dụng (riêng tư, đã xóa, giới hạn khu vực hoặc bị chặn). Chúng vẫn được giữ và đánh dấu để bạn biết bài nào bị thiếu.",
+      "duplicates": "Đã bỏ qua mục trùng lặp: {{count}}.",
+      "truncated": "Playlist quá lớn; chỉ {{max}} bài đầu tiên được nhập.",
+      "count_mismatch": "Dịch vụ báo nhiều bài hơn số đã trả về. Một số mục có thể bị ẩn với ứng dụng bên thứ ba."
+    },
+    "retry": "Thử lại",
+    "editLink": "Hãy kiểm tra liên kết rồi thử lại.",
+    "rateLimitedIn": "Thử lại sau {{seconds}} giây.",
+    "summaryOne": "{{count}} bài hát"
+  },
+  "qr": {
+    "title": "Quét mã QR playlist",
+    "hint": "Đưa mã QR trước camera. Không có gì được ghi lại hoặc tải lên.",
+    "starting": "Đang bật camera…",
+    "noCamera": "Không có camera. Bạn có thể chọn ảnh chứa mã QR.",
+    "denied": "Quyền truy cập camera bị chặn. Hãy cho phép, hoặc chọn ảnh chứa mã QR.",
+    "chooseImage": "Chọn ảnh",
+    "noCode": "Không tìm thấy mã QR trong ảnh.",
+    "notLink": "Mã QR này không chứa liên kết.",
+    "close": "Đóng"
+  },
+  "library": {
+    "title": "Playlist của bạn",
+    "count": "{{count}} playlist",
+    "search": "Tìm playlist, bài hát hoặc nghệ sĩ",
+    "allProviders": "Tất cả dịch vụ",
+    "sort": {
+      "recently_imported": "Nhập gần đây",
+      "recently_synced": "Đồng bộ gần đây",
+      "title": "Tên",
+      "track_count": "Nhiều bài nhất"
+    },
+    "empty": "Chưa có playlist nào. Hãy nhập một playlist ở trên để bắt đầu.",
+    "noResults": "Không có playlist nào khớp bộ lọc.",
+    "tracks": "{{count}} bài hát",
+    "unavailable": "{{count}} không khả dụng",
+    "by": "của {{owner}}",
+    "synced": "Đồng bộ {{when}}",
+    "loadError": "Không tải được thư viện.",
+    "tracksOne": "{{count}} bài hát",
+    "countOne": "{{count}} playlist"
+  },
+  "detail": {
+    "open": "Mở trong {{provider}}",
+    "resync": "Đồng bộ lại",
+    "resyncing": "Đang đồng bộ…",
+    "cancelSync": "Dừng",
+    "syncFailed": "Đồng bộ thất bại",
+    "delete": "Xóa",
+    "confirmDelete": "Xóa khỏi thư viện?",
+    "confirmDeleteYes": "Xóa",
+    "confirmDeleteNo": "Giữ lại",
+    "loadMore": "Xem thêm",
+    "untitled": "Không có tiêu đề",
+    "unknownArtist": "Nghệ sĩ không rõ",
+    "importedOn": "Đã nhập {{date}}",
+    "playbackNote": "Phát trong {{provider}}. WinTheme hiển thị trên Dynamic Island qua điều khiển media của Windows; bài hát đã nhập không được thêm vào hàng đợi tệp cục bộ.",
+    "close": "Đóng"
+  },
+  "availability": {
+    "available": "Khả dụng",
+    "preview": "Chỉ nghe thử",
+    "region_restricted": "Không khả dụng ở khu vực của bạn",
+    "private": "Riêng tư",
+    "deleted": "Đã xóa",
+    "unavailable": "Không khả dụng"
+  },
+  "providers": {
+    "title": "Dịch vụ & thông tin xác thực",
+    "description": "Những gì mỗi dịch vụ cho phép và thông tin xác thực WinTheme sử dụng. Khóa được mã hóa bằng Windows DPAPI và không bao giờ hiển thị lại.",
+    "status": {
+      "ready": "Sẵn sàng",
+      "needs_sign_in": "Cần đăng nhập",
+      "needs_reconsent": "Đăng nhập lại",
+      "not_configured": "Chưa cấu hình"
+    },
+    "source": {
+      "built_in": "Có sẵn trong bản build",
+      "user": "Thông tin của bạn",
+      "none": "Chưa đặt"
+    },
+    "capabilities": {
+      "public": "Playlist công khai",
+      "private": "Playlist riêng tư của bạn",
+      "signIn": "Cần đăng nhập",
+      "openIn": "Mở trong ứng dụng của dịch vụ",
+      "noInAppPlayback": "Không phát hay tải nhạc trong ứng dụng"
+    },
+    "limitations": {
+      "youtube_api_key": "Dùng khóa YouTube Data API có hạn mức hằng ngày.",
+      "youtube_public_unlisted_only": "Chỉ đọc được playlist công khai và không công khai (unlisted).",
+      "youtube_no_mixes": "Mix, Xem sau và Video đã thích không có trong API.",
+      "spotify_sign_in": "Mọi yêu cầu Spotify đều cần bạn đăng nhập Spotify.",
+      "spotify_owned_or_collaborative_only": "Spotify chỉ chia sẻ danh sách bài của playlist bạn sở hữu hoặc cộng tác.",
+      "spotify_allowlist": "Cho đến khi Spotify cấp quyền mở rộng, chỉ tài khoản trong danh sách cho phép của ứng dụng mới đăng nhập được.",
+      "spotify_no_editorial": "Không hỗ trợ playlist biên tập hoặc thuật toán do Spotify tạo.",
+      "soundcloud_app_credentials": "SoundCloud yêu cầu client secret, không thể đóng gói trong ứng dụng desktop. Hãy dùng thông tin ứng dụng SoundCloud của riêng bạn.",
+      "soundcloud_public_sets_only": "Chỉ đọc được set công khai (và set riêng tư được chia sẻ bằng liên kết bí mật).",
+      "no_in_app_playback": "Chỉ metadata: WinTheme không bao giờ phát trực tuyến hay tải nhạc."
+    },
+    "youtubeKey": "Khóa YouTube Data API",
+    "youtubeKeyPlaceholder": "AIza…",
+    "soundcloudId": "SoundCloud Client ID",
+    "soundcloudSecret": "SoundCloud Client Secret",
+    "save": "Lưu",
+    "remove": "Xóa",
+    "saved": "Đã lưu",
+    "spotifyConnected": "Đã đăng nhập: {{name}}",
+    "spotifyConnectedNoName": "Đã đăng nhập",
+    "spotifyDisconnect": "Đăng xuất",
+    "spotifyNotConfigured": "Bản build này không có Spotify Client ID. Không thể đăng nhập Spotify."
+  }
+}

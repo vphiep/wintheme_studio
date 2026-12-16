@@ -97,6 +97,7 @@ impl TelemetryPlatform {
 
         let network = crate::platform::system_status::network_status();
 
+        let privacy = crate::platform::system_status::privacy_usage();
         SystemTelemetry {
             battery_percent,
             on_ac_power,
@@ -104,7 +105,10 @@ impl TelemetryPlatform {
             muted,
             // mic_active = microphone switched on (not muted); mic_in_use = an app is capturing.
             mic_active: !AudioPlatform::get_mic_muted().unwrap_or(true),
-            mic_in_use: crate::platform::system_status::microphone_in_use(),
+            mic_in_use: !privacy.mic_apps.is_empty(),
+            camera_in_use: !privacy.camera_apps.is_empty(),
+            mic_apps: privacy.mic_apps,
+            camera_apps: privacy.camera_apps,
             network_connected: network.connected,
             network_label: network.label,
             network_type: network.kind,

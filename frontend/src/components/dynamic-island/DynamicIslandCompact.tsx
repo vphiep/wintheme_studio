@@ -8,6 +8,7 @@ import { CompactTimeline, VinylArtwork } from './CompactVinylTimeline';
 import { MediaArtworkThumb } from './MediaArtworkThumb';
 import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { NetworkIcon } from './NetworkIcon';
+import { PrivacyDot } from './PrivacyDot';
 import { MarqueeText } from './MarqueeText';
 import { UpNextHoverChip } from '../queue/UpNextHoverChip';
 import { useNextUpTrack } from '../../stores/useQueueStore';
@@ -311,12 +312,7 @@ function IdleIslandContent({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        {telemetry.mic_in_use && (
-          <span
-            aria-hidden
-            className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_6px_#F59E0B]"
-          />
-        )}
+        <PrivacyDot telemetry={telemetry} showName={hovered} />
         {showCpu && (
           <MiniGauge pct={telemetry.cpu_usage_percent} label="CPU" hideLabel={!hovered} />
         )}

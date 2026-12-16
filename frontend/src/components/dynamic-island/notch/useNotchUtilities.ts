@@ -157,6 +157,8 @@ export function useNotchUtilities() {
     stepTimerPreset: timers.stepPreset,
     toggleTimer: timers.toggleTimer,
     resetTimer: timers.resetTimer,
+    pomodoro: timers.pomodoro,
+    startPomodoro: timers.startPomodoro,
     stopwatchMs: stopwatchElapsedMs(timers, now),
     stopwatchRunning,
     toggleStopwatch: timers.toggleStopwatch,

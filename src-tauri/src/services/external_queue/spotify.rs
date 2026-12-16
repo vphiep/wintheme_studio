@@ -3,7 +3,10 @@
 //! Security & Policy Design:
 //! - Uses OAuth 2.0 Authorization Code with PKCE (`S256`) and loopback redirect `http://127.0.0.1:43821/callback`.
 //! - No embedded `client_secret`, no cookies, no private/undocumented endpoints.
-//! - Minimum scope `user-read-playback-state`.
+//! - Scopes: `user-read-playback-state` (Up Next queue) + `playlist-read-private` (playlist
+//!   import; required by `GET /v1/playlists/{id}/items`).
+//! - The Client ID is public (PKCE has no secret). A developer-owned ID is compiled in through
+//!   `WINTHEME_SPOTIFY_CLIENT_ID`; a user-entered ID (Advanced) overrides it.
 //! - Tokens stay strictly inside Rust memory + DPAPI-encrypted SQLite (`spotify_tokens_dpapi`);
 //!   access and refresh tokens are never serialized to frontend JavaScript.
 
@@ -34,7 +37,19 @@ use super::{ExternalProviderSnapshot, ExternalQueueProvider, ProviderMatch};
 pub const SPOTIFY_PROVIDER_ID: &str = "spotify";
 pub const SPOTIFY_REDIRECT_URI: &str = "http://127.0.0.1:43821/callback";
 pub const SPOTIFY_BIND_ADDR: &str = "127.0.0.1:43821";
-pub const SPOTIFY_SCOPE: &str = "user-read-playback-state";
+pub const SPOTIFY_PLAYBACK_SCOPE: &str = "user-read-playback-state";
+pub const SPOTIFY_PLAYLIST_SCOPE: &str = "playlist-read-private";
+pub const SPOTIFY_SCOPE: &str = "user-read-playback-state playlist-read-private";
+/// Developer-owned Client ID baked in at build time (`WINTHEME_SPOTIFY_CLIENT_ID`). Client IDs
+/// are public identifiers for PKCE apps — no client secret is ever compiled in.
+pub const BUILT_IN_SPOTIFY_CLIENT_ID: Option<&str> = option_env!("WINTHEME_SPOTIFY_CLIENT_ID");
+
+fn built_in_client_id() -> Option<String> {
+    BUILT_IN_SPOTIFY_CLIENT_ID
+        .map(str::trim)
+        .filter(|s| s.len() >= 16 && s.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(str::to_string)
+}
 
 const MIN_MANUAL_OR_EVENT_COOLDOWN_MS: u64 = 1_500;
 const AUTO_POLL_COOLDOWN_MS: u64 = 8_000;
@@ -63,6 +78,7 @@ struct StoredSpotifyTokens {
 #[derive(Debug, Default)]
 struct SpotifyState {
     client_id: Option<String>,
+    client_id_is_user: bool,
     tokens: Option<StoredSpotifyTokens>,
     availability: ExternalQueueAvailability,
     status_message: Option<String>,
@@ -78,11 +94,74 @@ struct SpotifyState {
 pub struct SpotifyQueueProvider {
     state: Arc<Mutex<SpotifyState>>,
     auth_cancel: Arc<AtomicBool>,
+    /// Serializes token refreshes: Spotify may rotate the refresh token, so two concurrent
+    /// refreshes (queue poller + playlist import) must never race on the same refresh token.
+    refresh_lock: Mutex<()>,
+}
+
+/// Outcome of validating one loopback OAuth callback request.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CallbackOutcome {
+    Code(String),
+    Denied(String),
+    StateMismatch,
+    MissingCode,
+    NotACallback,
+}
+
+/// Pure validation of the callback query against the expected `state` (constant-time compare).
+pub(crate) fn evaluate_callback(request: &str, expected_state: &str) -> CallbackOutcome {
+    let first_line = request.lines().next().unwrap_or("");
+    let target = first_line.split_whitespace().nth(1).unwrap_or("");
+    let path = target.split('?').next().unwrap_or("");
+    if path != "/callback" {
+        return CallbackOutcome::NotACallback;
+    }
+    let Some((code, state, error)) = extract_callback_query(request) else {
+        return CallbackOutcome::MissingCode;
+    };
+    let state_ok = state
+        .as_deref()
+        .map(|s| constant_time_eq(s.as_bytes(), expected_state.as_bytes()))
+        .unwrap_or(false);
+    if !state_ok {
+        return CallbackOutcome::StateMismatch;
+    }
+    if let Some(err) = error {
+        return CallbackOutcome::Denied(err);
+    }
+    match code.filter(|c| !c.is_empty()) {
+        Some(c) => CallbackOutcome::Code(c),
+        None => CallbackOutcome::MissingCode,
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// True when the access token must be refreshed before use (60 s safety margin).
+pub(crate) fn token_needs_refresh(expires_at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_add(60_000) >= expires_at_ms
+}
+
+/// Token state the playlist importer may see — never the token itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpotifyAccessSummary {
+    pub client_configured: bool,
+    pub connected: bool,
+    pub has_playlist_scope: bool,
+    pub authenticating: bool,
 }
 
 impl SpotifyQueueProvider {
     pub fn load_from_db(db: &Database) -> Self {
-        let client_id = db.get_spotify_client_id().ok().flatten();
+        let user_client_id = db.get_spotify_client_id().ok().flatten();
+        let client_id_is_user = user_client_id.is_some();
+        let client_id = user_client_id.or_else(built_in_client_id);
         let tokens = db
             .get_spotify_secret_blob()
             .ok()
@@ -100,11 +179,13 @@ impl SpotifyQueueProvider {
         Self {
             state: Arc::new(Mutex::new(SpotifyState {
                 client_id,
+                client_id_is_user,
                 tokens,
                 availability,
                 ..SpotifyState::default()
             })),
             auth_cancel: Arc::new(AtomicBool::new(false)),
+            refresh_lock: Mutex::new(()),
         }
     }
 
@@ -120,8 +201,11 @@ impl SpotifyQueueProvider {
         let val = if trimmed.is_empty() { None } else { Some(trimmed.as_str()) };
         db.save_spotify_client_id(val)?;
         if let Ok(mut g) = self.state.lock() {
-            g.client_id = val.map(str::to_string);
-            if g.client_id.is_none() {
+            let previous = g.client_id.clone();
+            g.client_id_is_user = val.is_some();
+            g.client_id = val.map(str::to_string).or_else(built_in_client_id);
+            // Tokens are bound to the Client ID that issued them.
+            if g.client_id.is_none() || g.client_id != previous {
                 g.tokens = None;
                 let _ = db.clear_spotify_secret_blob();
                 g.availability = ExternalQueueAvailability::Disconnected;
@@ -156,7 +240,7 @@ impl SpotifyQueueProvider {
                 .map_err(|e| AppError::Internal(format!("Spotify lock poisoned: {e}")))?;
             let Some(cid) = g.client_id.clone().filter(|s| !s.is_empty()) else {
                 return Err(AppError::Validation(
-                    "Enter your Spotify App Client ID first before connecting.".into(),
+                    "Spotify sign-in is not configured in this build (no Spotify Client ID).".into(),
                 ));
             };
             g.authenticating = true;
@@ -205,9 +289,18 @@ impl SpotifyQueueProvider {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         let n = stream.read(&mut buf).unwrap_or(0);
                         let req_str = String::from_utf8_lossy(&buf[..n]);
-                        let query = extract_callback_query(&req_str);
-                        if let Some((code_opt, state_opt, err_opt)) = query {
-                            if let Some(err_code) = err_opt {
+                        match evaluate_callback(&req_str, &expected_state) {
+                            CallbackOutcome::Code(code) => {
+                                send_callback_html(
+                                    &mut stream,
+                                    true,
+                                    "Spotify connected to WinTheme Studio. You may close this tab.",
+                                );
+                                // The listener is dropped right after: a replayed callback
+                                // can no longer reach the app.
+                                break code;
+                            }
+                            CallbackOutcome::Denied(err_code) => {
                                 send_callback_html(
                                     &mut stream,
                                     false,
@@ -217,26 +310,22 @@ impl SpotifyQueueProvider {
                                     "Spotify authorization failed: {err_code}"
                                 )));
                             }
-                            if state_opt.as_deref() != Some(expected_state.as_str()) {
+                            CallbackOutcome::StateMismatch => {
+                                // Ignore forged/stale callbacks and keep waiting for the real
+                                // one; only this attempt's `state` is accepted.
                                 send_callback_html(
                                     &mut stream,
                                     false,
                                     "Security check failed (OAuth state mismatch).",
                                 );
-                                return Err(AppError::Validation(
-                                    "Spotify OAuth state validation failed".into(),
-                                ));
                             }
-                            if let Some(code) = code_opt {
-                                send_callback_html(
-                                    &mut stream,
-                                    true,
-                                    "Spotify connected to WinTheme Studio. You may close this tab.",
-                                );
-                                break code;
+                            CallbackOutcome::MissingCode => {
+                                send_callback_html(&mut stream, false, "Missing authorization code.");
+                            }
+                            CallbackOutcome::NotACallback => {
+                                send_callback_html(&mut stream, false, "Not found.");
                             }
                         }
-                        send_callback_html(&mut stream, false, "Missing authorization code.");
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(100));
@@ -429,19 +518,13 @@ impl SpotifyQueueProvider {
 
         let fetch_res = (|| -> AppResult<ExternalProviderSnapshot> {
             // Proactively refresh access token 60s before expiry.
-            if unix_now_ms().saturating_add(60_000) >= tokens.expires_at_ms {
-                tokens = refresh_access_token(&client_id, &tokens, db)?;
-                if let Ok(mut g) = self.state.lock() {
-                    g.tokens = Some(tokens.clone());
-                }
+            if token_needs_refresh(tokens.expires_at_ms, unix_now_ms()) {
+                tokens = self.refresh_tokens_serialized(&client_id, &tokens, db)?;
             }
 
             let mut resp = call_spotify_queue(&tokens.access_token)?;
             if resp.status == 401 {
-                tokens = refresh_access_token(&client_id, &tokens, db)?;
-                if let Ok(mut g) = self.state.lock() {
-                    g.tokens = Some(tokens.clone());
-                }
+                tokens = self.refresh_tokens_serialized(&client_id, &tokens, db)?;
                 resp = call_spotify_queue(&tokens.access_token)?;
             }
 
@@ -601,6 +684,92 @@ impl SpotifyQueueProvider {
     }
 }
 
+impl SpotifyQueueProvider {
+    /// Refreshes under `refresh_lock`. If another caller already rotated the tokens while we
+    /// waited, their fresh token is reused instead of spending the (possibly rotated-away)
+    /// refresh token a second time.
+    fn refresh_tokens_serialized(
+        &self,
+        client_id: &str,
+        seen: &StoredSpotifyTokens,
+        db: &Database,
+    ) -> AppResult<StoredSpotifyTokens> {
+        let _guard = self
+            .refresh_lock
+            .lock()
+            .map_err(|e| AppError::Internal(format!("Spotify refresh lock poisoned: {e}")))?;
+        let current = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|g| g.tokens.clone())
+            .ok_or_else(|| AppError::Validation("Spotify is not connected".into()))?;
+        if current.access_token != seen.access_token
+            && !token_needs_refresh(current.expires_at_ms, unix_now_ms())
+        {
+            return Ok(current);
+        }
+        let fresh = refresh_access_token(client_id, &current, db)?;
+        if let Ok(mut g) = self.state.lock() {
+            g.tokens = Some(fresh.clone());
+        }
+        Ok(fresh)
+    }
+
+    /// Non-secret summary used by the playlist importer to decide whether to ask for sign-in.
+    pub fn access_summary(&self) -> SpotifyAccessSummary {
+        let Ok(g) = self.state.lock() else {
+            return SpotifyAccessSummary::default();
+        };
+        SpotifyAccessSummary {
+            client_configured: g.client_id.is_some(),
+            connected: g.tokens.is_some(),
+            has_playlist_scope: g
+                .tokens
+                .as_ref()
+                .map(|t| t.scope.split_whitespace().any(|s| s == SPOTIFY_PLAYLIST_SCOPE))
+                .unwrap_or(false),
+            authenticating: g.authenticating,
+        }
+    }
+
+    /// Returns a valid access token for Web API calls made from Rust (playlist import). The token
+    /// never crosses IPC. `force_refresh` is used after a 401. An `invalid_grant` refresh failure
+    /// means the user revoked access: credentials are wiped and `Ok(None)` is returned.
+    pub fn access_token_blocking(&self, db: &Database, force_refresh: bool) -> AppResult<Option<String>> {
+        let (client_id, tokens) = {
+            let g = self
+                .state
+                .lock()
+                .map_err(|e| AppError::Internal(format!("Spotify lock poisoned: {e}")))?;
+            match (g.client_id.clone(), g.tokens.clone()) {
+                (Some(c), Some(t)) => (c, t),
+                _ => return Ok(None),
+            }
+        };
+        if !force_refresh && !token_needs_refresh(tokens.expires_at_ms, unix_now_ms()) {
+            return Ok(Some(tokens.access_token));
+        }
+        match self.refresh_tokens_serialized(&client_id, &tokens, db) {
+            Ok(fresh) => Ok(Some(fresh.access_token)),
+            Err(err) => {
+                let msg = err.to_string();
+                if msg.contains("invalid_grant") || msg.contains("revoked") {
+                    let _ = db.clear_spotify_secret_blob();
+                    if let Ok(mut g) = self.state.lock() {
+                        g.tokens = None;
+                        g.availability = ExternalQueueAvailability::Disconnected;
+                        g.status_message = Some("Spotify access expired — sign in again".into());
+                        g.cached_snapshot = None;
+                    }
+                    return Ok(None);
+                }
+                Err(err)
+            }
+        }
+    }
+}
+
 impl ExternalQueueProvider for SpotifyQueueProvider {
     fn id(&self) -> &'static str {
         SPOTIFY_PROVIDER_ID
@@ -710,17 +879,27 @@ impl ExternalQueueProvider for SpotifyQueueProvider {
             }
         });
         let connected = g.tokens.is_some();
-        let has_playback_scope = g
-            .tokens
-            .as_ref()
-            .map(|t| t.scope.split_whitespace().any(|s| s == SPOTIFY_SCOPE))
-            .unwrap_or(false);
+        let has_scope = |wanted: &str| {
+            g.tokens
+                .as_ref()
+                .map(|t| t.scope.split_whitespace().any(|s| s == wanted))
+                .unwrap_or(false)
+        };
+        let has_playback_scope = has_scope(SPOTIFY_PLAYBACK_SCOPE);
+        let has_playlist_scope = has_scope(SPOTIFY_PLAYLIST_SCOPE);
+        let client_id_source = match (&g.client_id, g.client_id_is_user) {
+            (None, _) => "none",
+            (Some(_), true) => "user",
+            (Some(_), false) => "built_in",
+        };
         SpotifyAuthStatus {
             configured_client_id: g.client_id.as_ref().map(|s| !s.is_empty()).unwrap_or(false),
             client_id_preview: preview,
             connected,
             account_name: g.tokens.as_ref().and_then(|t| t.account_name.clone()),
             has_playback_scope,
+            has_playlist_scope,
+            client_id_source: client_id_source.into(),
             availability: if g.authenticating {
                 ExternalQueueAvailability::Authenticating
             } else if !connected {
@@ -791,13 +970,27 @@ fn refresh_access_token(
             .unwrap_or_else(|| format!("Spotify token refresh failed (HTTP {})", resp.status));
         return Err(AppError::WindowsApi(err));
     }
-    let parsed: Value = serde_json::from_slice(&resp.body)?;
+    let updated = apply_refresh_response(prev, &resp.body, unix_now_ms())?;
+    persist_tokens_dpapi(db, &updated)?;
+    Ok(updated)
+}
+
+/// Applies a refresh-token grant response. Spotify may rotate the refresh token: a new one
+/// replaces the old; when omitted, the previous refresh token stays valid and is kept.
+fn apply_refresh_response(
+    prev: &StoredSpotifyTokens,
+    body: &[u8],
+    now_ms: u64,
+) -> AppResult<StoredSpotifyTokens> {
+    let parsed: Value = serde_json::from_slice(body)?;
     let access_token = parsed["access_token"]
         .as_str()
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::WindowsApi("Refresh response missing access_token".into()))?
         .to_string();
     let refresh_token = parsed["refresh_token"]
         .as_str()
+        .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| prev.refresh_token.clone());
     let expires_in = parsed["expires_in"].as_u64().unwrap_or(3600);
@@ -805,16 +998,13 @@ fn refresh_access_token(
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| prev.scope.clone());
-
-    let updated = StoredSpotifyTokens {
+    Ok(StoredSpotifyTokens {
         access_token,
         refresh_token,
-        expires_at_ms: unix_now_ms().saturating_add(expires_in * 1000),
+        expires_at_ms: now_ms.saturating_add(expires_in * 1000),
         scope,
         account_name: prev.account_name.clone(),
-    };
-    persist_tokens_dpapi(db, &updated)?;
-    Ok(updated)
+    })
 }
 
 fn call_spotify_queue(access_token: &str) -> AppResult<crate::platform::winhttp::HttpResponse> {
@@ -1246,6 +1436,124 @@ mod tests {
         );
         assert!(rejected);
         assert!(q_empty.is_empty());
+    }
+
+    fn callback(path_and_query: &str) -> String {
+        format!("GET {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:43821\r\n\r\n")
+    }
+
+    #[test]
+    fn oauth_callback_validation_covers_success_denial_and_forgery() {
+        let st = "expected_state_abc";
+        assert_eq!(
+            evaluate_callback(&callback("/callback?code=AQB%2Bcode&state=expected_state_abc"), st),
+            CallbackOutcome::Code("AQB+code".into())
+        );
+        assert_eq!(
+            evaluate_callback(&callback("/callback?error=access_denied&state=expected_state_abc"), st),
+            CallbackOutcome::Denied("access_denied".into())
+        );
+        // Wrong or missing state: rejected even when a code is present (CSRF / injected code).
+        assert_eq!(
+            evaluate_callback(&callback("/callback?code=x&state=attacker"), st),
+            CallbackOutcome::StateMismatch
+        );
+        assert_eq!(evaluate_callback(&callback("/callback?code=x"), st), CallbackOutcome::StateMismatch);
+        // A forged "denied" without our state must not abort the real sign-in.
+        assert_eq!(
+            evaluate_callback(&callback("/callback?error=access_denied&state=nope"), st),
+            CallbackOutcome::StateMismatch
+        );
+        assert_eq!(
+            evaluate_callback(&callback("/callback?state=expected_state_abc"), st),
+            CallbackOutcome::MissingCode
+        );
+        assert_eq!(evaluate_callback(&callback("/favicon.ico"), st), CallbackOutcome::NotACallback);
+        assert_eq!(evaluate_callback("garbage", st), CallbackOutcome::NotACallback);
+        assert_eq!(evaluate_callback(&callback("/callback"), st), CallbackOutcome::MissingCode);
+    }
+
+    #[test]
+    fn token_expiry_margin() {
+        assert!(token_needs_refresh(1_000_000, 1_000_000));
+        assert!(token_needs_refresh(1_050_000, 1_000_000), "inside the 60 s margin");
+        assert!(!token_needs_refresh(1_070_000, 1_000_000));
+    }
+
+    #[test]
+    fn refresh_handles_rotation_and_omitted_refresh_tokens() {
+        let prev = StoredSpotifyTokens {
+            access_token: "old_access".into(),
+            refresh_token: "old_refresh".into(),
+            expires_at_ms: 0,
+            scope: SPOTIFY_SCOPE.into(),
+            account_name: Some("Me".into()),
+        };
+        let rotated = apply_refresh_response(
+            &prev,
+            br#"{"access_token":"new_access","refresh_token":"new_refresh","expires_in":3600,"scope":"user-read-playback-state"}"#,
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(rotated.refresh_token, "new_refresh");
+        assert_eq!(rotated.expires_at_ms, 3_601_000);
+        assert_eq!(rotated.scope, "user-read-playback-state");
+        assert_eq!(rotated.account_name.as_deref(), Some("Me"));
+
+        let kept = apply_refresh_response(&prev, br#"{"access_token":"a2","expires_in":60}"#, 0).unwrap();
+        assert_eq!(kept.refresh_token, "old_refresh");
+        assert_eq!(kept.scope, SPOTIFY_SCOPE);
+        assert!(apply_refresh_response(&prev, br#"{"error":"invalid_grant"}"#, 0).is_err());
+    }
+
+    #[test]
+    fn restart_restores_connection_and_disconnect_wipes_credentials() {
+        let db = Database::open_in_memory().unwrap();
+        db.save_spotify_client_id(Some("0123456789abcdef0123456789abcdef")).unwrap();
+        let tokens = StoredSpotifyTokens {
+            access_token: "A".into(),
+            refresh_token: "R".into(),
+            expires_at_ms: u64::MAX / 2,
+            scope: SPOTIFY_SCOPE.into(),
+            account_name: None,
+        };
+        persist_tokens_dpapi(&db, &tokens).unwrap();
+
+        // "Restart": a fresh provider loaded from the same database is still connected.
+        let provider = SpotifyQueueProvider::load_from_db(&db);
+        let summary = provider.access_summary();
+        assert!(summary.connected && summary.has_playlist_scope && summary.client_configured);
+        assert_eq!(provider.access_token_blocking(&db, false).unwrap().as_deref(), Some("A"));
+        assert_eq!(provider.status().client_id_source, "user");
+
+        provider.disconnect(&db).unwrap();
+        assert!(db.get_spotify_secret_blob().unwrap().is_none());
+        assert!(!provider.access_summary().connected);
+        assert_eq!(provider.access_token_blocking(&db, false).unwrap(), None);
+        assert!(!SpotifyQueueProvider::load_from_db(&db).access_summary().connected);
+    }
+
+    #[test]
+    fn changing_client_id_drops_tokens_issued_for_the_old_one() {
+        let db = Database::open_in_memory().unwrap();
+        db.save_spotify_client_id(Some("0123456789abcdef0123456789abcdef")).unwrap();
+        persist_tokens_dpapi(
+            &db,
+            &StoredSpotifyTokens {
+                access_token: "A".into(),
+                refresh_token: "R".into(),
+                expires_at_ms: u64::MAX / 2,
+                scope: SPOTIFY_SCOPE.into(),
+                account_name: None,
+            },
+        )
+        .unwrap();
+        let provider = SpotifyQueueProvider::load_from_db(&db);
+        provider
+            .set_client_id(&db, "fedcba9876543210fedcba9876543210".into())
+            .unwrap();
+        assert!(!provider.access_summary().connected);
+        assert!(db.get_spotify_secret_blob().unwrap().is_none());
     }
 
     #[test]

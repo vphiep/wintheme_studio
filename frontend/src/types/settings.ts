@@ -3,6 +3,7 @@ export type NavSection =
   | 'appearance'
   | 'lighting'
   | 'media'
+  | 'library'
   | 'behavior'
   | 'preferences'
   | 'glass-lab';

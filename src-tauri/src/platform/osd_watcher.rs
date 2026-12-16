@@ -146,6 +146,7 @@ mod windows_impl {
                             kind: "volume".into(),
                             value: current.0,
                             muted: current.1,
+                            ..Default::default()
                         },
                     );
                 }
@@ -253,6 +254,7 @@ mod windows_impl {
                                     kind: "brightness".into(),
                                     value,
                                     muted: false,
+                                    ..Default::default()
                                 },
                             );
                         }

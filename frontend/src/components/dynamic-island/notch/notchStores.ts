@@ -4,6 +4,13 @@ import { isTauriRuntime, tauriClient } from '../../../services/tauriClient';
 import { collectDueTodoNotifications } from './todoReminderHelpers';
 import { useNotchTodoStore } from './useNotchTodos';
 import { classifyClipboardText, type ClipboardCategory } from './notchUtilsMath';
+import {
+  POMODORO_START,
+  nextPomodoroPhase,
+  normalizePomodoro,
+  pomodoroMinutes,
+  type PomodoroState,
+} from './pomodoro';
 
 /**
  * Long-lived notch utility state shared by every view of the island webview.
@@ -174,6 +181,8 @@ interface TimerSnapshot {
   /** How the last countdown ended (COMPLETED / CANCELLED status); cleared when a new one starts. */
   outcome: 'completed' | 'cancelled' | null;
   outcomeAt: number | null;
+  /** Pomodoro phase the countdown is running for; null for a plain timer. */
+  pomodoro: PomodoroState | null;
 }
 
 const DEFAULT_TIMER: TimerSnapshot = {
@@ -184,17 +193,21 @@ const DEFAULT_TIMER: TimerSnapshot = {
   stopwatchAccumulatedMs: 0,
   outcome: null,
   outcomeAt: null,
+  pomodoro: null,
 };
 
 function loadTimer(): TimerSnapshot {
   try {
     const t = { ...DEFAULT_TIMER, ...(JSON.parse(window.localStorage.getItem(TIMER_KEY) ?? '{}') as Partial<TimerSnapshot>) };
+    t.pomodoro = normalizePomodoro(t.pomodoro);
     // A timer that expired while the app was closed is finished (recorded, not silently reset).
+    // A Pomodoro cycle does not carry on unattended across a restart.
     if (t.endsAt !== null && t.endsAt <= Date.now()) {
       t.outcome = 'completed';
       t.outcomeAt = t.endsAt;
       t.endsAt = null;
       t.pausedRemainingMs = t.presetMin * 60_000;
+      t.pomodoro = null;
     }
     return t;
   } catch {
@@ -211,6 +224,10 @@ interface TimerState extends TimerSnapshot {
   acknowledgeTimer: () => void;
   toggleStopwatch: () => void;
   resetStopwatch: () => void;
+  /** Starts a Pomodoro cycle at focus round 1 (replaces any countdown). */
+  startPomodoro: () => void;
+  /** Moves a running Pomodoro to its next phase; returns that phase, or null when the cycle ended. */
+  advancePomodoro: () => PomodoroState | null;
 }
 
 export const useNotchTimers = create<TimerState>((set, get) => {
@@ -225,6 +242,7 @@ export const useNotchTimers = create<TimerState>((set, get) => {
       stopwatchAccumulatedMs: s.stopwatchAccumulatedMs,
       outcome: s.outcome,
       outcomeAt: s.outcomeAt,
+      pomodoro: s.pomodoro,
     };
     try {
       window.localStorage.setItem(TIMER_KEY, JSON.stringify(snap));
@@ -262,10 +280,11 @@ export const useNotchTimers = create<TimerState>((set, get) => {
         pausedRemainingMs: full,
         outcome: wasActive ? 'cancelled' : null,
         outcomeAt: wasActive ? Date.now() : null,
+        pomodoro: null,
       });
     },
     finishTimer: () =>
-      commit({ endsAt: null, pausedRemainingMs: 0, outcome: 'completed', outcomeAt: Date.now() }),
+      commit({ endsAt: null, pausedRemainingMs: 0, outcome: 'completed', outcomeAt: Date.now(), pomodoro: null }),
     acknowledgeTimer: () => {
       const s = get();
       commit({
@@ -286,6 +305,32 @@ export const useNotchTimers = create<TimerState>((set, get) => {
       }
     },
     resetStopwatch: () => commit({ stopwatchStartedAt: null, stopwatchAccumulatedMs: 0 }),
+    startPomodoro: () => {
+      const presetMin = pomodoroMinutes(POMODORO_START.phase);
+      commit({
+        presetMin,
+        endsAt: Date.now() + presetMin * 60_000,
+        pausedRemainingMs: presetMin * 60_000,
+        outcome: null,
+        outcomeAt: null,
+        pomodoro: POMODORO_START,
+      });
+    },
+    advancePomodoro: () => {
+      const current = get().pomodoro;
+      const next = current ? nextPomodoroPhase(current) : null;
+      if (!next) return null;
+      const presetMin = pomodoroMinutes(next.phase);
+      commit({
+        presetMin,
+        endsAt: Date.now() + presetMin * 60_000,
+        pausedRemainingMs: presetMin * 60_000,
+        outcome: null,
+        outcomeAt: null,
+        pomodoro: next,
+      });
+      return next;
+    },
   };
 });
 
@@ -341,6 +386,9 @@ export const useSleepSchedule = create<SleepState>((set, get) => ({
 export interface NotchAlarmTexts {
   timerTitle: string;
   timerBody: string;
+  /** Pomodoro phase change: title and body for the phase that starts now. */
+  pomodoroStarted: (next: PomodoroState) => { title: string; body: string };
+  pomodoroCycleDone: { title: string; body: string };
   bedtimeTitle: string;
   bedtimeBody: string;
   wakeTitle: string;
@@ -389,11 +437,21 @@ export function startNotchServices(getTexts: () => NotchAlarmTexts, chime: (freq
     // Countdown timer completion.
     const timer = useNotchTimers.getState();
     if (timer.endsAt !== null && timer.endsAt <= now) {
-      timer.finishTimer();
-      if (timerCompletionPrefs.chime) chime(784);
+      // A Pomodoro moves straight on to its next phase; the cycle's end finishes like a timer.
+      const next = timer.pomodoro ? timer.advancePomodoro() : null;
+      const cycleDone = timer.pomodoro !== null && next === null;
+      if (!next) timer.finishTimer();
+      if (timerCompletionPrefs.chime) {
+        chime(next?.phase === 'focus' ? 660 : 784);
+      }
       if (timerCompletionPrefs.notification) {
         const texts = getTexts();
-        notify(texts.timerTitle, texts.timerBody);
+        const message = next
+          ? texts.pomodoroStarted(next)
+          : cycleDone
+            ? texts.pomodoroCycleDone
+            : { title: texts.timerTitle, body: texts.timerBody };
+        notify(message.title, message.body);
       }
       for (const fn of [...timerCompletionListeners]) fn();
     }

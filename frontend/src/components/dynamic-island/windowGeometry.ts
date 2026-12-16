@@ -95,6 +95,8 @@ export function shouldShowPageDock(params: {
   silhouette: 'dynamic_island' | 'notch';
   islandInteracting: boolean;
   openByDefault: boolean;
+  /** Player pinned open: the dock steps aside until the pointer is back on the island. */
+  pinnedOpen?: boolean;
 }): boolean {
   if (
     !params.pageDockEnabled ||
@@ -106,7 +108,7 @@ export function shouldShowPageDock(params: {
   ) {
     return false;
   }
-  if (params.silhouette === 'dynamic_island') {
+  if (params.silhouette === 'dynamic_island' || params.pinnedOpen) {
     return params.islandInteracting;
   }
   return params.openByDefault || params.islandInteracting;

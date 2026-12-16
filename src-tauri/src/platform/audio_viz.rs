@@ -116,6 +116,9 @@ impl Default for AudioAnalysisParams {
 }
 
 pub struct AudioDetectorState {
+    /// Auto-gain references (recent loudest level) for the named bands and the 24-bar spectrum.
+    pub band_refs: [f32; 5],
+    pub spectrum_ref: f32,
     pub prev_bass_avg: f32,
     pub prev_bass_var: f32,
     pub prev_flux_avg: f32,
@@ -132,6 +135,8 @@ impl Default for AudioDetectorState {
             *slot = 0.5 * (1.0 - ((2.0 * PI * i as f32) / denom).cos());
         }
         Self {
+            band_refs: [0.0; 5],
+            spectrum_ref: 0.0,
             prev_bass_avg: 0.0,
             prev_bass_var: 0.002,
             prev_flux_avg: 0.0,
@@ -221,19 +226,29 @@ pub fn analyze_pcm_with_state(
         detector.prev_mags[k] = mag;
     }
 
-    let avg_band = |min_hz: f32, max_hz: f32, sens: f32| -> f32 {
+    // Mean bin magnitude of a band (no sensitivity applied yet).
+    let band_level = |min_hz: f32, max_hz: f32| -> f32 {
         let lo = ((min_hz / bin_hz).floor() as usize).clamp(1, half - 1);
         let hi = ((max_hz / bin_hz).ceil() as usize).clamp(lo + 1, half);
         let sum: f32 = mags[lo..hi].iter().sum();
-        let raw_band = (sum / (hi - lo) as f32) * 3.4 * sens;
-        (raw_band / (1.0 + raw_band * 0.28)).clamp(0.0, 1.0)
+        sum / (hi - lo) as f32
     };
 
-    let sub_bass = avg_band(20.0, 60.0, params.bass_sensitivity * params.audio_sensitivity);
-    let bass = avg_band(60.0, 250.0, params.bass_sensitivity * params.audio_sensitivity);
-    let mid = avg_band(250.0, 2000.0, params.mid_sensitivity * params.audio_sensitivity);
-    let high_mid = avg_band(2000.0, 6000.0, params.mid_sensitivity * params.audio_sensitivity);
-    let treble = avg_band(6000.0, 16000.0, params.treble_sensitivity * params.audio_sensitivity);
+    // Auto-gain: real music spreads its energy over many bins, so a fixed scale left the bands
+    // near 0.05 and the beat gate never opened. Each band is read against its own recent loudest
+    // level (decaying over a few seconds), then the user's sensitivity is applied on top.
+    let named = [
+        (band_level(20.0, 60.0), params.bass_sensitivity),
+        (band_level(60.0, 250.0), params.bass_sensitivity),
+        (band_level(250.0, 2000.0), params.mid_sensitivity),
+        (band_level(2000.0, 6000.0), params.mid_sensitivity),
+        (band_level(6000.0, 16000.0), params.treble_sensitivity),
+    ];
+    let mut bands = [0.0f32; 5];
+    for (i, (level, sens)) in named.into_iter().enumerate() {
+        bands[i] = auto_gain(level, &mut detector.band_refs[i], sens * params.audio_sensitivity);
+    }
+    let [sub_bass, bass, mid, high_mid, treble] = bands;
 
     // Spectral flux transient (normalized)
     let flux_norm = (spectral_flux / 18.0 * params.audio_sensitivity).clamp(0.0, 1.0);
@@ -263,24 +278,36 @@ pub fn analyze_pcm_with_state(
     };
     detector.prev_bass_avg = detector.prev_bass_avg * 0.84 + low_energy * 0.16;
 
-    // 24 quasi-logarithmic frequency bands from 25Hz to 16kHz
-    let mut spectrum = Vec::with_capacity(BAND_COUNT);
+    // 24 quasi-logarithmic frequency bands from 25Hz to 16kHz, sharing one auto-gain reference
+    // so the spectrum keeps its shape (the loudest band reaches the top).
     let min_log = 25.0f32.ln();
     let max_log = 16000.0f32.ln();
-    for b in 0..BAND_COUNT {
-        let t0 = b as f32 / BAND_COUNT as f32;
-        let t1 = (b + 1) as f32 / BAND_COUNT as f32;
-        let f0 = (min_log + (max_log - min_log) * t0).exp();
-        let f1 = (min_log + (max_log - min_log) * t1).exp();
-        let band_sens = if b < 7 {
-            params.bass_sensitivity
-        } else if b < 17 {
-            params.mid_sensitivity
-        } else {
-            params.treble_sensitivity
-        };
-        spectrum.push(avg_band(f0, f1, band_sens * params.audio_sensitivity));
-    }
+    let levels: Vec<f32> = (0..BAND_COUNT)
+        .map(|b| {
+            let t0 = b as f32 / BAND_COUNT as f32;
+            let t1 = (b + 1) as f32 / BAND_COUNT as f32;
+            let f0 = (min_log + (max_log - min_log) * t0).exp();
+            let f1 = (min_log + (max_log - min_log) * t1).exp();
+            band_level(f0, f1)
+        })
+        .collect();
+    let loudest = levels.iter().copied().fold(0.0f32, f32::max);
+    auto_gain(loudest, &mut detector.spectrum_ref, 1.0);
+    let spectrum_ref = detector.spectrum_ref;
+    let spectrum: Vec<f32> = levels
+        .iter()
+        .enumerate()
+        .map(|(b, &level)| {
+            let band_sens = if b < 7 {
+                params.bass_sensitivity
+            } else if b < 17 {
+                params.mid_sensitivity
+            } else {
+                params.treble_sensitivity
+            };
+            soft_knee(level / spectrum_ref * band_sens * params.audio_sensitivity)
+        })
+        .collect();
 
     let overall_energy = (amplitude * 0.4 + low_energy * 0.35 + mid * 0.15 + treble * 0.10).clamp(0.0, 1.0);
 
@@ -299,6 +326,23 @@ pub fn analyze_pcm_with_state(
         spectrum,
         waveform,
     }
+}
+
+/// Per-frame decay of an auto-gain reference: about 3 s to halve at 60 frames per second.
+const AUTO_GAIN_DECAY: f32 = 0.996;
+/// Lowest reference level (mean bin magnitude), so near-silence is not boosted to full scale.
+const AUTO_GAIN_FLOOR: f32 = 0.012;
+
+/// Gentle compression that maps 1.0 to 1.0 and keeps louder input from slamming the ceiling.
+fn soft_knee(x: f32) -> f32 {
+    let x = x.max(0.0);
+    (x * 1.25 / (1.0 + x * 0.25)).clamp(0.0, 1.0)
+}
+
+/// Normalises `level` against a decaying "recent loudest" reference, then applies `sens`.
+fn auto_gain(level: f32, reference: &mut f32, sens: f32) -> f32 {
+    *reference = (*reference * AUTO_GAIN_DECAY).max(level).max(AUTO_GAIN_FLOOR);
+    soft_knee(level / *reference * sens)
 }
 
 /// Legacy signature preserved for unit tests and compatibility.
@@ -681,6 +725,76 @@ fn capture_wasapi_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Music-like test signal: a 120 BPM kick, a bass line, a chord and noise, at a realistic
+    /// loudness (RMS around 0.15), streamed in 10 ms hops like the capture loop does.
+    fn music_like_frames(seconds: f32) -> Vec<AudioSpectrumFrame> {
+        let sr = 44_100u32;
+        let total = (seconds * sr as f32) as usize;
+        let mut seed = 0x1234_5678u32;
+        let mut noise = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed as f32 / u32::MAX as f32) * 2.0 - 1.0
+        };
+        let signal: Vec<f32> = (0..total)
+            .map(|i| {
+                let t = i as f32 / sr as f32;
+                let beat_t = t % 0.5;
+                let kick = (2.0 * PI * (50.0 + 90.0 * (-beat_t * 30.0).exp()) * beat_t).sin()
+                    * (-beat_t * 9.0).exp()
+                    * 0.45;
+                let bass = (2.0 * PI * 82.0 * t).sin() * 0.06;
+                let chord = [261.6f32, 329.6, 392.0, 523.3]
+                    .iter()
+                    .map(|f| (2.0 * PI * f * t).sin())
+                    .sum::<f32>()
+                    * 0.025;
+                kick + bass + chord + noise() * 0.03
+            })
+            .collect();
+        let params = AudioAnalysisParams::default();
+        let mut detector = AudioDetectorState::default();
+        let mut smoothed = AudioSpectrumFrame::default();
+        let hop = sr as usize / 100;
+        let mut frames = Vec::new();
+        let mut end = FFT_SIZE;
+        while end <= total {
+            let raw = analyze_pcm_with_state(&signal[end - FFT_SIZE..end], sr, &params, &mut detector);
+            smoothed = smooth_ema_with_params(&smoothed, &raw, &params);
+            frames.push(smoothed.clone());
+            end += hop;
+        }
+        frames
+    }
+
+    #[test]
+    fn real_music_levels_reach_a_visible_range_and_beats_fire() {
+        let frames = music_like_frames(4.0);
+        let settled = &frames[frames.len() / 4..];
+        let max_bass = settled.iter().map(|f| f.bass).fold(0.0f32, f32::max);
+        let min_bass = settled.iter().map(|f| f.bass).fold(1.0f32, f32::min);
+        let max_bar = settled
+            .iter()
+            .flat_map(|f| f.spectrum.iter().copied())
+            .fold(0.0f32, f32::max);
+        // Count rising edges of the beat signal (one per kick).
+        let mut beats = 0;
+        let mut prev = 0.0f32;
+        for f in settled {
+            if f.beat > 0.3 && prev <= 0.3 {
+                beats += 1;
+            }
+            prev = f.beat;
+        }
+        println!("bass {min_bass:.2}..{max_bass:.2}, max bar {max_bar:.2}, beats {beats}");
+        assert!(max_bass > 0.6, "kicks should drive bass high, got {max_bass}");
+        assert!(max_bass - min_bass > 0.3, "bass should move with the kick");
+        assert!(max_bar > 0.6, "the loudest spectrum bar should be clearly visible");
+        // 3 s of 120 BPM = 6 kicks.
+        assert!((4..=8).contains(&beats), "expected ~6 beats, got {beats}");
+    }
 
     #[test]
     fn fft_distinguishes_bass_from_treble_sine_wave() {

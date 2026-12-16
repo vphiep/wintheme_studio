@@ -23,6 +23,7 @@ import type {
   LiquidGlassWorkspace,
   MediaSessionInfo,
 } from '../types/liquidGlass';
+import { MUSIC_LIBRARY_ENABLED } from '../constants/features';
 
 interface AppStoreState {
   activeNav: NavSection;
@@ -114,6 +115,9 @@ export function normalizeNavSection(
     case 'home':
     case 'appearance':
     case 'lighting':
+    case 'library':
+      // Hidden for now: a saved 'library' section falls back to Home.
+      return MUSIC_LIBRARY_ENABLED ? section : 'home';
     case 'media':
     case 'behavior':
     case 'preferences':

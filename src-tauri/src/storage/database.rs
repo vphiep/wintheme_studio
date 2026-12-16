@@ -41,7 +41,7 @@ impl Database {
         Ok(db)
     }
 
-    fn lock_conn(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
+    pub(crate) fn lock_conn(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
         self.conn
             .lock()
             .map_err(|e| AppError::Internal(format!("Database mutex poisoned: {e}")))
@@ -86,6 +86,42 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_notification_history_updated
                 ON notification_history(updated_at DESC);
+
+            -- Music Library: imported playlist metadata (no audio is ever stored).
+            CREATE TABLE IF NOT EXISTS imported_playlists (
+                id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                provider_resource_id TEXT NOT NULL,
+                source_url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT,
+                artwork_url TEXT,
+                owner TEXT,
+                total_tracks INTEGER NOT NULL,
+                available_tracks INTEGER NOT NULL,
+                imported_at TEXT NOT NULL,
+                last_synced_at TEXT NOT NULL,
+                UNIQUE(provider, provider_resource_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS imported_tracks (
+                playlist_id TEXT NOT NULL REFERENCES imported_playlists(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                track_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                provider_resource_id TEXT NOT NULL,
+                source_url TEXT NOT NULL,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT,
+                artwork_url TEXT,
+                duration_ms INTEGER,
+                availability TEXT NOT NULL,
+                PRIMARY KEY (playlist_id, track_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_imported_tracks_order
+                ON imported_tracks(playlist_id, position);
             "#,
         )?;
         Ok(())
@@ -193,6 +229,36 @@ impl Database {
             "#,
             params![value, now],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn get_app_setting(&self, key: &str) -> AppResult<Option<String>> {
+        let conn = self.lock_conn()?;
+        Ok(conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn put_app_setting(&self, key: &str, value: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            r#"
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            "#,
+            params![key, value, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_app_setting(&self, key: &str) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
         Ok(())
     }
 
