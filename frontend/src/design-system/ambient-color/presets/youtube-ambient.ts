@@ -10,12 +10,12 @@ export const YOUTUBE_AMBIENT_PRESET: AmbientColorPresetSpec = {
   description: 'Soft atmospheric glow with luminous background lift and wide blur diffusion.',
   patch: {
     preset: 'youtube-ambient',
-    ambientIntensity: 0.86,
+    ambientIntensity: 0.45,
     blurPercentage: 76,
-    gradientIntensity: 0.8,
-    saturation: 1.18,
+    gradientIntensity: 0.46,
+    saturation: 1.08,
     transitionDurationMs: 1100,
-    audioReactiveIntensity: 0.55,
-    brightnessBoost: 1.18,
+    audioReactiveIntensity: 0.45,
+    brightnessBoost: 1.12,
   },
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -77,8 +77,10 @@ import { UpNextHoverChip } from '../queue/UpNextHoverChip';
 
 import {
   ACCESSORY_GAP,
+  ISLAND_PORTAL_SELECTOR,
   computeIslandWindowStateHint,
   computeStableLayoutBounds,
+  isElementWithinIslandBoundary,
   measureInteractiveHitShapes,
   shouldShowPageDock,
 } from './windowGeometry';
@@ -185,6 +187,8 @@ interface DynamicIslandProps {
   darkMode?: boolean;
   tone?: 'dark' | 'light' | 'adaptive';
   isDesktopOverlay?: boolean;
+  /** Representative backdrop estimate for in-app preview stages (ignored on desktop overlay). */
+  stageBackdrop?: { luminance: number; color: string; contrast: number } | null;
   dismissOnOutsideClick?: boolean;
   onModeChange: (mode: DynamicIslandMode) => void;
   onUpdateMedia?: (media: MediaSessionInfo) => void;
@@ -263,6 +267,7 @@ function DynamicIslandView({
   darkMode = true,
   tone = 'adaptive',
   isDesktopOverlay = false,
+  stageBackdrop = null,
   dismissOnOutsideClick = false,
   onModeChange,
   onUpdateMedia,
@@ -582,11 +587,14 @@ function DynamicIslandView({
   }, [effectiveMode, quickSettingsOpen, primaryActivity?.type]);
 
   // Sync frontend-driven presentation changes to backend/host without feedback loops.
-  // Also synchronize when IslandController overrides backend mode (e.g. showing a Notification
-  // banner while backend was in Expanded, or keeping Music Compact when backend switched to Media).
+  // Passive hover expansion stays owned solely by IslandController (HWND geometry & hit-regions
+  // are pushed directly without round-tripping Rust `set_mode` / `open_or_update` echoes).
   useEffect(() => {
     if (effectiveMode === state.mode) {
       lastPushedModeRef.current = state.mode;
+      return;
+    }
+    if (ctrl.interaction.expansionReason === 'hover' && effectiveMode !== 'compact') {
       return;
     }
     const controllerOverride =
@@ -600,7 +608,7 @@ function DynamicIslandView({
       lastPushedModeRef.current = effectiveMode;
       onModeChangeRef.current(effectiveMode);
     }
-  }, [effectiveMode, state.mode, ctrl.lastTransitionReason]);
+  }, [effectiveMode, state.mode, ctrl.lastTransitionReason, ctrl.interaction.expansionReason]);
 
   // Notify backend when a controller-managed backend notification expires naturally.
   const prevPrimaryNotifRef = useRef<{ activityId: string; itemIds: string[] } | null>(null);
@@ -1249,9 +1257,12 @@ function DynamicIslandView({
       hoverExpandedVisual,
     });
     const notch = silhouette === 'notch';
-    const animUntilMs = performance.now() + 380;
+    // Extend past DynamicIslandOverlay's 420ms delayed HWND shrink so post-shrink viewport
+    // coordinates always land with a settled Win32 hit-region sync.
+    const animUntilMs = performance.now() + 520;
     let pollTimer = 0;
     let rafId = 0;
+    let resizeRafId = 0;
     let lastSyncAt = 0;
     const HIT_SYNC_ANIM_INTERVAL_MS = 68;
 
@@ -1263,7 +1274,8 @@ function DynamicIslandView({
         islandAnchorRef.current,
         dims.radius
       );
-      const fullSig = `${stateHint}|${notch ? 1 : 0}|${animating ? 1 : 0}|${signature}`;
+      const viewportSig = `${window.innerWidth}x${window.innerHeight}`;
+      const fullSig = `${stateHint}|${notch ? 1 : 0}|${animating ? 1 : 0}|${viewportSig}|${signature}`;
       if (fullSig === lastHitSyncSigRef.current) return;
       lastHitSyncSigRef.current = fullSig;
       void tauriClient.setIslandHitRegions({
@@ -1309,6 +1321,16 @@ function DynamicIslandView({
     };
     scheduleTick();
 
+    const handleWindowResize = () => {
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        const active = entranceStage !== 'COMPLETE' || performance.now() < animUntilMs;
+        syncNow(active);
+      });
+    };
+    window.addEventListener('resize', handleWindowResize);
+
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
@@ -1326,6 +1348,8 @@ function DynamicIslandView({
     return () => {
       if (pollTimer) window.clearTimeout(pollTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
+      window.removeEventListener('resize', handleWindowResize);
       ro?.disconnect();
     };
   }, [
@@ -1431,15 +1455,37 @@ function DynamicIslandView({
     }, 45);
   };
 
+  const leaveVerifyTimerRef = useRef<number | null>(null);
+  const clearLeaveVerifyTimer = useCallback(() => {
+    if (leaveVerifyTimerRef.current !== null) {
+      window.clearTimeout(leaveVerifyTimerRef.current);
+      leaveVerifyTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearLeaveVerifyTimer();
+    };
+  }, [clearLeaveVerifyTimer]);
+
   const handleGroupPointerEnter = () => {
-    const hoverEnabled = state.config.enable_hover_expansion !== false;
-    const capturedEpoch = controller.epoch;
+    clearLeaveVerifyTimer();
+    const hoverEnabled = enableHoverExpansionRef.current;
     dispatchController({ type: 'POINTER_ENTER', enableHoverExpansion: hoverEnabled });
     if (isDesktopOverlay && isTauriRuntime()) {
+      const postInteractionEpoch = controller.interactionEpoch;
       void tauriClient
         .getIslandCursorPos()
         .then((pos) => {
-          if (pos && controller.isEpochCurrent(capturedEpoch)) {
+          if (!pos) return;
+          const [cx, cy] = pos;
+          const withinWindow =
+            cx >= -16 &&
+            cx <= window.innerWidth + 16 &&
+            cy >= -16 &&
+            cy <= window.innerHeight + 16;
+          if (withinWindow && (controller.isInteractionEpochCurrent(postInteractionEpoch) || hoveredRef.current)) {
             hadPhysicalPointerRef.current = true;
           }
         })
@@ -1448,23 +1494,36 @@ function DynamicIslandView({
   };
 
   const handleGroupPointerMove = () => {
-    if (
-      !ctrl.interaction.hovered &&
-      !ctrl.interaction.hoverPending
-    ) {
+    const inter = controller.state.interaction;
+    if (inter.collapsePending) {
+      clearLeaveVerifyTimer();
       dispatchController({
         type: 'POINTER_ENTER',
-        enableHoverExpansion: state.config.enable_hover_expansion !== false,
+        enableHoverExpansion: enableHoverExpansionRef.current,
       });
-    } else if (ctrl.interaction.collapsePending) {
+      return;
+    }
+    if (
+      !inter.hovered &&
+      !inter.hoverPending &&
+      enableHoverExpansionRef.current &&
+      Date.now() >= inter.suppressHoverUntilMs
+    ) {
+      clearLeaveVerifyTimer();
       dispatchController({
         type: 'POINTER_ENTER',
-        enableHoverExpansion: state.config.enable_hover_expansion !== false,
+        enableHoverExpansion: true,
       });
     }
   };
 
-  const handleGroupPointerLeave = () => {
+  const handleGroupPointerLeave = (e?: ReactMouseEvent<HTMLDivElement>) => {
+    // Moving between child elements or into portalled menus/popovers belonging to the Island
+    // must never trigger an Island-level unhover.
+    if (e && isElementWithinIslandBoundary(e.relatedTarget, rootWrapperRef.current)) {
+      return;
+    }
+    clearLeaveVerifyTimer();
     const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
     if (activeEl instanceof HTMLElement && rootWrapperRef.current?.contains(activeEl)) {
       if (!isTextEntryControl(activeEl)) {
@@ -1472,20 +1531,21 @@ function DynamicIslandView({
         dispatchController({ type: 'FOCUS_WITHIN_CHANGE', active: false });
       }
     }
-    const capturedEpoch = controller.epoch;
     dispatchController({ type: 'POINTER_LEAVE' });
-    if (isDesktopOverlay && isTauriRuntime()) {
+    if (isDesktopOverlay && isTauriRuntime() && controller.state.interaction.collapsePending) {
       // On desktop overlay, verify against actual hit rects (including portalled popovers / dock)
-      // with epoch guard so obsolete async IPC results can never overwrite newer interactions.
-      window.setTimeout(() => {
-        if (!controller.isEpochCurrent(capturedEpoch + 1)) return;
-        const innerEpoch = controller.epoch;
+      // with interactionEpoch guard so passive telemetry ticks don't cancel verification while
+      // genuine newer interactions immediately invalidate stale checks.
+      const postInteractionEpoch = controller.interactionEpoch;
+      leaveVerifyTimerRef.current = window.setTimeout(() => {
+        leaveVerifyTimerRef.current = null;
+        if (!controller.isInteractionEpochCurrent(postInteractionEpoch)) return;
         void isPointerOverIsland().then((over) => {
-          if (!controller.isEpochCurrent(innerEpoch)) return;
+          if (!controller.isInteractionEpochCurrent(postInteractionEpoch)) return;
           if (over) {
             dispatchController({
               type: 'POINTER_ENTER',
-              enableHoverExpansion: state.config.enable_hover_expansion !== false,
+              enableHoverExpansion: enableHoverExpansionRef.current,
             });
           }
         });
@@ -1493,16 +1553,28 @@ function DynamicIslandView({
     }
   };
 
-  // Clear hover/focus cleanly if the window blurs, the document loses cursor, or WebView2 drops
-  // mouseleave across the transparent overlay edge.
+  const handleGroupPointerEnterRef = useRef(handleGroupPointerEnter);
+  handleGroupPointerEnterRef.current = handleGroupPointerEnter;
+  const handleGroupPointerLeaveRef = useRef(handleGroupPointerLeave);
+  handleGroupPointerLeaveRef.current = handleGroupPointerLeave;
+
+  // Clear hover/focus cleanly if the window blurs, the document loses cursor, pointer moves
+  // through portalled Island menus, or WebView2 drops mouseleave across WS_EX_TRANSPARENT.
+  const needsBoundaryListeners =
+    hovered ||
+    focusWithin ||
+    ctrl.interaction.hoverPending ||
+    ctrl.interaction.collapsePending ||
+    ctrl.presentation === 'EXPANDED';
+
   useEffect(() => {
-    if (!hovered && !focusWithin && !ctrl.interaction.hoverPending) return;
+    if (!needsBoundaryListeners) return;
 
     const handleWindowBlur = () => {
-      const capturedEpoch = controller.epoch;
+      const capturedInteractionEpoch = controller.interactionEpoch;
       if (isDesktopOverlay && isTauriRuntime()) {
         void isPointerOverIsland().then((over) => {
-          if (!controller.isEpochCurrent(capturedEpoch)) return;
+          if (!controller.isInteractionEpochCurrent(capturedInteractionEpoch)) return;
           dispatchController({ type: 'WINDOW_BLUR', pointerStillInside: over });
         });
       } else {
@@ -1511,44 +1583,84 @@ function DynamicIslandView({
     };
 
     const handleDocumentLeave = () => {
-      handleGroupPointerLeave();
+      const s = controller.state;
+      if (s.interaction.collapsePending) return;
+      if (s.interaction.hovered || s.interaction.hoverPending || s.presentation === 'EXPANDED') {
+        handleGroupPointerLeaveRef.current();
+      }
+    };
+
+    const handleDocumentMouseOver = (ev: MouseEvent) => {
+      if (!(ev.target instanceof Element)) return;
+      if (!ev.target.closest(ISLAND_PORTAL_SELECTOR)) return;
+      const s = controller.state;
+      if (s.interaction.collapsePending || !s.interaction.hovered) {
+        handleGroupPointerEnterRef.current();
+      }
+    };
+
+    const handleDocumentMouseOut = (ev: MouseEvent) => {
+      if (!(ev.target instanceof Element)) return;
+      if (!ev.target.closest(ISLAND_PORTAL_SELECTOR)) return;
+      if (isElementWithinIslandBoundary(ev.relatedTarget, rootWrapperRef.current)) return;
+      handleGroupPointerLeaveRef.current();
     };
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        clearLeaveVerifyTimer();
         dispatchController({ type: 'DOCUMENT_HIDDEN' });
       }
     };
 
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('mouseleave', handleDocumentLeave);
+    document.addEventListener('mouseover', handleDocumentMouseOver, true);
+    document.addEventListener('mouseout', handleDocumentMouseOut, true);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     let watchdog: number | null = null;
-    if (isDesktopOverlay && isTauriRuntime() && hovered) {
+    if (isDesktopOverlay && isTauriRuntime() && (hovered || ctrl.interaction.hoverPending)) {
       watchdog = window.setInterval(() => {
         if (!hadPhysicalPointerRef.current) return;
-        const capturedEpoch = controller.epoch;
+        const capturedInteractionEpoch = controller.interactionEpoch;
         void isPointerOverIsland().then((over) => {
-          if (!controller.isEpochCurrent(capturedEpoch)) return;
-          if (!over && hoveredRef.current && !controller.state.interaction.collapsePending) {
+          if (!controller.isInteractionEpochCurrent(capturedInteractionEpoch)) return;
+          const s = controller.state;
+          if (!over && (s.interaction.hovered || s.interaction.hoverPending) && !s.interaction.collapsePending) {
             clearHoverAndTransientFocus();
           }
         });
-      }, 220);
+      }, 140);
     }
 
     return () => {
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('mouseleave', handleDocumentLeave);
+      document.removeEventListener('mouseover', handleDocumentMouseOver, true);
+      document.removeEventListener('mouseout', handleDocumentMouseOut, true);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (watchdog !== null) window.clearInterval(watchdog);
     };
-  }, [hovered, focusWithin, ctrl.interaction.hoverPending, isDesktopOverlay, controller, dispatchController]);
+  }, [
+    needsBoundaryListeners,
+    hovered,
+    ctrl.interaction.hoverPending,
+    isDesktopOverlay,
+    controller,
+    dispatchController,
+    clearLeaveVerifyTimer,
+  ]);
 
   // NotchNook / MediaMate: system volume & brightness HUD over the island.
   const systemHud = useIslandHud(state.config.system_hud_enabled !== false);
   const shownHud = systemHudOverride ?? systemHud;
+  // Passive status toasts (startup greeting, Wi-Fi/BT status) never cover higher-priority
+  // notifications or user-expanded cards; active volume/brightness OSD still renders cleanly.
+  const effectiveShownHud =
+    shownHud && shownHud.kind === 'status' && !systemHudOverride && effectiveMode !== 'compact'
+      ? null
+      : shownHud;
   // Charger plugged in / battery low: a light on the island edge (and a shake for low battery).
   const edgeCue = useMemo(() => {
     const kind = edgeCueFor(shownHud);
@@ -1834,6 +1946,7 @@ function DynamicIslandView({
           silhouette={silhouette}
           animationSpeed={state.config.animation_speed ?? 1}
           isDesktopOverlay={isDesktopOverlay}
+          stageBackdrop={stageBackdrop}
           hasMediaSession={state.media.has_session}
           artworkUrl={resolveEffectiveMediaArtwork(state.media).primaryUrl}
           width={dims.width}
@@ -1862,9 +1975,6 @@ function DynamicIslandView({
           musicGlow={state.config.music_edge_glow_enabled !== false}
           edgeCue={edgeCue}
           shakeSeq={shakeSeq}
-          onMouseEnter={() => {}}
-          onMouseLeave={() => {}}
-          onMouseMove={handleGroupPointerMove}
           onClick={(e) => {
             e.stopPropagation();
             if (inLightingStudio) return;
@@ -1880,32 +1990,50 @@ function DynamicIslandView({
             data-island-content-host
             onMouseDown={() => dispatchController({ type: 'POINTER_DOWN' })}
             onMouseUp={() => dispatchController({ type: 'POINTER_UP' })}
-            aria-hidden={Boolean(shownHud) || undefined}
+            aria-hidden={(Boolean(effectiveShownHud) && effectiveMode === 'compact') || undefined}
             style={{
-              opacity: shownHud ? 0 : 1,
-              pointerEvents: shownHud ? 'none' : undefined,
+              opacity: effectiveShownHud && effectiveMode === 'compact' ? 0 : 1,
+              pointerEvents: effectiveShownHud && effectiveMode === 'compact' ? 'none' : undefined,
               transition: reducedMotion ? undefined : 'opacity 140ms ease',
             }}
             className="flex h-full w-full flex-col overflow-hidden"
           >
-            {showPageDock && (
-              <IslandPageDock
-                placement="top"
-                settings={pageDock}
-                activePage={effectiveMode === 'media' ? 'media' : (activeHubTab as NotchHubPage)}
-                onSelectPage={handleDockSelectPage}
-                onToggleQuickSettings={toggleQuickSettingsFromDock}
-                onCollapse={collapseFromDock}
-                onActivity={bumpActivity}
-                variant={state.config.material}
-                themeId={state.config.theme_id}
-                tone={overlayPillTone}
-                accentHex={accentHex}
-                quickActiveColor={state.config.quick_active_color}
-                animationSpeed={state.config.animation_speed ?? 1}
-                isDesktopOverlay={isDesktopOverlay}
-              />
-            )}
+            <AnimatePresence initial={false}>
+              {showPageDock && (
+                <motion.div
+                  key="island-page-dock-slot"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: TOP_DOCK_HEIGHT, opacity: 1 }}
+                  exit={{ height: 0, opacity: 0, pointerEvents: 'none' }}
+                  transition={
+                    reducedMotion
+                      ? { duration: 0.08, ease: 'linear' }
+                      : {
+                          height: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                          opacity: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
+                        }
+                  }
+                  className="w-full shrink-0 overflow-hidden"
+                >
+                  <IslandPageDock
+                    placement="top"
+                    settings={pageDock}
+                    activePage={effectiveMode === 'media' ? 'media' : (activeHubTab as NotchHubPage)}
+                    onSelectPage={handleDockSelectPage}
+                    onToggleQuickSettings={toggleQuickSettingsFromDock}
+                    onCollapse={collapseFromDock}
+                    onActivity={bumpActivity}
+                    variant={state.config.material}
+                    themeId={state.config.theme_id}
+                    tone={overlayPillTone}
+                    accentHex={accentHex}
+                    quickActiveColor={state.config.quick_active_color}
+                    animationSpeed={state.config.animation_speed ?? 1}
+                    isDesktopOverlay={isDesktopOverlay}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
             <div className="relative min-h-0 min-w-0 w-full flex-1 overflow-hidden">
             <AnimatePresence mode="popLayout" initial={false}>
               {inLightingStudio && (
@@ -1913,7 +2041,7 @@ function DynamicIslandView({
                   key="view-lighting"
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.98 }}
+                  exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none' }}
                   transition={fade}
                   className="h-full w-full"
                 >
@@ -2019,7 +2147,7 @@ function DynamicIslandView({
                   key="view-media"
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.98 }}
+                  exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none' }}
                   transition={fade}
                   className="relative h-full w-full min-w-0 overflow-hidden"
                 >
@@ -2097,7 +2225,7 @@ function DynamicIslandView({
                   key="view-expanded"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
+                  exit={{ opacity: 0, pointerEvents: 'none' }}
                   transition={fade}
                   className="h-full w-full min-w-0 overflow-hidden"
                 >
@@ -2227,13 +2355,14 @@ function DynamicIslandView({
         </div>
 
         <IslandSystemHud
-          hud={shownHud}
+          hud={effectiveShownHud}
           radius={dims.radius}
           accentHex={accentHex}
           themeId={state.config.theme_id}
           tone={overlayPillTone}
           silhouette={silhouette}
           isDesktopOverlay={isDesktopOverlay}
+          expanded={effectiveMode !== 'compact'}
         />
 
         {fileDragActive && (

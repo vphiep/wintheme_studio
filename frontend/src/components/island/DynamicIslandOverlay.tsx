@@ -272,6 +272,10 @@ export function DynamicIslandOverlay() {
         const target = targetBoundsRef.current;
         commit(target.w, target.h);
       }, 420);
+    } else if (shrinkBoundsTimerRef.current !== null) {
+      // Target returned to current committed bounds (e.g. re-hover mid-collapse): drop stale shrink timer.
+      window.clearTimeout(shrinkBoundsTimerRef.current);
+      shrinkBoundsTimerRef.current = null;
     }
   }, []);
 

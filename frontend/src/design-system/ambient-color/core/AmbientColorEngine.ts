@@ -33,20 +33,20 @@ export const AMBIENT_COLOR_PRESETS: Record<
 export const DEFAULT_AMBIENT_COLOR_CONFIG: AmbientColorConfig = {
   enabled: true,
   autoExtract: true,
-  preset: 'youtube-ambient',
+  preset: 'liquid-glass-ambient',
   paletteSize: 4,
-  ambientIntensity: 1.0,
+  ambientIntensity: 0.35,
   blurPercentage: 76,
-  gradientIntensity: 0.8,
-  saturation: 1.18,
+  gradientIntensity: 0.38,
+  saturation: 1.04,
   transitionDurationMs: 1100,
-  audioReactiveIntensity: 0.65,
-  brightnessBoost: 1.18,
+  audioReactiveIntensity: 0.48,
+  brightnessBoost: 1.0,
   quality: 'high',
   manualColors: {
-    primary: '#38BDF8',
-    secondary: '#14B8A6',
-    accent: '#60A5FA',
+    primary: '#A1A1AA',
+    secondary: '#71717A',
+    accent: '#D4D4D8',
   },
 };
 
@@ -214,26 +214,28 @@ export class AmbientColorEngine {
     const c3 = palette.swatches[2] ?? palette.accent;
     const c4 = palette.swatches[3] ?? palette.muted;
 
-    const gradAlphaPrimary = clamp(0.46 + config.gradientIntensity * 0.28, 0.2, 0.72);
-    const gradAlphaSecondary = clamp(0.38 + config.gradientIntensity * 0.26, 0.16, 0.66);
+    const gradAlphaPrimary = clamp(0.18 + config.gradientIntensity * 0.42, 0.08, 0.62);
+    const gradAlphaSecondary = clamp(0.14 + config.gradientIntensity * 0.38, 0.06, 0.54);
     const trebleSparkleAlpha = clamp(
-      0.24 + treble * 0.22 * config.audioReactiveIntensity,
-      0.14,
-      0.52
+      0.14 + treble * 0.22 * config.audioReactiveIntensity,
+      0.08,
+      0.44
     );
 
+    // Non-uniform peripheral illumination: keep the optical core transparent so ambient color
+    // acts as soft environmental bounce around the curved edges rather than a uniform tint coat.
     const radialSpotlightsGradient = [
-      `radial-gradient(circle at 18% 34%, ${rgbaFromHex(c1, gradAlphaPrimary)} 0%, transparent 58%)`,
-      `radial-gradient(circle at 82% 28%, ${rgbaFromHex(c3, trebleSparkleAlpha)} 0%, transparent 56%)`,
-      `radial-gradient(circle at 52% 84%, ${rgbaFromHex(c2, gradAlphaSecondary)} 0%, transparent 62%)`,
+      `radial-gradient(circle at 14% 24%, ${rgbaFromHex(c1, gradAlphaPrimary)} 0%, transparent 48%)`,
+      `radial-gradient(circle at 86% 22%, ${rgbaFromHex(c3, trebleSparkleAlpha)} 0%, transparent 46%)`,
+      `radial-gradient(circle at 54% 92%, ${rgbaFromHex(c2, gradAlphaSecondary)} 0%, transparent 52%)`,
     ].join(', ');
 
     const ambientBackgroundGradient = `linear-gradient(132deg, ${rgbaFromHex(
       c1,
-      gradAlphaPrimary * 0.78
-    )} 0%, ${rgbaFromHex(c2, gradAlphaSecondary * 0.72)} 48%, ${rgbaFromHex(
+      gradAlphaPrimary * 0.52
+    )} 0%, rgba(0, 0, 0, 0) 48%, ${rgbaFromHex(
       c4,
-      gradAlphaSecondary * 0.64
+      gradAlphaSecondary * 0.46
     )} 100%)`;
 
     return {

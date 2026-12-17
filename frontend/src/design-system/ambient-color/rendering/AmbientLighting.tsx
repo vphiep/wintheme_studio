@@ -61,12 +61,12 @@ export function AmbientLighting({
           background: visuals.isLightSurface
             ? `linear-gradient(180deg, rgba(255,255,255,${visuals.scrimOpacity.toFixed(
                 3
-              )}) 0%, rgba(248,250,252,${(visuals.scrimOpacity * 0.72).toFixed(
+              )}) 0%, rgba(250,250,250,${(visuals.scrimOpacity * 0.72).toFixed(
                 3
               )}) 100%)`
-            : `linear-gradient(180deg, rgba(9,13,22,${(
-                visuals.scrimOpacity * 0.65
-              ).toFixed(3)}) 0%, rgba(9,13,22,${visuals.scrimOpacity.toFixed(
+            : `linear-gradient(180deg, rgba(12,12,14,${(
+                visuals.scrimOpacity * 0.62
+              ).toFixed(3)}) 0%, rgba(12,12,14,${visuals.scrimOpacity.toFixed(
                 3
               )}) 100%)`,
         }}

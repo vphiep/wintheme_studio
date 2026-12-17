@@ -23,6 +23,7 @@ export interface PreviewBackdropOption {
   background: string;
   swatch: string;
   isLightSurface: boolean;
+  backdropProbe: { luminance: number; color: string; contrast: number };
 }
 
 export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
@@ -32,6 +33,7 @@ export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
       'radial-gradient(circle at 20% 20%, rgba(168,85,247,0.42), transparent 52%), linear-gradient(135deg, #1E1B4B 0%, #4338CA 52%, #6D28D9 100%)',
     swatch: 'linear-gradient(135deg, #312E81 0%, #6D28D9 100%)',
     isLightSurface: false,
+    backdropProbe: { luminance: 0.18, color: '#4338CA', contrast: 0.45 },
   },
   {
     id: 'sunset',
@@ -39,6 +41,7 @@ export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
       'radial-gradient(circle at 75% 20%, rgba(251,146,60,0.45), transparent 50%), linear-gradient(135deg, #312E81 0%, #8B5CF6 40%, #F472B6 76%, #FDBA74 100%)',
     swatch: 'linear-gradient(135deg, #7C3AED 0%, #F472B6 55%, #FDBA74 100%)',
     isLightSurface: false,
+    backdropProbe: { luminance: 0.34, color: '#A855F7', contrast: 0.55 },
   },
   {
     id: 'cyan-flow',
@@ -46,6 +49,7 @@ export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
       'radial-gradient(circle at 30% 20%, rgba(56,189,248,0.36), transparent 52%), linear-gradient(135deg, #0F172A 0%, #0369A1 50%, #0D9488 100%)',
     swatch: 'linear-gradient(135deg, #0369A1 0%, #14B8A6 100%)',
     isLightSurface: false,
+    backdropProbe: { luminance: 0.22, color: '#0369A1', contrast: 0.42 },
   },
   {
     id: 'obsidian',
@@ -53,6 +57,7 @@ export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
       'radial-gradient(circle at 50% 0%, rgba(255,255,255,0.06), transparent 60%), linear-gradient(180deg, #09090B 0%, #141418 100%)',
     swatch: 'linear-gradient(180deg, #09090B 0%, #27272A 100%)',
     isLightSurface: false,
+    backdropProbe: { luminance: 0.05, color: '#111115', contrast: 0.18 },
   },
   {
     id: 'daylight',
@@ -60,6 +65,7 @@ export const PREVIEW_BACKDROPS: PreviewBackdropOption[] = [
       'radial-gradient(circle at 70% 18%, rgba(251,191,36,0.22), transparent 50%), linear-gradient(135deg, #E0F2FE 0%, #EEF2FF 54%, #FCE7F3 100%)',
     swatch: 'linear-gradient(135deg, #BAE6FD 0%, #FCE7F3 100%)',
     isLightSurface: true,
+    backdropProbe: { luminance: 0.9, color: '#EEF2FF', contrast: 0.24 },
   },
 ];
 
@@ -410,6 +416,7 @@ export function IslandFeaturePreview({
               : 'dark'
           }
           isDesktopOverlay={false}
+          stageBackdrop={activeBackdrop.backdropProbe}
           dismissOnOutsideClick={false}
           smartCompact={smartCompact}
           entranceReplay={entranceReplay}

@@ -448,7 +448,7 @@ impl Default for IslandGlassMaterial {
             inner_shadow_intensity: 0.28,
             dispersion: 0.48,
             depth: 0.62,
-            ambient_tint: 0.48,
+            ambient_tint: 0.32,
             light_angle: -35.0,
             fluid_motion: 0.72,
             adaptive_backdrop: true,

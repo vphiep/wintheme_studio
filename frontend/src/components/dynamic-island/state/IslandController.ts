@@ -106,8 +106,10 @@ export function createInitialIslandControllerState(
     activeExpandedView: 'widgets',
     backendMode: 'compact',
     dismissedBackendNotifIds: [],
+    pendingBackendCollapseUntilMs: 0,
     lastTransitionReason: 'Initialized',
     epoch: 0,
+    interactionEpoch: 0,
   };
 }
 
@@ -450,9 +452,13 @@ export function reduceIslandController(
   event: IslandControllerEvent,
   now = Date.now()
 ): IslandControllerSnapshot {
-  const bumpEpoch = (next: IslandControllerSnapshot): IslandControllerSnapshot => ({
+  const bumpEpoch = (
+    next: IslandControllerSnapshot,
+    bumpInteraction = true
+  ): IslandControllerSnapshot => ({
     ...next,
     epoch: state.epoch + 1,
+    interactionEpoch: bumpInteraction ? state.interactionEpoch + 1 : state.interactionEpoch,
   });
 
   switch (event.type) {
@@ -482,6 +488,13 @@ export function reduceIslandController(
 
       // If already expanded or already hovered, keep hovered immediately and prevent collapse.
       if (state.presentation === 'EXPANDED' || state.interaction.hovered) {
+        if (
+          state.interaction.hovered &&
+          !state.interaction.collapsePending &&
+          !state.interaction.hoverPending
+        ) {
+          return state;
+        }
         return bumpEpoch({
           ...state,
           interaction: {
@@ -494,6 +507,9 @@ export function reduceIslandController(
       }
 
       if (!hoverEnabled || now < state.interaction.suppressHoverUntilMs) {
+        if (!state.interaction.collapsePending && !state.interaction.hoverPending) {
+          return state;
+        }
         return bumpEpoch({
           ...state,
           interaction: {
@@ -502,6 +518,10 @@ export function reduceIslandController(
           },
           lastTransitionReason: 'Pointer enter (hover expansion suppressed/disabled)',
         });
+      }
+
+      if (state.interaction.hoverPending && !state.interaction.collapsePending) {
+        return state;
       }
 
       // Schedule the ~120ms hover activation delay rather than jumping immediately.
@@ -571,11 +591,18 @@ export function reduceIslandController(
         (state.presentation === 'EXPANDED' && !state.interaction.pinned && primary?.type !== 'NOTIFICATION');
 
       if (!canScheduleCollapse) {
+        if (!state.interaction.hoverPending && !state.interaction.collapsePending) {
+          return state;
+        }
         return bumpEpoch({
           ...state,
           interaction: cancelHover,
           lastTransitionReason: 'Pointer left resting island',
         });
+      }
+
+      if (state.interaction.collapsePending && !state.interaction.hoverPending) {
+        return state;
       }
 
       return bumpEpoch({
@@ -654,6 +681,9 @@ export function reduceIslandController(
 
     case 'POINTER_DOWN': {
       // Pressing cancels any pending collapse immediately.
+      if (state.interaction.pressed && !state.interaction.collapsePending) {
+        return state;
+      }
       return bumpEpoch({
         ...state,
         interaction: {
@@ -666,6 +696,7 @@ export function reduceIslandController(
     }
 
     case 'POINTER_UP': {
+      if (!state.interaction.pressed) return state;
       return bumpEpoch({
         ...state,
         interaction: {
@@ -693,6 +724,7 @@ export function reduceIslandController(
         ...state,
         presentation: 'EXPANDED',
         activeExpandedView: resolvedView,
+        pendingBackendCollapseUntilMs: 0,
         interaction: {
           ...state.interaction,
           hoverPending: false,
@@ -727,36 +759,57 @@ export function reduceIslandController(
     }
 
     case 'FOCUS_WITHIN_CHANGE': {
+      const nextCollapsePending = event.active ? false : state.interaction.collapsePending;
+      if (
+        state.interaction.focusWithin === event.active &&
+        state.interaction.collapsePending === nextCollapsePending
+      ) {
+        return state;
+      }
       return bumpEpoch({
         ...state,
         interaction: {
           ...state.interaction,
           focusWithin: event.active,
-          collapsePending: event.active ? false : state.interaction.collapsePending,
+          collapsePending: nextCollapsePending,
         },
         lastTransitionReason: `Focus within: ${event.active}`,
       });
     }
 
     case 'DRAGGING_CHANGE': {
+      const nextCollapsePending = event.active ? false : state.interaction.collapsePending;
+      if (
+        state.interaction.dragging === event.active &&
+        state.interaction.collapsePending === nextCollapsePending
+      ) {
+        return state;
+      }
       return bumpEpoch({
         ...state,
         interaction: {
           ...state.interaction,
           dragging: event.active,
-          collapsePending: event.active ? false : state.interaction.collapsePending,
+          collapsePending: nextCollapsePending,
         },
         lastTransitionReason: `Dragging: ${event.active}`,
       });
     }
 
     case 'ACTIVE_CONTROL_CHANGE': {
+      const nextCollapsePending = event.active ? false : state.interaction.collapsePending;
+      if (
+        state.interaction.activeControl === event.active &&
+        state.interaction.collapsePending === nextCollapsePending
+      ) {
+        return state;
+      }
       return bumpEpoch({
         ...state,
         interaction: {
           ...state.interaction,
           activeControl: event.active,
-          collapsePending: event.active ? false : state.interaction.collapsePending,
+          collapsePending: nextCollapsePending,
         },
         lastTransitionReason: `Active control: ${event.active}`,
       });
@@ -859,6 +912,7 @@ export function reduceIslandController(
           activityOrder: reg.order,
           presentation: 'EXPANDED',
           activeExpandedView: event.view,
+          pendingBackendCollapseUntilMs: 0,
           interaction: {
             ...state.interaction,
             collapsePending: false,
@@ -891,6 +945,7 @@ export function reduceIslandController(
           activityOrder: registered.registry.order,
           presentation: 'EXPANDED',
           activeExpandedView: 'quick',
+          pendingBackendCollapseUntilMs: 0,
           interaction: {
             ...state.interaction,
             collapsePending: false,
@@ -966,6 +1021,7 @@ export function reduceIslandController(
           activityOrder: registered.registry.order,
           presentation: 'EXPANDED',
           activeExpandedView: 'lighting',
+          pendingBackendCollapseUntilMs: 0,
           interaction: {
             ...state.interaction,
             collapsePending: false,
@@ -1044,12 +1100,16 @@ export function reduceIslandController(
       }
 
       const suppressMs = event.suppressHoverMs ?? POST_COLLAPSE_HOVER_SUPPRESS_MS;
+      const expectBackendCompactAck =
+        state.presentation === 'EXPANDED' &&
+        (state.backendMode === 'expanded' || state.backendMode === 'interactive');
       const base = reconcileActivities(
         {
           ...state,
           activities: reg.activities,
           activityOrder: reg.order,
           overlayStack: [],
+          pendingBackendCollapseUntilMs: expectBackendCompactAck ? now + 1000 : 0,
           interaction: {
             ...state.interaction,
             hovered: false,
@@ -1494,15 +1554,29 @@ export function reduceIslandController(
       let nextExpandedView = state.activeExpandedView;
       let nextReason = state.interaction.expansionReason;
 
-      const backendModeChanged = event.backendMode !== state.backendMode;
+      const suppressStaleExpanded = (state.pendingBackendCollapseUntilMs ?? 0) > now;
+      const isIncomingExpandedMode =
+        event.backendMode === 'expanded' || event.backendMode === 'interactive';
+      const nextPendingCollapseUntilMs = isIncomingExpandedMode
+        ? suppressStaleExpanded
+          ? state.pendingBackendCollapseUntilMs ?? 0
+          : 0
+        : 0;
+      const effectiveBackendMode =
+        suppressStaleExpanded && isIncomingExpandedMode ? state.backendMode : event.backendMode;
+
+      const backendModeChanged = effectiveBackendMode !== state.backendMode;
       if (backendModeChanged) {
-        if (event.backendMode === 'expanded' || event.backendMode === 'interactive') {
+        if (effectiveBackendMode === 'expanded' || effectiveBackendMode === 'interactive') {
           nextPresentation = 'EXPANDED';
-          nextReason = 'click';
+          // Preserve 'hover' reason if already hover-expanded so leaving still collapses naturally.
+          if (!(state.presentation === 'EXPANDED' && state.interaction.expansionReason === 'hover')) {
+            nextReason = 'click';
+          }
           if (nextExpandedView === 'quick') nextExpandedView = nextPolicy.defaultExpandedView;
-        } else if (event.backendMode === 'system_status') {
+        } else if (effectiveBackendMode === 'system_status') {
           nextPresentation = 'COMPACT';
-        } else if (event.backendMode === 'compact') {
+        } else if (effectiveBackendMode === 'compact') {
           // Only collapse frontend EXPANDED if not pinned and not actively interacting
           const primary = state.primaryActivityId ? reg.activities[state.primaryActivityId] : null;
           if (!state.interaction.pinned && !isUserInteracting(state.interaction, primary, state.presentation)) {
@@ -1521,8 +1595,9 @@ export function reduceIslandController(
           activityOrder: reg.order,
           presentation: nextPresentation,
           activeExpandedView: nextExpandedView,
-          backendMode: event.backendMode,
+          backendMode: effectiveBackendMode,
           dismissedBackendNotifIds: pendingDismissIds,
+          pendingBackendCollapseUntilMs: nextPendingCollapseUntilMs,
           interaction: {
             ...state.interaction,
             expansionReason: nextReason,
@@ -1531,7 +1606,11 @@ export function reduceIslandController(
         now,
         'Synced backend state'
       );
-      return bumpEpoch(reconciled);
+      const interactionChanged =
+        reconciled.presentation !== state.presentation ||
+        reconciled.primaryActivityId !== state.primaryActivityId ||
+        reconciled.interaction.expansionReason !== state.interaction.expansionReason;
+      return bumpEpoch(reconciled, interactionChanged);
     }
   }
 }
@@ -1558,8 +1637,14 @@ export class IslandController {
   private readonly listeners = new Set<(snap: IslandControllerSnapshot) => void>();
 
   private hoverActivateHandle: unknown = null;
+  private hoverTimerInteractionEpoch: number | null = null;
+  private hoverTimerDelayMs = 0;
   private collapseHandle: unknown = null;
+  private collapseTimerInteractionEpoch: number | null = null;
+  private collapseTimerDelayMs = 0;
   private idleCollapseHandle: unknown = null;
+  private idleTimerInteractionEpoch: number | null = null;
+  private idleTimerDelayMs = 0;
   private expirationHandle: unknown = null;
 
   constructor(
@@ -1576,6 +1661,10 @@ export class IslandController {
 
   get epoch(): number {
     return this.snapshot.epoch;
+  }
+
+  get interactionEpoch(): number {
+    return this.snapshot.interactionEpoch;
   }
 
   subscribe(listener: (snap: IslandControllerSnapshot) => void): () => void {
@@ -1607,6 +1696,15 @@ export class IslandController {
     return this.snapshot.epoch === capturedEpoch;
   }
 
+  /**
+   * Returns true if no user/interaction/visibility/presentation transition has occurred since
+   * `capturedInteractionEpoch`. Unlike `isEpochCurrent`, passive backend media/telemetry ticks
+   * do not invalidate pending pointer verification callbacks.
+   */
+  isInteractionEpochCurrent(capturedInteractionEpoch: number): boolean {
+    return this.snapshot.interactionEpoch === capturedInteractionEpoch;
+  }
+
   getPrimaryActivity(): IslandActivity | null {
     const id = this.snapshot.primaryActivityId;
     return id ? this.snapshot.activities[id] ?? null : null;
@@ -1631,6 +1729,7 @@ export class IslandController {
       this.scheduler.clearTimeout(this.hoverActivateHandle);
       this.hoverActivateHandle = null;
     }
+    this.hoverTimerInteractionEpoch = null;
   }
 
   private clearCollapseTimer() {
@@ -1638,6 +1737,7 @@ export class IslandController {
       this.scheduler.clearTimeout(this.collapseHandle);
       this.collapseHandle = null;
     }
+    this.collapseTimerInteractionEpoch = null;
   }
 
   private clearIdleCollapseTimer() {
@@ -1645,6 +1745,7 @@ export class IslandController {
       this.scheduler.clearTimeout(this.idleCollapseHandle);
       this.idleCollapseHandle = null;
     }
+    this.idleTimerInteractionEpoch = null;
   }
 
   private clearExpirationTimer() {
@@ -1656,32 +1757,57 @@ export class IslandController {
 
   private reconcileTimers(now: number) {
     const s = this.snapshot;
-    const expectedEpoch = s.epoch;
+    const expectedInteractionEpoch = s.interactionEpoch;
 
-    // 1) Hover activation timer (~120 ms)
-    this.clearHoverActivateTimer();
-    if (s.interaction.hoverPending) {
+    // 1) Hover activation timer (~120 ms). Preserved across passive backend ticks so media/telemetry
+    // updates never restart or delay hover activation mid-flight.
+    if (!s.interaction.hoverPending) {
+      this.clearHoverActivateTimer();
+    } else if (
+      this.hoverActivateHandle === null ||
+      this.hoverTimerInteractionEpoch !== expectedInteractionEpoch ||
+      this.hoverTimerDelayMs !== s.policy.hoverActivationDelayMs
+    ) {
+      this.clearHoverActivateTimer();
+      this.hoverTimerInteractionEpoch = expectedInteractionEpoch;
+      this.hoverTimerDelayMs = s.policy.hoverActivationDelayMs;
       this.hoverActivateHandle = this.scheduler.setTimeout(() => {
         this.hoverActivateHandle = null;
-        if (this.snapshot.epoch === expectedEpoch && this.snapshot.interaction.hoverPending) {
+        this.hoverTimerInteractionEpoch = null;
+        if (
+          this.snapshot.interactionEpoch === expectedInteractionEpoch &&
+          this.snapshot.interaction.hoverPending
+        ) {
           this.dispatch({ type: 'HOVER_ACTIVATE_TIMER_FIRED' });
         }
       }, s.policy.hoverActivationDelayMs);
     }
 
-    // 2) Mouse-leave collapse timer (400 ms)
-    this.clearCollapseTimer();
-    if (s.interaction.collapsePending) {
+    // 2) Mouse-leave collapse timer (400 ms). Preserved across passive backend ticks so active media
+    // position updates cannot continuously reset or starve mouse-leave collapse.
+    if (!s.interaction.collapsePending) {
+      this.clearCollapseTimer();
+    } else if (
+      this.collapseHandle === null ||
+      this.collapseTimerInteractionEpoch !== expectedInteractionEpoch ||
+      this.collapseTimerDelayMs !== s.policy.mouseLeaveCollapseDelayMs
+    ) {
+      this.clearCollapseTimer();
+      this.collapseTimerInteractionEpoch = expectedInteractionEpoch;
+      this.collapseTimerDelayMs = s.policy.mouseLeaveCollapseDelayMs;
       this.collapseHandle = this.scheduler.setTimeout(() => {
         this.collapseHandle = null;
-        if (this.snapshot.epoch === expectedEpoch && this.snapshot.interaction.collapsePending) {
+        this.collapseTimerInteractionEpoch = null;
+        if (
+          this.snapshot.interactionEpoch === expectedInteractionEpoch &&
+          this.snapshot.interaction.collapsePending
+        ) {
           this.dispatch({ type: 'COLLAPSE_TIMER_FIRED' });
         }
       }, s.policy.mouseLeaveCollapseDelayMs);
     }
 
     // 3) Idle auto-collapse timer for click-expanded non-pinned, non-interacting states
-    this.clearIdleCollapseTimer();
     const primary = this.getPrimaryActivity();
     const playingMedia =
       primary?.type === 'MEDIA' && (primary.payload as MediaActivityPayload).media.is_playing;
@@ -1699,10 +1825,20 @@ export class IslandController {
       !playingMedia &&
       s.policy.autoCollapseMs > 0;
 
-    if (shouldArmIdleCollapse) {
+    if (!shouldArmIdleCollapse) {
+      this.clearIdleCollapseTimer();
+    } else if (
+      this.idleCollapseHandle === null ||
+      this.idleTimerInteractionEpoch !== expectedInteractionEpoch ||
+      this.idleTimerDelayMs !== s.policy.autoCollapseMs
+    ) {
+      this.clearIdleCollapseTimer();
+      this.idleTimerInteractionEpoch = expectedInteractionEpoch;
+      this.idleTimerDelayMs = s.policy.autoCollapseMs;
       this.idleCollapseHandle = this.scheduler.setTimeout(() => {
         this.idleCollapseHandle = null;
-        if (this.snapshot.epoch === expectedEpoch) {
+        this.idleTimerInteractionEpoch = null;
+        if (this.snapshot.interactionEpoch === expectedInteractionEpoch) {
           this.dispatch({ type: 'IDLE_COLLAPSE_TIMER_FIRED' });
         }
       }, s.policy.autoCollapseMs);

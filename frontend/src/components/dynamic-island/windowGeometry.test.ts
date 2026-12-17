@@ -5,6 +5,8 @@ import {
   computeStableLayoutBounds,
   EXPANDED_HUB_MIN_HEIGHT,
   EXPANDED_HUB_MIN_WIDTH,
+  ISLAND_BOUNDARY_SELECTOR,
+  isElementWithinIslandBoundary,
   OVERLAY_SIDE_PAD,
   shouldShowPageDock,
 } from './windowGeometry.ts';
@@ -185,4 +187,29 @@ test('Expanded hub holds a stable transparent HWND envelope across Page Dock tab
   });
   assert.equal(compact.width, 264);
   assert.equal(compact.height, 42);
+});
+
+test('isElementWithinIslandBoundary treats child elements and portalled Island menus as inside, outside targets as outside', () => {
+  const childBtn = { id: 'child-btn' };
+  const outsideBody = { id: 'outside', closest: () => null };
+  const portalMenuItem = {
+    id: 'portal-item',
+    closest: (sel: string) => (sel === ISLAND_BOUNDARY_SELECTOR ? { id: 'portal' } : null),
+  };
+  const textNodeInsidePortal = {
+    parentElement: portalMenuItem,
+  };
+  const root = {
+    contains: (node: unknown) => node === childBtn,
+  };
+
+  assert.equal(isElementWithinIslandBoundary(childBtn, root), true, 'direct descendant stays inside');
+  assert.equal(isElementWithinIslandBoundary(portalMenuItem, root), true, 'portalled menu stays inside');
+  assert.equal(
+    isElementWithinIslandBoundary(textNodeInsidePortal, root),
+    true,
+    'text node inside portal stays inside'
+  );
+  assert.equal(isElementWithinIslandBoundary(outsideBody, root), false, 'outside target exits boundary');
+  assert.equal(isElementWithinIslandBoundary(null, root), false, 'null relatedTarget exits boundary');
 });

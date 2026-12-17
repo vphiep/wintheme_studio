@@ -228,3 +228,25 @@ test('Apple Clear Liquid Glass variant minimizes paint veil and maximizes rim re
   assert.ok(clearOptics.body.alpha < regOptics.body.alpha);
   assert.equal(clearOptics.outerShadow.alpha, 0, 'outer shadow stays disabled');
 });
+
+test('neutral Liquid Glass base avoids cyan/blue cast in dark and light surfaces', () => {
+  const defaults = normalizeIslandGlassSettings();
+  assert.ok(defaults.ambient_tint >= 0.25 && defaults.ambient_tint <= 0.4, `calibrated ambient_tint=${defaults.ambient_tint}`);
+
+  for (const isLightSurface of [false, true]) {
+    const neutralCfg = materialConfigFromSettings(defaults, '');
+    const optics = resolveLiquidGlassOptics(neutralCfg, {
+      isLightSurface,
+      hasAmbientSource: false,
+      canSampleBackdrop: true,
+    });
+    const [br, bg, bb] = optics.body.baseColor.match(/\d+/g)!.map(Number);
+    const [lr, lg, lb] = optics.body.litColor.match(/\d+/g)!.map(Number);
+    const [sr, sg, sb] = optics.specular.color.match(/\d+/g)!.map(Number);
+
+    assert.ok(Math.abs(bb - br) <= 10 && Math.abs(bg - br) <= 10, `neutral baseColor expected: ${optics.body.baseColor}`);
+    assert.ok(Math.abs(lb - lr) <= 10 && Math.abs(lg - lr) <= 10, `neutral litColor expected: ${optics.body.litColor}`);
+    assert.ok(Math.abs(sb - sr) <= 6 && Math.abs(sg - sr) <= 6, `neutral white/silver specular expected: ${optics.specular.color}`);
+    assert.ok(optics.backdrop.saturation <= 155, `moderate saturation prevents neon cast: ${optics.backdrop.saturation}`);
+  }
+});

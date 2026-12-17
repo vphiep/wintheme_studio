@@ -26,7 +26,7 @@ export function AudioReactiveGlow({
   // Quantised opacity + CSS transition (compositor): a framer `animate` restarted an animation
   // on every spectrum frame (~20 Hz).
   const opacity = active
-    ? Math.round(Math.min(0.65, (0.14 + bass * 0.25 + beat * 0.26) * glowScale) * 100) / 100
+    ? Math.round(Math.min(0.42, (0.08 + bass * 0.2 + beat * 0.22) * glowScale) * 100) / 100
     : 0;
 
   return (
@@ -39,7 +39,7 @@ export function AudioReactiveGlow({
         borderRadius: radius,
         // Fixed shadow radius: animating the blur radius repainted the layer every audio frame;
         // the beat now only drives opacity (compositor-only).
-        boxShadow: `inset 0 0 24px ${lighting.primary_color}26, inset 0 1px 0 ${lighting.accent_color}33`,
+        boxShadow: `inset 0 0 22px ${lighting.primary_color}1C, inset 0 1px 0 ${lighting.accent_color}26`,
       }}
     />
   );

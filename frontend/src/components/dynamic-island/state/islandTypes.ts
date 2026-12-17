@@ -206,9 +206,13 @@ export interface IslandControllerSnapshot {
   backendMode: DynamicIslandMode;
   /** Backend notification IDs dismissed locally while awaiting confirmation from Rust sync. */
   dismissedBackendNotifIds?: string[];
+  /** Timestamp until which stale backend 'expanded'/'interactive' echoes are ignored right after local COLLAPSE. */
+  pendingBackendCollapseUntilMs?: number;
   lastTransitionReason: string;
   /** Monotonic state epoch to guard async callbacks. */
   epoch: number;
+  /** Monotonic interaction epoch bumped only on user/interaction/visibility/mode changes (not passive telemetry ticks). */
+  interactionEpoch: number;
 }
 
 export type IslandControllerEvent =

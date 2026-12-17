@@ -67,7 +67,7 @@ export const DEFAULT_ISLAND_GLASS_MATERIAL: IslandGlassMaterialSettings = {
   inner_shadow_intensity: 0.28,
   dispersion: 0.48,
   depth: 0.62,
-  ambient_tint: 0.48,
+  ambient_tint: 0.32,
   light_angle: -35,
   fluid_motion: 0.72,
   adaptive_backdrop: true,
@@ -306,7 +306,7 @@ export function materialConfigFromSettings(
     innerShadowIntensity: s.inner_shadow_intensity,
     dispersion: s.dispersion,
     depth: s.depth,
-    ambientColor: isValidHexColor(ambientColor) ? ambientColor : '#38BDF8',
+    ambientColor: isValidHexColor(ambientColor) ? ambientColor : '#E4E4E7',
     ambientTint: s.ambient_tint,
     fluidMotion: s.fluid_motion,
     lightDirection: lightDirectionFromAngle(s.light_angle),
@@ -329,13 +329,16 @@ export function materialConfigFromUnified(
   const color =
     ambientOverride && isValidHexColor(ambientOverride)
       ? ambientOverride
-      : isValidHexColor(m.tint) && m.tint !== '#FFFFFF' && m.tint !== '#F8FAFC'
+      : isValidHexColor(m.tint) &&
+        m.tint !== '#FFFFFF' &&
+        m.tint !== '#F8FAFC' &&
+        m.tint !== '#FAFAFA'
       ? m.tint
-      : '#38BDF8';
+      : '#E4E4E7';
   const ambientTint =
     m.family === 'tinted'
-      ? clamp(Math.max(base.ambient_tint, m.tintStrength * 2.2), 0, 1, 0.72)
-      : clamp(m.tintStrength * 2.2, 0, 1, base.ambient_tint);
+      ? clamp(Math.max(base.ambient_tint, m.tintStrength * 2.0), 0, 1, 0.56)
+      : clamp(m.tintStrength * 1.6, 0, 1, base.ambient_tint);
 
   return {
     thickness: clamp(0.32 + m.depth * 0.62, 0, 1, base.thickness),
@@ -392,14 +395,14 @@ export function resolveLiquidGlassOptics(
   const ambient = hexToRgbTuple(cfg.ambientColor);
   const backdropRgb = env.backdrop ? hexToRgbTuple(env.backdrop.color) : null;
   const hasAmbient = env.hasAmbientSource !== false;
-  const neutralGlass: [number, number, number] = isLight ? [236, 242, 250] : [164, 178, 198];
+  const neutralGlass: [number, number, number] = isLight ? [246, 246, 248] : [176, 178, 182];
 
   const envRgb = hasAmbient
     ? backdropRgb
-      ? mixRgb(ambient, backdropRgb, 0.35)
+      ? mixRgb(ambient, backdropRgb, 0.42)
       : ambient
     : backdropRgb
-    ? mixRgb(backdropRgb, neutralGlass, 0.24)
+    ? mixRgb(backdropRgb, neutralGlass, 0.32)
     : neutralGlass;
 
   const canSee = Boolean(env.canSampleBackdrop) || Boolean(env.liveLens);
@@ -416,20 +419,20 @@ export function resolveLiquidGlassOptics(
     litRgb = mixRgb(matteBase, [24, 24, 28], 0.12);
     shadeRgb = matteBase;
   } else if (isFrosted && env.solidColor) {
-    baseRgb = mixRgb(env.solidColor, envRgb, 0.1 * cfg.ambientTint);
-    litRgb = mixRgb(baseRgb, [96, 112, 138], 0.16);
-    shadeRgb = mixRgb(baseRgb, [4, 7, 14], 0.25);
+    baseRgb = mixRgb(env.solidColor, envRgb, 0.08 * cfg.ambientTint);
+    litRgb = mixRgb(baseRgb, [110, 112, 118], 0.16);
+    shadeRgb = mixRgb(baseRgb, [10, 10, 12], 0.22);
   } else if (isLight) {
-    const lightBase: [number, number, number] = canSee ? [242, 246, 252] : [234, 240, 248];
-    baseRgb = mixRgb(lightBase, envRgb, (canSee ? 0.12 : 0.16) * cfg.ambientTint);
-    litRgb = mixRgb(baseRgb, [255, 255, 255], canSee ? 0.68 : 0.56);
-    shadeRgb = mixRgb(baseRgb, [188, 200, 218], 0.22 + thick * 0.38);
+    const lightBase: [number, number, number] = canSee ? [248, 248, 250] : [242, 242, 245];
+    baseRgb = mixRgb(lightBase, envRgb, (canSee ? 0.06 : 0.09) * cfg.ambientTint);
+    litRgb = mixRgb(baseRgb, [255, 255, 255], canSee ? 0.72 : 0.6);
+    shadeRgb = mixRgb(baseRgb, [206, 208, 212], 0.18 + thick * 0.3);
   } else {
     const lift = darkness * 0.08 + (canSee ? 0.1 : 0.08);
-    baseRgb = mixRgb([14, 18, 28], [46, 54, 72], lift);
-    baseRgb = mixRgb(baseRgb, envRgb, (canSee ? 0.14 : 0.18) * cfg.ambientTint);
-    litRgb = mixRgb(baseRgb, [156, 174, 204], 0.2 + thick * 0.26);
-    shadeRgb = mixRgb(baseRgb, [4, 7, 14], 0.28 + thick * 0.36);
+    baseRgb = mixRgb([18, 18, 21], [44, 45, 50], lift);
+    baseRgb = mixRgb(baseRgb, envRgb, (canSee ? 0.07 : 0.1) * cfg.ambientTint);
+    litRgb = mixRgb(baseRgb, [186, 188, 192], 0.18 + thick * 0.22);
+    shadeRgb = mixRgb(baseRgb, [8, 8, 10], 0.24 + thick * 0.3);
   }
 
   // Apple Liquid Glass stays crystal-clear & light-transmissive rather than opaque paint.
@@ -471,8 +474,8 @@ export function resolveLiquidGlassOptics(
   const e = cfg.edgeLightingIntensity * edgeBoost * edgeScale;
   const s = cfg.specularIntensity * (1 + hover * 0.32 - press * 0.18) * specScale;
 
-  // Highlights stay near-neutral; they only pick up a whisper of the environment.
-  const highlightRgb = mixRgb([255, 255, 255], envRgb, 0.1 * cfg.ambientTint);
+  // Highlights stay crisp white/silver; they pick up only a whisper of the environment.
+  const highlightRgb = mixRgb([255, 255, 255], envRgb, 0.04 * cfg.ambientTint);
 
   // Live lens: a light frost so shapes and colours of the scene stay recognisable (Apple's
   // "regular" glass), and a luminance-aware dim under dark glass so white text stays legible.
@@ -481,10 +484,10 @@ export function resolveLiquidGlassOptics(
     : live
     ? Math.round(clamp(cfg.blur * 0.42, 3, 12, 7) * (lowQ ? 0.6 : 1))
     : Math.round(cfg.blur * (lowQ ? 0.5 : 1));
-  const saturation = live ? Math.round(175 + thick * 40) : Math.round(185 + thick * 45);
+  const saturation = live ? Math.round(118 + thick * 20) : Math.round(124 + thick * 24);
   const brightness = live
-    ? Number((isLight ? 1.06 + (1 - MATERIAL_REF_LUM) * 0.04 : 0.98 - MATERIAL_REF_LUM * 0.3).toFixed(2))
-    : Number((isLight ? 1.1 : 1.03).toFixed(2));
+    ? Number((isLight ? 1.05 + (1 - MATERIAL_REF_LUM) * 0.03 : 0.98 - MATERIAL_REF_LUM * 0.3).toFixed(2))
+    : Number((isLight ? 1.07 : 1.02).toFixed(2));
   const backdropEnabled = !isMatte && canSee && blurPx > 0;
   const backdropFilter = backdropEnabled
     ? `blur(${blurPx}px) saturate(${saturation}%) brightness(${brightness.toFixed(2)})`
@@ -501,7 +504,7 @@ export function resolveLiquidGlassOptics(
     backgroundColor: env.backdrop?.color ?? null,
     surfaceColor: rgb(baseRgb),
     surfaceAlpha: bodyAlpha,
-    veilColor: isLight ? '#FAFBFC' : '#0A0C10',
+    veilColor: isLight ? '#FAFAFB' : '#0B0B0D',
     // The dimming the live path actually applies (constant, see `brightness`).
     veilAlpha: live ? (isLight ? 0.14 : Number((MATERIAL_REF_LUM * 0.3).toFixed(3))) : 0,
     hovered: env.hovered,
@@ -522,14 +525,14 @@ export function resolveLiquidGlassOptics(
       baseColor: rgb(baseRgb),
       shadeColor: rgb(shadeRgb),
       alpha: bodyAlpha,
-      tintColor: rgb(mixRgb(envRgb, [255, 255, 255], isLight ? 0.35 : 0.06)),
+      tintColor: rgb(mixRgb(envRgb, [255, 255, 255], isLight ? 0.42 : 0.1)),
       tintAlpha: isMatte
         ? 0
         : hasAmbient
-        ? clamp(cfg.ambientTint * (isLight ? 0.2 : canSee ? 0.26 : 0.32), 0, 0.38, 0.16)
+        ? clamp(cfg.ambientTint * (isLight ? 0.14 : canSee ? 0.18 : 0.22), 0, 0.28, 0.1)
         : backdropRgb
-        ? clamp(cfg.ambientTint * (isLight ? 0.14 : 0.2), 0, 0.18, 0.08)
-        : clamp(cfg.ambientTint * 0.12, 0, 0.06, 0.03),
+        ? clamp(cfg.ambientTint * (isLight ? 0.1 : 0.14), 0, 0.14, 0.06)
+        : clamp(cfg.ambientTint * 0.1, 0, 0.04, 0.02),
     },
     backdropFilter,
     backdrop: {
@@ -548,15 +551,14 @@ export function resolveLiquidGlassOptics(
     lensRim: {
       enabled: lensRimEnabled,
       blurPx: Math.max(2, Math.round(blurPx * 0.24)),
-      // The live lens already saturates the whole body; a big extra rim boost made the core
-      // look like a dull bar next to a neon bezel.
-      saturation: Math.min(260, saturation + (live ? 16 : 42)),
-      brightness: Number((brightness + (live ? 0.05 : 0.09)).toFixed(2)),
+      // Gentle bezel saturation boost keeps refraction lively without neon cyan artifacts.
+      saturation: Math.min(180, saturation + (live ? 12 : 20)),
+      brightness: Number((brightness + (live ? 0.04 : 0.07)).toFixed(2)),
       widthPx: Number((7 + thick * 7 + cfg.refraction * 4).toFixed(1)),
       causticAlpha: clamp(cfg.refraction * (0.28 + hover * 0.14), 0, 0.55, 0.22),
     },
     innerShadow: {
-      color: isLight ? 'rgb(30, 41, 59)' : 'rgb(2, 6, 16)',
+      color: isLight ? 'rgb(36, 38, 42)' : 'rgb(8, 8, 10)',
       alpha: isMatte ? 0 : clamp(cfg.innerShadowIntensity * (isLight ? 0.14 : 0.34), 0, 0.55, 0.16),
       width: 4 + thick * 8,
       blur: lowQ || isMatte ? 0 : 2.5 + thick * 3.5,

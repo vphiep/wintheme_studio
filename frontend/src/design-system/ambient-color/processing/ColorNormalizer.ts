@@ -8,7 +8,7 @@ export function clamp(value: number, min: number, max: number): number {
 export function hexToRgb(hex: string): RgbColor {
   const cleaned = hex.trim().replace('#', '');
   if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) {
-    return { r: 56, g: 189, b: 248 };
+    return { r: 161, g: 161, b: 170 };
   }
   return {
     r: parseInt(cleaned.slice(0, 2), 16),
@@ -106,12 +106,15 @@ export function normalizeSwatchColor(
   const hsl = rgbToHsl(hexToRgb(hex));
   const satMult = clamp(options.saturationMultiplier ?? 1, 0.4, 1.6);
 
-  // Soft-compress extreme saturation to prevent neon blowout at 100% intensity.
-  const normalizedSat = clamp(
-    hsl.s < 0.08 ? hsl.s * 1.15 : Math.min(0.84, hsl.s * satMult),
-    0.05,
-    0.84
-  );
+  // Soft-compress extreme saturation to prevent neon blowout while keeping true neutrals achromatic.
+  const normalizedSat =
+    hsl.s < 0.04
+      ? hsl.s
+      : clamp(
+          hsl.s < 0.08 ? hsl.s * 1.05 : Math.min(0.8, hsl.s * satMult),
+          0.04,
+          0.8
+        );
 
   // Keep luminance within pleasant ambient bounds calibrated per surface polarity.
   const minLum = options.isLightSurface ? 0.34 : 0.24;

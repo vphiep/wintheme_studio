@@ -162,8 +162,21 @@ foreach ($tool in 'pnpm', 'cargo') {
 # which resolves any of them the same way a terminal does.
 $PnpmLauncher = 'cmd.exe'
 
-# Frontend packages
-if (-not (Test-Path (Join-Path $Frontend 'node_modules'))) {
+# Frontend packages (cai lai neu chua co node_modules hoac pnpm-lock.yaml/package.json moi hon)
+$nodeModulesDir = Join-Path $Frontend 'node_modules'
+$modulesMarker  = Join-Path $nodeModulesDir '.modules.yaml'
+$lockFile       = Join-Path $Frontend 'pnpm-lock.yaml'
+$pkgFile        = Join-Path $Frontend 'package.json'
+$needInstall = -not (Test-Path $nodeModulesDir) -or -not (Test-Path $modulesMarker)
+if (-not $needInstall) {
+    $markerTime = (Get-Item $modulesMarker).LastWriteTimeUtc
+    if ((Test-Path $lockFile) -and (Get-Item $lockFile).LastWriteTimeUtc -gt $markerTime) {
+        $needInstall = $true
+    } elseif ((Test-Path $pkgFile) -and (Get-Item $pkgFile).LastWriteTimeUtc -gt $markerTime) {
+        $needInstall = $true
+    }
+}
+if ($needInstall) {
     Write-Step 'Cai dat package frontend (pnpm install)...'
     & pnpm --dir $Frontend install
     if ($LASTEXITCODE -ne 0) { throw 'pnpm install that bai.' }

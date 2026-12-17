@@ -315,6 +315,34 @@ pub fn compute_fallback_hit_rect(
     }
 }
 
+/// Re-projects cached window-local logical hit-regions when the overlay HWND resizes
+/// (expand grow, collapse shrink, or DPI change). Because the overlay DOM is horizontally
+/// centered (`justify-center`) and top-aligned (`items-start`) inside the WebView viewport,
+/// any logical viewport width change shifts every window-local X coordinate by half the delta
+/// while keeping Y unchanged, preventing transient `WS_EX_TRANSPARENT` flicker on expand and
+/// stale off-center dead zones after delayed collapse shrink.
+pub fn reproject_hit_regions_for_window_resize(
+    regions: &mut [RoundedHitRect],
+    old_logical_w: f64,
+    new_logical_w: f64,
+) {
+    if regions.is_empty() || old_logical_w <= 0.0 || new_logical_w <= 0.0 {
+        return;
+    }
+    let dx = (new_logical_w - old_logical_w) * 0.5;
+    if dx.abs() < 0.05 {
+        return;
+    }
+    for r in regions.iter_mut() {
+        let shifted_x = r.x + dx;
+        let clamped_left = shifted_x.clamp(0.0, new_logical_w);
+        let clamped_right = (shifted_x + r.width).clamp(0.0, new_logical_w);
+        r.x = (clamped_left * 10.0).round() / 10.0;
+        r.width = ((clamped_right - clamped_left).max(0.0) * 10.0).round() / 10.0;
+        r.radius = r.radius.min(r.width * 0.5).min(r.height * 0.5);
+    }
+}
+
 /// Pure function converting frontend interactive shapes into window-local physical region boxes
 /// padded with `SHADOW_REGION_HALO_DIP` so soft Liquid Glass outer shadows never clip while empty
 /// off-pill wings (e.g. beside the top pill when a wider popover opens below) are carved out.
@@ -1268,7 +1296,11 @@ impl DynamicWindowManager {
                 return Ok(());
             }
             if !suppressed && !TEMP_HIDDEN.load(Ordering::SeqCst) {
-                Self::show_and_configure_overlay(app);
+                if existing.is_visible().unwrap_or(false) {
+                    Self::ensure_visible_topmost(app);
+                } else {
+                    Self::show_and_configure_overlay(app);
+                }
             }
             wake_hit_monitor();
             return Ok(());
@@ -1669,27 +1701,28 @@ impl DynamicWindowManager {
         reason: &str,
     ) -> AppResult<()> {
         let target = (rect.px, rect.py, rect.pw, rect.ph, rect.scale);
-        let (unchanged, growing) = LAST_WINDOW_RECT
-            .lock()
-            .map(|g| match *g {
-                Some((ox, oy, ow, oh, os)) => {
-                    let same = ox == rect.px
-                        && oy == rect.py
-                        && ow == rect.pw
-                        && oh == rect.ph
-                        && (os - rect.scale).abs() < 0.001;
-                    let grow = rect.pw > ow || rect.ph > oh;
-                    (same, grow)
-                }
-                None => (false, true),
-            })
-            .unwrap_or((false, true));
+        let prev_rect = LAST_WINDOW_RECT.lock().ok().and_then(|g| *g);
+        let (unchanged, growing) = match prev_rect {
+            Some((ox, oy, ow, oh, os)) => {
+                let same = ox == rect.px
+                    && oy == rect.py
+                    && ow == rect.pw
+                    && oh == rect.ph
+                    && (os - rect.scale).abs() < 0.001;
+                let grow = rect.pw > ow || rect.ph > oh;
+                (same, grow)
+            }
+            None => (false, true),
+        };
         if unchanged {
             return Ok(());
         }
 
+        let old_logical_w = prev_rect.map(|(_, _, ow, _, os)| ow as f64 / os.max(0.5));
+        let new_logical_w = rect.pw as f64 / rect.scale.max(0.5);
+
         #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = window.hwnd() {
+        let hwnd_for_region: Option<isize> = if let Ok(hwnd) = window.hwnd() {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{
                 SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -1759,8 +1792,10 @@ impl DynamicWindowManager {
                     );
                 }
             }
-            Self::sync_region_for_current_window(hwnd_raw, rect.scale, rect.pw, rect.ph);
-        }
+            Some(hwnd_raw)
+        } else {
+            None
+        };
 
         #[cfg(not(target_os = "windows"))]
         {
@@ -1775,8 +1810,27 @@ impl DynamicWindowManager {
                 .map_err(|e| AppError::WindowsApi(format!("Failed to resize overlay: {e}")))?;
         }
 
+        // Re-project cached hit-regions for the new viewport width atomically while holding
+        // LAST_WINDOW_RECT so neither the 12ms hit-test monitor nor SetWindowRgn can ever observe
+        // a mismatched (window_rect, regions) pair across grow/shrink transitions.
         if let Ok(mut g) = LAST_WINDOW_RECT.lock() {
+            if let Some(prev_lw) = old_logical_w {
+                if (new_logical_w - prev_lw).abs() >= 0.05 {
+                    with_hit_state(|h| {
+                        reproject_hit_regions_for_window_resize(
+                            &mut h.regions,
+                            prev_lw,
+                            new_logical_w,
+                        );
+                        h.last_region_boxes.clear();
+                    });
+                }
+            }
             *g = Some(target);
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(hwnd_raw) = hwnd_for_region {
+            Self::sync_region_for_current_window(hwnd_raw, rect.scale, rect.pw, rect.ph);
         }
         let pass_through = with_hit_state(|h| h.last_pass_through);
         Self::record_transition(
@@ -2056,5 +2110,71 @@ mod tests {
             ),
             IslandWindowState::Expanded
         );
+    }
+
+    #[test]
+    fn reproject_hit_regions_keeps_cursor_interactive_across_expand_and_collapse_shrink() {
+        // Idle 264x42 pill centered in 312 DIP HWND: x = 24..288, center = 156.
+        let mut regions = vec![RoundedHitRect {
+            x: 24.0,
+            y: 16.0,
+            width: 264.0,
+            height: 42.0,
+            radius: 21.0,
+        }];
+
+        // 1) Hover expand grows HWND from 312 DIP -> 584 DIP (+136 left shift).
+        // Before JS sends post-resize hit regions, screen-center cursor is at lx = 292.
+        reproject_hit_regions_for_window_resize(&mut regions, 312.0, 584.0);
+        assert_eq!(regions[0].x, 160.0);
+        assert_eq!(regions[0].width, 264.0);
+        assert!(
+            hit_test_shapes_dip(292.0, 37.0, &regions, None, 1.5),
+            "cursor at screen center must stay interactive immediately on HWND expand"
+        );
+        // Left half of pill (screen center - 100 = 192) must also stay interactive
+        assert!(hit_test_shapes_dip(192.0, 37.0, &regions, None, 1.5));
+
+        // 2) Collapse shrinks HWND from 584 DIP -> 312 DIP (-136 right shift).
+        // Previously without re-projection, regions stayed stuck at [160..424], leaving
+        // x = 24..159 (entire left half of the idle pill) permanently unhoverable!
+        reproject_hit_regions_for_window_resize(&mut regions, 584.0, 312.0);
+        assert_eq!(regions[0].x, 24.0);
+        assert_eq!(regions[0].width, 264.0);
+        assert!(
+            hit_test_shapes_dip(40.0, 37.0, &regions, None, 1.5),
+            "left edge of idle pill must be hoverable immediately after collapse shrink"
+        );
+        assert!(
+            hit_test_shapes_dip(156.0, 37.0, &regions, None, 1.5),
+            "center of idle pill must be hoverable immediately after collapse shrink"
+        );
+        assert!(
+            hit_test_shapes_dip(272.0, 37.0, &regions, None, 1.5),
+            "right edge of idle pill must be hoverable immediately after collapse shrink"
+        );
+        // Side shadow padding outside pill still passes through
+        assert!(!hit_test_shapes_dip(8.0, 37.0, &regions, None, 1.5));
+        assert!(!hit_test_shapes_dip(304.0, 37.0, &regions, None, 1.5));
+
+        // 3) Smart Island horizontal glide (same logical width) leaves regions untouched
+        reproject_hit_regions_for_window_resize(&mut regions, 312.0, 312.0);
+        assert_eq!(regions[0].x, 24.0);
+        assert_eq!(regions[0].width, 264.0);
+    }
+
+    #[test]
+    fn reproject_hit_regions_clamps_gracefully_if_expanded_shape_outlives_shrink() {
+        let mut regions = vec![RoundedHitRect {
+            x: 24.0,
+            y: 16.0,
+            width: 536.0,
+            height: 264.0,
+            radius: 36.0,
+        }];
+        reproject_hit_regions_for_window_resize(&mut regions, 584.0, 312.0);
+        assert_eq!(regions[0].x, 0.0);
+        assert_eq!(regions[0].width, 312.0);
+        assert!(regions[0].radius <= 156.0);
     }
 }

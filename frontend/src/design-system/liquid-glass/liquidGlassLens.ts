@@ -107,13 +107,13 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     bevelShare: 0.2,
     pull: 0.82,
     scatter: 0,
-    envTint: 0.04,
-    tintMix: 0.03,
+    envTint: 0.03,
+    tintMix: 0.02,
     veilBaseDark: 0.02,
     veilBaseLight: 0.04,
     // HIG: clear glass over bright content takes a ~35 % dimming layer ONLY when opted in.
     veilMax: 0.35,
-    saturation: 1.14,
+    saturation: 1.08,
     shine: 0.9,
     rim: 0.5,
     specular: 1,
@@ -125,12 +125,12 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     bevelShare: 0.18,
     pull: 0.62,
     scatter: 0.1,
-    envTint: 0.1,
-    tintMix: 0.08,
+    envTint: 0.06,
+    tintMix: 0.05,
     veilBaseDark: 0.06,
     veilBaseLight: 0.08,
     veilMax: 0.28,
-    saturation: 1.2,
+    saturation: 1.12,
     shine: 0.75,
     rim: 0.42,
     specular: 0.85,
@@ -142,12 +142,12 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     bevelShare: 0.22,
     pull: 0.3,
     scatter: 0.32,
-    envTint: 0.14,
-    tintMix: 0.1,
+    envTint: 0.09,
+    tintMix: 0.07,
     veilBaseDark: 0.08,
     veilBaseLight: 0.1,
     veilMax: 0.3,
-    saturation: 1.1,
+    saturation: 1.06,
     shine: 0.5,
     rim: 0.34,
     specular: 0.6,
@@ -159,12 +159,12 @@ export const GLASS_FAMILY_OPTICS: Record<GlassFamily, GlassFamilyOptics> = {
     bevelShare: 0.19,
     pull: 0.56,
     scatter: 0.14,
-    envTint: 0.12,
-    tintMix: 0.22,
+    envTint: 0.08,
+    tintMix: 0.18,
     veilBaseDark: 0.05,
     veilBaseLight: 0.07,
     veilMax: 0.26,
-    saturation: 1.22,
+    saturation: 1.14,
     shine: 0.78,
     rim: 0.44,
     specular: 0.86,
@@ -370,9 +370,9 @@ export function resolveLensParams(
   const ambientMix = ambientOk
     ? clamp(
         clamp01(cfg.ambientTint) *
-          (family === 'clear' ? 0.06 : family === 'tinted' ? f.tintMix * 1.45 : 0.12),
+          (family === 'clear' ? 0.04 : family === 'tinted' ? f.tintMix * 1.25 : 0.08),
         0,
-        family === 'tinted' ? 0.28 : 0.18
+        family === 'tinted' ? 0.24 : 0.12
       )
     : 0;
 
@@ -403,7 +403,7 @@ export function resolveLensParams(
     brightness: 1.02 + hover * 0.03 + press * 0.04,
     scatter,
     envTint: reduced ? 0 : f.envTint,
-    veil: isLight ? [0.98, 0.98, 0.99] : [0.04, 0.04, 0.05],
+    veil: isLight ? [0.985, 0.985, 0.985] : [0.045, 0.045, 0.048],
     veilBase,
     veilMax,
     veilMode: isLight ? -1 : 1,
@@ -486,15 +486,20 @@ export function resolveLensParamsFromMaterial(
       : isValidHexColor(m.tint)
       ? m.tint
       : null;
-  const isNeutralTint = tintHex === '#FFFFFF' || tintHex === '#F8FAFC' || tintHex === '#0F172A';
+  const isNeutralTint =
+    tintHex === '#FFFFFF' ||
+    tintHex === '#F8FAFC' ||
+    tintHex === '#FAFAFA' ||
+    tintHex === '#0F172A' ||
+    tintHex === '#141418';
   const ambient = tintHex ? (hexToRgbTuple(tintHex).map((c) => c / 255) as Rgb) : ([0, 0, 0] as Rgb);
   const rawTintMix =
     m.family === 'tinted'
-      ? m.tintStrength * 0.72
+      ? m.tintStrength * 0.68
       : isNeutralTint
       ? 0
-      : m.tintStrength * (m.family === 'clear' ? 0.22 : 0.4);
-  const ambientMix = tintHex ? clamp(rawTintMix, 0, 0.28) : 0;
+      : m.tintStrength * (m.family === 'clear' ? 0.18 : 0.3);
+  const ambientMix = tintHex ? clamp(rawTintMix, 0, 0.24) : 0;
 
   const rimScale = env.edgeAlphaScale ?? 1;
   const specScale = env.specularAlphaScale ?? 1;
@@ -512,7 +517,7 @@ export function resolveLensParamsFromMaterial(
     brightness: 1.02 + hover * 0.03 + press * 0.04,
     scatter,
     envTint: reduced ? 0 : f.envTint,
-    veil: isLight ? [0.98, 0.98, 0.99] : [0.04, 0.04, 0.05],
+    veil: isLight ? [0.985, 0.985, 0.985] : [0.045, 0.045, 0.048],
     veilBase,
     veilMax,
     veilMode: isLight ? -1 : 1,
@@ -544,8 +549,8 @@ export function lensSpillStyle(params: Pick<LensParams, 'specular' | 'family'>):
       : 1;
   return {
     background:
-      'radial-gradient(50% 100% at 50% 0%, rgba(232, 242, 255, 0.55) 0%, rgba(232, 242, 255, 0.18) 45%, rgba(232, 242, 255, 0) 100%)',
-    opacity: Math.min(1, params.specular * 0.75 * k),
+      'radial-gradient(50% 100% at 50% 0%, rgba(248, 248, 250, 0.48) 0%, rgba(248, 248, 250, 0.15) 45%, rgba(248, 248, 250, 0) 100%)',
+    opacity: Math.min(1, params.specular * 0.72 * k),
   };
 }
 

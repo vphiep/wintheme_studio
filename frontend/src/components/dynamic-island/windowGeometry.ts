@@ -19,6 +19,54 @@ export const EXPANDED_HUB_MIN_HEIGHT = 372;
 
 export type IslandWindowStateHint = 'idle' | 'hover' | 'expanded' | 'closing';
 
+export const ISLAND_BOUNDARY_SELECTOR =
+  '[data-island-anchor], [data-island-hit], [data-island-portal], [data-island-popover]';
+
+export const ISLAND_PORTAL_SELECTOR = '[data-island-portal], [data-island-popover]';
+
+interface BoundaryNodeLike {
+  closest?: (selector: string) => unknown;
+  parentElement?: BoundaryNodeLike | null;
+}
+
+interface BoundaryRootLike {
+  contains(node: never): boolean;
+}
+
+/**
+ * Returns true if `target` lies inside the Island root wrapper OR any portalled surface that
+ * logically belongs to the Island (`[data-island-portal]`, `[data-island-popover]`, etc.).
+ * Prevents child-element and portalled-menu transitions from triggering Island-level unhover.
+ */
+export function isElementWithinIslandBoundary(
+  target: unknown,
+  root: BoundaryRootLike | { contains?: (node: unknown) => boolean } | null | undefined
+): boolean {
+  if (!target || typeof target !== 'object') return false;
+  if (root && typeof root.contains === 'function') {
+    try {
+      if ((root.contains as (node: unknown) => boolean)(target)) return true;
+    } catch {
+      // Ignore non-Node / cross-realm targets
+    }
+  }
+  const node = target as BoundaryNodeLike;
+  if (typeof node.closest === 'function') {
+    try {
+      if (node.closest(ISLAND_BOUNDARY_SELECTOR)) return true;
+    } catch {
+      // Ignore
+    }
+  } else if (node.parentElement && typeof node.parentElement.closest === 'function') {
+    try {
+      if (node.parentElement.closest(ISLAND_BOUNDARY_SELECTOR)) return true;
+    } catch {
+      // Ignore
+    }
+  }
+  return false;
+}
+
 export interface StableLayoutInputs {
   dimsWidth: number;
   dimsHeight: number;

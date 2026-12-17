@@ -10,12 +10,12 @@ export const APPLE_MUSIC_AMBIENT_PRESET: AmbientColorPresetSpec = {
   description: 'Deep album artwork color washes with rich gradient depth and smooth fades.',
   patch: {
     preset: 'apple-music-ambient',
-    ambientIntensity: 0.82,
+    ambientIntensity: 0.45,
     blurPercentage: 76,
-    gradientIntensity: 0.9,
-    saturation: 1.28,
+    gradientIntensity: 0.5,
+    saturation: 1.12,
     transitionDurationMs: 1100,
-    audioReactiveIntensity: 0.72,
+    audioReactiveIntensity: 0.55,
     brightnessBoost: 1.04,
   },
 };

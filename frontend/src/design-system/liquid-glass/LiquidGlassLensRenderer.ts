@@ -157,9 +157,9 @@ void main() {
   } else {
     lin = toLin(uVeil);
   }
-  // Environment tint: the glass takes on the backdrop's own hue at its own brightness.
+  // Environment tint: gentle backdrop hue reflection without amplifying saturated blues into cyan.
   float envL = max(luma(env), 1e-3);
-  vec3 envHue = clamp(env / envL, 0.0, 3.0);
+  vec3 envHue = clamp(env / envL, 0.55, 1.55);
   lin = mix(lin, lin * envHue, uEnvTint * rv);
   // Saturation lift eases off over a backdrop that is already colourful.
   vec3 envS = toSrgb(env);
@@ -167,7 +167,12 @@ void main() {
                  max(max(envS.r, max(envS.g, envS.b)), 1e-3);
   float sat = mix(uSat, 1.0 + (uSat - 1.0) * 0.35, smoothstep(0.3, 0.75, envSat));
   lin = max(mix(vec3(luma(lin)), lin, sat), 0.0) * uBright;
-  lin = mix(lin, toLin(uAmbient.rgb), uAmbient.a);
+  // Non-uniform ambient illumination: concentrate subtle environmental color along the curved
+  // bevel and lit rim so neutral glass retains a clear core while tinted glass keeps body depth.
+  float litAmb = max(dot(n, uLight), 0.0);
+  float bodyFloor = mix(0.35, 0.65, smoothstep(0.08, 0.18, uAmbient.a));
+  float envSpatial = mix(bodyFloor, 1.0, pow(prof, 0.75) * 0.72 + litAmb * 0.28);
+  lin = mix(lin, toLin(uAmbient.rgb), uAmbient.a * envSpatial);
   vec3 col = toSrgb(lin);
 
   // --- Adaptation: legibility veil only as strong as the backdrop here needs.
@@ -197,13 +202,13 @@ void main() {
   col *= 1.0 - innerBand * (0.28 + 0.65 * lit) * uInner * 0.62 * rv;
   float hx = (d + B * 0.45) / (B * 0.26);
   col *= 1.0 - exp(-hx * hx) * (0.22 + 0.55 * away + 0.25 * lit) * uInner * 0.32 * rv;
-  // Fresnel: the grazing bevel reflects more of the environment.
-  col = mix(col, mix(vec3(1.0), toSrgb(env) * 1.1, 0.35), pow(prof, 2.6) * 0.15 * uSpec * rv);
+  // Fresnel: the grazing bevel reflects crisp silver-white with subtle environmental pickup.
+  col = mix(col, mix(vec3(1.0), toSrgb(env) * 1.05, 0.22), pow(prof, 2.6) * 0.14 * uSpec * rv);
   // Rim light: a fine line just inside the contour, on the lit and the far side.
   float rimLine = 1.0 - smoothstep(0.0, 1.55, abs(d + 1.75));
   col += vec3(rimLine * (lit * lit * 0.85 + away * away * 0.5) * uRim * rv);
-  // Caustic: light gathered at the lower meniscus.
-  col += vec3(0.97, 0.98, 1.0) * smoothstep(0.32, 0.95, prof) * down * uCaustic * rv;
+  // Caustic: neutral silver-white light gathered at the lower meniscus.
+  col += vec3(1.0, 1.0, 1.0) * smoothstep(0.32, 0.95, prof) * down * uCaustic * rv;
   // Bezel shine: a hairline right at the lip, brightest facing / opposite the light.
   float along = -d / 1.25;
   if (along < 1.0) col = mix(col, vec3(1.0), uShine * (0.3 + 0.6 * pow(abs(facing), 1.2)) * (1.0 - pow(along, 1.5)) * rv);

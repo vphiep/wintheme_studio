@@ -43,6 +43,8 @@ interface IslandSystemHudProps {
   tone?: 'dark' | 'light' | 'adaptive';
   silhouette?: 'notch' | 'dynamic_island';
   isDesktopOverlay?: boolean;
+  /** True when the Island shell is currently expanded; docks OSD/toast as a compact top banner without blanking expanded content. */
+  expanded?: boolean;
 }
 
 /**
@@ -57,6 +59,7 @@ export function IslandSystemHud({
   tone,
   silhouette = 'dynamic_island',
   isDesktopOverlay = false,
+  expanded = false,
 }: IslandSystemHudProps) {
   const { t } = useI18n();
   const { reducedMotion } = useMotionEngine();
@@ -64,13 +67,18 @@ export function IslandSystemHud({
   const themeOverride = resolveAccessoryThemeOverrides(themeId);
   const isBrightness = hud?.kind === 'brightness';
   const isNotch = silhouette === 'notch';
-  const hudBorderRadius = isNotch ? `0 0 ${radius}px ${radius}px` : `${radius}px`;
+  const effectiveRadius = expanded ? Math.min(radius, 18) : radius;
+  const hudBorderRadius = expanded
+    ? `${effectiveRadius}px`
+    : isNotch
+    ? `0 0 ${effectiveRadius}px ${effectiveRadius}px`
+    : `${effectiveRadius}px`;
   const resolvedAppearance =
     themeOverride.toneOverride ?? (tone && tone !== 'adaptive' ? tone : undefined);
   const glass = useGlassSurface({
     role: 'hud-toast',
     appearance: resolvedAppearance,
-    borderRadius: radius,
+    borderRadius: effectiveRadius,
     tint: isBrightness ? '#F59E0B' : accentHex,
     isDesktopOverlay,
   });
@@ -94,6 +102,7 @@ export function IslandSystemHud({
           tone={tone}
           silhouette={silhouette}
           isDesktopOverlay={isDesktopOverlay}
+          expanded={expanded}
         />
       ) : hud && (
         <motion.div
@@ -105,7 +114,11 @@ export function IslandSystemHud({
           role="status"
           aria-live="polite"
           data-island-hud="level"
-          className="pointer-events-none absolute inset-y-0 z-40 flex items-center justify-center"
+          className={
+            expanded
+              ? 'pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-center px-3 pt-2.5'
+              : 'pointer-events-none absolute inset-y-0 z-40 flex items-center justify-center'
+          }
           style={{
             left: isNotch ? NOTCH_EAR_PX : 0,
             right: isNotch ? NOTCH_EAR_PX : 0,
@@ -117,10 +130,21 @@ export function IslandSystemHud({
             data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
             data-glass-material={glass.family}
             data-glass-backend={glass.backend}
-            className="lg-surface relative flex h-full max-h-[68px] w-full items-center gap-3 overflow-hidden px-4"
+            className={
+              expanded
+                ? 'lg-surface relative flex h-[44px] w-full max-w-[420px] items-center gap-3 overflow-hidden px-4 shadow-md'
+                : 'lg-surface relative flex h-full max-h-[68px] w-full items-center gap-3 overflow-hidden px-4'
+            }
             style={{
               ...glass.surfaceStyle,
               ...themeOverride.style,
+              ...(expanded
+                ? {
+                    background: glass.isLightSurface
+                      ? 'rgba(248, 250, 252, 0.94)'
+                      : 'rgba(15, 23, 42, 0.94)',
+                  }
+                : null),
               borderRadius: hudBorderRadius,
               color: themeOverride.style?.color ?? 'var(--foreground-primary)',
             }}
@@ -289,6 +313,7 @@ function IslandStatusToast({
   tone,
   silhouette = 'dynamic_island',
   isDesktopOverlay = false,
+  expanded = false,
 }: {
   hud: ActiveIslandHud;
   radius: number;
@@ -297,19 +322,25 @@ function IslandStatusToast({
   tone?: 'dark' | 'light' | 'adaptive';
   silhouette?: 'notch' | 'dynamic_island';
   isDesktopOverlay?: boolean;
+  expanded?: boolean;
 }) {
   const { reducedMotion } = useMotionEngine();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const themeOverride = resolveAccessoryThemeOverrides(themeId);
   const { Icon, tint, title, subtitle, trailing, trailingIcon: TrailingIcon } = useStatusContent(hud, accentHex);
   const isNotch = silhouette === 'notch';
-  const hudBorderRadius = isNotch ? `0 0 ${radius}px ${radius}px` : `${radius}px`;
+  const effectiveRadius = expanded ? Math.min(radius, 18) : radius;
+  const hudBorderRadius = expanded
+    ? `${effectiveRadius}px`
+    : isNotch
+    ? `0 0 ${effectiveRadius}px ${effectiveRadius}px`
+    : `${effectiveRadius}px`;
   const resolvedAppearance =
     themeOverride.toneOverride ?? (tone && tone !== 'adaptive' ? tone : undefined);
   const glass = useGlassSurface({
     role: 'notification-center',
     appearance: resolvedAppearance,
-    borderRadius: radius,
+    borderRadius: effectiveRadius,
     tint,
     isDesktopOverlay,
   });
@@ -324,7 +355,11 @@ function IslandStatusToast({
       role="status"
       aria-live="polite"
       data-island-hud="status"
-      className="pointer-events-none absolute inset-y-0 z-40 flex items-center justify-center"
+      className={
+        expanded
+          ? 'pointer-events-none absolute inset-x-0 top-0 z-40 flex items-start justify-center px-3 pt-2.5'
+          : 'pointer-events-none absolute inset-y-0 z-40 flex items-center justify-center'
+      }
       style={{
         left: isNotch ? NOTCH_EAR_PX : 0,
         right: isNotch ? NOTCH_EAR_PX : 0,
@@ -336,7 +371,11 @@ function IslandStatusToast({
         data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
         data-glass-material={glass.family}
         data-glass-backend={glass.backend}
-        className="lg-surface relative flex h-full max-h-[68px] w-full items-center gap-2.5 overflow-hidden px-3.5"
+        className={
+          expanded
+            ? 'lg-surface relative flex h-[44px] w-full max-w-[420px] items-center gap-2.5 overflow-hidden px-3.5 shadow-md'
+            : 'lg-surface relative flex h-full max-h-[68px] w-full items-center gap-2.5 overflow-hidden px-3.5'
+        }
         style={{
           ...glass.surfaceStyle,
           ...themeOverride.style,

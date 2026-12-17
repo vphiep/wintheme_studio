@@ -160,8 +160,8 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   clear: {
     opacity: 0.06,
     blur: 12,
-    saturation: 168,
-    brightness: 1.04,
+    saturation: 122,
+    brightness: 1.03,
     tint: '#FFFFFF',
     borderOpacity: 0.24,
     borderRadius: 22,
@@ -175,8 +175,8 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   ultra_thin: {
     opacity: 0.08,
     blur: 16,
-    saturation: 165,
-    brightness: 1.04,
+    saturation: 124,
+    brightness: 1.03,
     tint: '#FFFFFF',
     borderOpacity: 0.18,
     borderRadius: 18,
@@ -190,8 +190,8 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   thin: {
     opacity: 0.12,
     blur: 22,
-    saturation: 176,
-    brightness: 1.05,
+    saturation: 130,
+    brightness: 1.04,
     tint: '#FFFFFF',
     borderOpacity: 0.24,
     borderRadius: 22,
@@ -205,8 +205,8 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   regular: {
     opacity: 0.18,
     blur: 28,
-    saturation: 184,
-    brightness: 1.06,
+    saturation: 134,
+    brightness: 1.04,
     tint: '#FFFFFF',
     borderOpacity: 0.28,
     borderRadius: 24,
@@ -220,9 +220,9 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   frosted: {
     opacity: 0.34,
     blur: 40,
-    saturation: 168,
-    brightness: 1.06,
-    tint: '#F8FAFC',
+    saturation: 126,
+    brightness: 1.04,
+    tint: '#FAFAFA',
     borderOpacity: 0.34,
     borderRadius: 24,
     shadowIntensity: 0.34,
@@ -235,9 +235,9 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   tinted: {
     opacity: 0.2,
     blur: 28,
-    saturation: 192,
-    brightness: 1.06,
-    tint: '#38BDF8',
+    saturation: 144,
+    brightness: 1.04,
+    tint: '#60A5FA',
     borderOpacity: 0.3,
     borderRadius: 24,
     shadowIntensity: 0.28,
@@ -250,9 +250,9 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   thick: {
     opacity: 0.34,
     blur: 44,
-    saturation: 190,
-    brightness: 1.06,
-    tint: '#F8FAFC',
+    saturation: 136,
+    brightness: 1.04,
+    tint: '#FAFAFA',
     borderOpacity: 0.36,
     borderRadius: 28,
     shadowIntensity: 0.42,
@@ -265,9 +265,9 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   dark: {
     opacity: 0.26,
     blur: 32,
-    saturation: 182,
-    brightness: 1.04,
-    tint: '#0F172A',
+    saturation: 130,
+    brightness: 1.03,
+    tint: '#141418',
     borderOpacity: 0.26,
     borderRadius: 26,
     shadowIntensity: 0.36,
@@ -280,8 +280,8 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   light: {
     opacity: 0.34,
     blur: 32,
-    saturation: 180,
-    brightness: 1.1,
+    saturation: 132,
+    brightness: 1.08,
     tint: '#FFFFFF',
     borderOpacity: 0.62,
     borderRadius: 26,
@@ -295,8 +295,8 @@ export const GLASS_MATERIAL_PRESETS: Record<GlassMaterialPresetId, GlassMaterial
   adaptive: {
     opacity: 0.16,
     blur: 30,
-    saturation: 184,
-    brightness: 1.06,
+    saturation: 132,
+    brightness: 1.04,
     tint: '#FFFFFF',
     borderOpacity: 0.28,
     borderRadius: 26,
@@ -685,10 +685,10 @@ export class LiquidGlassEngine {
       effectiveAppearance === 'light' ||
       (effectiveAppearance === 'adaptive' && (localBgLum ?? theme.desktopLuminance) > 0.54);
 
-    // Keep chromatic tint luminous & faithful in Tinted Glass instead of crushing dark RGB to black.
-    const tintMixFactor = material.family === 'tinted' ? 0.56 : chromaticTint ? 0.36 : 0.22;
-    const neutralLight: [number, number, number] = [244, 248, 253];
-    const neutralDark: [number, number, number] = [22, 30, 44];
+    // Keep chromatic tint luminous & faithful in Tinted Glass while keeping neutral glass truly neutral.
+    const tintMixFactor = material.family === 'tinted' ? 0.44 : chromaticTint ? 0.28 : 0.16;
+    const neutralLight: [number, number, number] = [248, 248, 250];
+    const neutralDark: [number, number, number] = [24, 24, 28];
     const baseNeutral = preferLightBase ? neutralLight : neutralDark;
 
     const surfaceSampleRgb: [number, number, number] =
@@ -700,7 +700,7 @@ export class LiquidGlassEngine {
           ]
         : preferLightBase
         ? [Math.round((tr + 255) / 2), Math.round((tg + 255) / 2), Math.round((tb + 255) / 2)]
-        : [Math.round(tr * 0.14), Math.round(tg * 0.18), Math.round(tb * 0.24)];
+        : [Math.round(tr * 0.14), Math.round(tg * 0.14), Math.round(tb * 0.15)];
 
     const effectiveBgLuminance =
       localBgLum ??
@@ -728,13 +728,13 @@ export class LiquidGlassEngine {
     const paintRgb: [number, number, number] =
       material.family === 'tinted' || chromaticTint
         ? [
-            Math.round((isLightSurface ? 244 : 22) * (1 - tintMixFactor) + tr * tintMixFactor),
-            Math.round((isLightSurface ? 248 : 30) * (1 - tintMixFactor) + tg * tintMixFactor),
-            Math.round((isLightSurface ? 253 : 44) * (1 - tintMixFactor) + tb * tintMixFactor),
+            Math.round((isLightSurface ? 248 : 24) * (1 - tintMixFactor) + tr * tintMixFactor),
+            Math.round((isLightSurface ? 248 : 24) * (1 - tintMixFactor) + tg * tintMixFactor),
+            Math.round((isLightSurface ? 250 : 28) * (1 - tintMixFactor) + tb * tintMixFactor),
           ]
         : isLightSurface
         ? [Math.round((tr + 255) / 2), Math.round((tg + 255) / 2), Math.round((tb + 255) / 2)]
-        : [Math.round(tr * 0.14), Math.round(tg * 0.18), Math.round(tb * 0.24)];
+        : [Math.round(tr * 0.14), Math.round(tg * 0.14), Math.round(tb * 0.15)];
 
     const baseBg = `rgba(${paintRgb[0]}, ${paintRgb[1]}, ${paintRgb[2]}, ${effectiveOpacity.toFixed(3)})`;
 
@@ -761,18 +761,26 @@ export class LiquidGlassEngine {
 
     const tintWashAlpha =
       material.family === 'tinted'
-        ? clamp(material.tintStrength * 0.62, 0.08, 0.34, 0.2)
-        : clamp(0.14 * theme.materialIntensity, 0.04, 0.24, 0.14);
+        ? clamp(material.tintStrength * 0.52, 0.06, 0.28, 0.16)
+        : chromaticTint
+        ? clamp(0.1 * theme.materialIntensity, 0.03, 0.16, 0.08)
+        : clamp(0.06 * theme.materialIntensity, 0.02, 0.1, 0.05);
     const accentWashAlpha =
       material.family === 'tinted'
-        ? clamp(material.tintStrength * 0.38, 0.04, 0.22, 0.12)
-        : clamp(0.08 * config.depth, 0.02, 0.14, 0.06);
+        ? clamp(material.tintStrength * 0.28, 0.03, 0.16, 0.08)
+        : chromaticTint
+        ? clamp(0.05 * config.depth, 0.01, 0.09, 0.04)
+        : clamp(0.04 * config.depth, 0.01, 0.07, 0.03);
+
+    // Neutral families reflect silver-white grazing light rather than injecting global accent cyan.
+    const secondaryWashRgb: [number, number, number] =
+      material.family === 'tinted' || chromaticTint ? [ar, ag, ab] : [255, 255, 255];
 
     const tintGradient = `radial-gradient(circle at 16% 18%, rgba(${tr},${tg},${tb},${tintWashAlpha.toFixed(
       3
-    )}), transparent 58%), radial-gradient(circle at 86% 84%, rgba(${ar},${ag},${ab},${accentWashAlpha.toFixed(
+    )}), transparent 56%), radial-gradient(circle at 86% 84%, rgba(${secondaryWashRgb[0]},${secondaryWashRgb[1]},${secondaryWashRgb[2]},${accentWashAlpha.toFixed(
       3
-    )}), transparent 62%)`;
+    )}), transparent 58%)`;
 
     // Layer 5: Controlled outer glass edge (avoids permanent stark white borders).
     const borderAlpha = clamp(

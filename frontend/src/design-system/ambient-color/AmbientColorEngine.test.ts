@@ -138,3 +138,32 @@ test('interpolatePalette transitions smoothly across 1100ms progress without NaN
   assert.equal(end.primary, to.primary);
   assert.equal(end.sourceKey, to.sourceKey);
 });
+
+test('calibrated default ambient config uses neutral fallback and 25%-45% preset range', () => {
+  assert.equal(DEFAULT_AMBIENT_COLOR_CONFIG.preset, 'liquid-glass-ambient');
+  assert.equal(DEFAULT_AMBIENT_COLOR_CONFIG.ambientIntensity, 0.35);
+
+  for (const [id, spec] of Object.entries(AMBIENT_COLOR_PRESETS)) {
+    const intensity = spec.patch.ambientIntensity ?? 0;
+    assert.ok(
+      intensity >= 0.25 && intensity <= 0.45,
+      `${id} intensity (${intensity}) must stay within calibrated 25%-45% environmental range`
+    );
+  }
+
+  // Fallback manual colors must stay neutral rather than forcing cyan/blue.
+  const hex = DEFAULT_AMBIENT_COLOR_CONFIG.manualColors.primary;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  assert.ok(Math.abs(b - r) <= 12 && Math.abs(g - r) <= 12, `neutral fallback expected, got ${hex}`);
+
+  // Ambient background gradient keeps optical center clear rather than uniform full-surface tint.
+  const visuals = AmbientColorEngine.resolveVisuals({
+    config: DEFAULT_AMBIENT_COLOR_CONFIG,
+    palette: extractPaletteFromSampledPixels([{ r: 56, g: 189, b: 248, weight: 1 }], 'cyan-art'),
+    isLightSurface: false,
+  });
+  assert.match(visuals.ambientBackgroundGradient, /rgba\(0, 0, 0, 0\)/);
+  assert.ok(visuals.opacity <= 0.25, `restrained default layer opacity expected, got ${visuals.opacity}`);
+});

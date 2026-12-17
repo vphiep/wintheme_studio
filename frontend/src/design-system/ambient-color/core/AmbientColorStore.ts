@@ -11,17 +11,39 @@ import {
   validateAmbientColorConfig,
 } from './AmbientColorEngine.ts';
 
-export const AMBIENT_COLOR_STORAGE_KEY = 'wintheme.ambientColor.v1';
+const LEGACY_AMBIENT_COLOR_STORAGE_KEY = 'wintheme.ambientColor.v1';
+export const AMBIENT_COLOR_STORAGE_KEY = 'wintheme.ambientColor.v2';
 
 function loadStoredAmbientConfig(): AmbientColorConfig {
   if (typeof window === 'undefined') return DEFAULT_AMBIENT_COLOR_CONFIG;
   try {
     const raw = window.localStorage.getItem(AMBIENT_COLOR_STORAGE_KEY);
-    if (!raw) return DEFAULT_AMBIENT_COLOR_CONFIG;
-    return validateAmbientColorConfig(
-      JSON.parse(raw) as Partial<AmbientColorConfig>,
+    if (raw) {
+      return validateAmbientColorConfig(
+        JSON.parse(raw) as Partial<AmbientColorConfig>,
+        DEFAULT_AMBIENT_COLOR_CONFIG
+      );
+    }
+    // One-time migration from v1: preserve explicit custom user preferences while upgrading
+    // untouched legacy 100% cyan youtube-ambient defaults to the calibrated neutral baseline.
+    const legacyRaw = window.localStorage.getItem(LEGACY_AMBIENT_COLOR_STORAGE_KEY);
+    if (!legacyRaw) return DEFAULT_AMBIENT_COLOR_CONFIG;
+    const legacy = JSON.parse(legacyRaw) as Partial<AmbientColorConfig>;
+    if (legacy.preset === 'custom') {
+      const migrated = validateAmbientColorConfig(legacy, DEFAULT_AMBIENT_COLOR_CONFIG);
+      persistAmbientConfig(migrated);
+      return migrated;
+    }
+    const migrated = validateAmbientColorConfig(
+      {
+        enabled: legacy.enabled ?? DEFAULT_AMBIENT_COLOR_CONFIG.enabled,
+        autoExtract: legacy.autoExtract ?? DEFAULT_AMBIENT_COLOR_CONFIG.autoExtract,
+        quality: legacy.quality ?? DEFAULT_AMBIENT_COLOR_CONFIG.quality,
+      },
       DEFAULT_AMBIENT_COLOR_CONFIG
     );
+    persistAmbientConfig(migrated);
+    return migrated;
   } catch {
     return DEFAULT_AMBIENT_COLOR_CONFIG;
   }

@@ -284,3 +284,33 @@ test('explicit component appearance polarity resolves dark-content across all fo
     assert.ok(darkSurf.appearanceInfo.primaryContrast >= 4.5, `${fam} dark contrast`);
   }
 });
+
+test('neutral material families produce neutral glass base without spraying global cyan accent', () => {
+  for (const fam of ['clear', 'regular', 'frosted'] as const) {
+    const darkSurf = LiquidGlassEngine.resolve(
+      { family: fam, appearance: 'dark' },
+      { ...DEFAULT_LIQUID_GLASS_THEME, accentColor: '#38BDF8' }
+    );
+    const bg = String(darkSurf.surfaceStyle.backgroundColor ?? '');
+    const [r, g, b] = bg.match(/\d+/g)!.map(Number);
+    assert.ok(
+      Math.abs(b - r) <= 8 && Math.abs(g - r) <= 8,
+      `${fam} dark glass base should be neutral, got ${bg}`
+    );
+    const bgImg = String(darkSurf.surfaceStyle.backgroundImage ?? '');
+    assert.ok(
+      !bgImg.includes('rgba(56,189,248'),
+      `${fam} neutral family must not inject global cyan accent wash into backgroundImage`
+    );
+  }
+
+  // Tinted family still retains its intentional controlled chromatic tint.
+  const tintedSurf = LiquidGlassEngine.resolve(
+    { family: 'tinted', appearance: 'dark' },
+    DEFAULT_LIQUID_GLASS_THEME
+  );
+  assert.ok(tintedSurf.material.tintStrength > MATERIAL_FAMILY_PRESETS.regular.tintStrength);
+  const tintedBg = String(tintedSurf.surfaceStyle.backgroundColor ?? '');
+  const [tr, , tb] = tintedBg.match(/\d+/g)!.map(Number);
+  assert.ok(tb > tr, `tinted family should retain its cool sapphire tint, got ${tintedBg}`);
+});
