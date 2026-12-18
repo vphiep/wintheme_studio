@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { motion, useAnimationControls } from 'framer-motion';
 import { GlobalMotionProvider } from '../../animations/motion-provider';
+import { resolveIslandShellSpring } from '../../animations/spring-physics';
 import { AmbientColorProvider } from '../../design-system/ambient-color';
 import {
   GlassEnvironmentProvider,
@@ -55,7 +56,19 @@ export function DynamicIslandOverlay() {
   const [lighting, setLighting] = useState<LightingStudioConfig>(DEFAULT_LIGHTING_CONFIG);
   const [darkMode, setDarkMode] = useState(true);
   const [accentHex, setAccentHex] = useState('#38BDF8');
-  const [silhouette, setSilhouette] = useState<'notch' | 'dynamic_island'>('dynamic_island');
+  const [silhouetteOverride, setSilhouetteOverride] = useState<'notch' | 'dynamic_island' | null>(null);
+  const derivedInitialSilhouette: 'notch' | 'dynamic_island' =
+    islandState?.config.appearance_mode === 'notch'
+      ? 'notch'
+      : islandState?.config.appearance_mode === 'dynamic_island'
+      ? 'dynamic_island'
+      : islandState &&
+        islandState.mode === 'compact' &&
+        !islandState.media.has_session &&
+        !islandState.media.is_playing
+      ? 'notch'
+      : 'dynamic_island';
+  const silhouette = silhouetteOverride ?? derivedInitialSilhouette;
   const [quickSettingsNonce, setQuickSettingsNonce] = useState(0);
   const [entranceReplay, setEntranceReplay] = useState<{
     nonce: number;
@@ -114,14 +127,16 @@ export function DynamicIslandOverlay() {
         return generation > 0;
       },
       requestNativeRestore: () => tauriClient.islandRestoreTemporary(),
-      playRestore: () =>
+      playRestore: () => {
+        setExitRequest(null);
         setEntranceReplay((prev) => ({
           nonce: prev.nonce + 1,
           preset: restorePreset(),
           surface: null,
           reveal: true,
           force: true,
-        })),
+        }));
+      },
     });
   }
   const visibility = visibilityRef.current;
@@ -185,14 +200,6 @@ export function DynamicIslandOverlay() {
   const lastPopoverRef = useRef<boolean | null>(null);
   const revealedRef = useRef(false);
 
-  // Reveal the overlay window only after React has mounted and DynamicIslandGlass
-  // has synchronously primed its entrance pose, avoiding any unprimed flash or cold-start skip.
-  useEffect(() => {
-    if (!islandState || revealedRef.current) return;
-    revealedRef.current = true;
-    void tauriClient.revealIslandWindow();
-  }, [islandState]);
-
   const resyncBoundsBeforeReveal = useCallback(async () => {
     if (shrinkBoundsTimerRef.current !== null) {
       window.clearTimeout(shrinkBoundsTimerRef.current);
@@ -207,15 +214,37 @@ export function DynamicIslandOverlay() {
     }
   }, []);
 
+  // Reveal the overlay window only after React has mounted, layout bounds are synced to Rust,
+  // and DynamicIslandGlass has synchronously primed its entrance pose (zero unprimed flash).
+  useEffect(() => {
+    if (!islandState || revealedRef.current) return;
+    revealedRef.current = true;
+    let cancelled = false;
+    void resyncBoundsBeforeReveal().finally(() => {
+      if (cancelled) return;
+      window.requestAnimationFrame(() => {
+        if (!cancelled) {
+          void tauriClient.revealIslandWindow();
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [islandState, resyncBoundsBeforeReveal]);
+
   // Unparked / returned from fullscreen / restored from dismiss: ensure the native HWND matches
   // React's target layout bounds BEFORE becoming visible so wide pills never clip on reveal.
   useEffect(() => {
     if (!entranceReplay.reveal) return;
     let cancelled = false;
     void resyncBoundsBeforeReveal().finally(() => {
-      if (!cancelled) {
-        void tauriClient.revealIslandWindow();
-      }
+      if (cancelled) return;
+      window.requestAnimationFrame(() => {
+        if (!cancelled) {
+          void tauriClient.revealIslandWindow();
+        }
+      });
     });
     return () => {
       cancelled = true;
@@ -311,6 +340,7 @@ export function DynamicIslandOverlay() {
 
   const handleExitComplete = useCallback((nonce: number) => {
     if (dismissExitNoncesRef.current.delete(nonce)) {
+      setExitRequest(null);
       visibilityRef.current?.exitFinished();
       return;
     }
@@ -485,6 +515,7 @@ export function DynamicIslandOverlay() {
     // The native deadline (or the island hotkey) ended a temporary dismiss.
     void listen<{ reason?: string }>(ISLAND_TEMP_RESTORE_EVENT, (event) => {
       committedBoundsRef.current = { w: 0, h: 0 };
+      setExitRequest(null);
       const reason = event.payload?.reason === 'manual' ? 'manual' : 'timeout';
       visibilityRef.current?.restore(reason, { fromNative: true });
     }).then((fn) => {
@@ -604,6 +635,7 @@ export function DynamicIslandOverlay() {
             }}
           >
           <motion.div
+            initial={false}
             animate={{
               paddingTop:
                 silhouette === 'notch'
@@ -613,7 +645,7 @@ export function DynamicIslandOverlay() {
             transition={
               islandState.telemetry.reduced_motion
                 ? { duration: 0.08, ease: 'linear' }
-                : { type: 'spring', stiffness: 320, damping: 28, mass: 0.9 }
+                : resolveIslandShellSpring('balanced', islandState.config.animation_speed ?? 1, 1)
             }
             className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[24px] pb-[26px]"
           >
@@ -648,7 +680,7 @@ export function DynamicIslandOverlay() {
                 tone="adaptive"
                 isDesktopOverlay
                 dismissOnOutsideClick
-                onSilhouetteChange={setSilhouette}
+                onSilhouetteChange={setSilhouetteOverride}
                 onDismissNotification={(notificationId, collapseAfter) =>
                   void tauriClient
                     .dismissIslandNotification(notificationId, collapseAfter)

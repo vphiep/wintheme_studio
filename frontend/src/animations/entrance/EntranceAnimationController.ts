@@ -5,10 +5,13 @@ import { GlassUnfoldAnimation } from './strategies/GlassUnfoldAnimation.ts';
 import { GravityPullAnimation } from './strategies/GravityPullAnimation.ts';
 import { InkSplashAnimation } from './strategies/InkSplashAnimation.ts';
 import { LightSweepAnimation } from './strategies/LightSweepAnimation.ts';
+import { LiquidBloomAnimation } from './strategies/LiquidBloomAnimation.ts';
 import { LiquidDripAnimation } from './strategies/LiquidDripAnimation.ts';
 import { LiquidDropAnimation } from './strategies/LiquidDropAnimation.ts';
 import { LiquidWaveAnimation } from './strategies/LiquidWaveAnimation.ts';
 import { LoadingDotsAnimation } from './strategies/LoadingDotsAnimation.ts';
+import { MagneticSnapAnimation } from './strategies/MagneticSnapAnimation.ts';
+import { MaterializeAnimation } from './strategies/MaterializeAnimation.ts';
 import { MinimalFadeAnimation } from './strategies/MinimalFadeAnimation.ts';
 import { MorphingBlobAnimation } from './strategies/MorphingBlobAnimation.ts';
 import { TumbleDropAnimation } from './strategies/TumbleDropAnimation.ts';
@@ -25,6 +28,9 @@ import {
 export type { ContentChoreographyMode, EntranceHandles, MaterialChoreographyMode } from './strategies/types';
 
 const STRATEGIES: Record<EntrancePresetId, EntranceStrategy> = {
+  materialize: MaterializeAnimation,
+  magnetic_snap: MagneticSnapAnimation,
+  liquid_bloom: LiquidBloomAnimation,
   top_edge_liquid_reveal: TopEdgeLiquidRevealAnimation,
   gravity_pull: GravityPullAnimation,
   tumble_drop: TumbleDropAnimation,

@@ -1,0 +1,503 @@
+//! Phase 4 — WebView2 Chrome DevTools Protocol (CDP) Process Verification & Live Runtime Diagnostics.
+//!
+//! Zero external dependencies: uses `std::net::TcpStream` for HTTP/1.1 + RFC 6455 WebSocket
+//! client frames and `GetExtendedTcpTable` (`IpHelper`) to verify the exact OS PID & executable
+//! owning the CDP port so standalone Chrome is never mistaken for WinTheme Studio's WebView2.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::native_diagnostics::session::EnvironmentContext;
+use crate::native_diagnostics::{TestCaseResult, TestStatus};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CdpPortOwner {
+    pub port: u16,
+    pub pid: u32,
+    pub process_name: String,
+    pub is_webview2: bool,
+    pub is_chrome: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CdpTargetInfo {
+    pub id: String,
+    pub target_type: String,
+    pub title: String,
+    pub url: String,
+    pub web_socket_debugger_url: Option<String>,
+}
+
+#[cfg(target_os = "windows")]
+fn process_name_for_pid(pid: u32) -> String {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return "unknown".into();
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = "unknown".to_string();
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                if entry.th32ProcessID == pid {
+                    let len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    found = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                    break;
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+/// Resolves the exact Windows PID and process image name listening on TCP `port` (IPv4).
+#[cfg(target_os = "windows")]
+pub fn find_tcp_listener_owner(port: u16) -> Option<CdpPortOwner> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_LISTENER,
+    };
+
+    const AF_INET: u32 = 2;
+    let mut size: u32 = 0;
+    unsafe {
+        let _ = GetExtendedTcpTable(None, &mut size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize + 64];
+        let ret = GetExtendedTcpTable(
+            Some(buf.as_mut_ptr() as *mut _),
+            &mut size,
+            false,
+            AF_INET,
+            TCP_TABLE_OWNER_PID_LISTENER,
+            0,
+        );
+        if ret != 0 {
+            return None;
+        }
+        let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
+        let count = table.dwNumEntries as usize;
+        let rows_ptr = table.table.as_ptr();
+        for i in 0..count {
+            let row: &MIB_TCPROW_OWNER_PID = &*rows_ptr.add(i);
+            let local_port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
+            if local_port == port {
+                let pid = row.dwOwningPid;
+                let process_name = process_name_for_pid(pid);
+                let lower = process_name.to_ascii_lowercase();
+                return Some(CdpPortOwner {
+                    port,
+                    pid,
+                    process_name,
+                    is_webview2: lower == "msedgewebview2.exe",
+                    is_chrome: lower == "chrome.exe",
+                });
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn find_tcp_listener_owner(_port: u16) -> Option<CdpPortOwner> {
+    None
+}
+
+fn http_get_local_json(port: u16, path: &str) -> Result<serde_json::Value, String> {
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(400))
+        .map_err(|e| format!("connect 127.0.0.1:{port} failed: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| format!("HTTP write failed: {e}"))?;
+
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b)
+        .ok_or_else(|| "malformed HTTP response from CDP endpoint".to_string())?;
+    serde_json::from_str(body.trim()).map_err(|e| format!("CDP JSON parse failed: {e}"))
+}
+
+/// Minimal RFC 6455 text-frame WebSocket client over localhost TCP for live CDP evaluation.
+struct LocalCdpSocket {
+    stream: TcpStream,
+    next_id: u64,
+}
+
+impl LocalCdpSocket {
+    fn connect(ws_url: &str) -> Result<Self, String> {
+        let stripped = ws_url
+            .strip_prefix("ws://")
+            .ok_or_else(|| format!("unsupported ws URL: {ws_url}"))?;
+        let (host_port, path_part) = stripped
+            .split_once('/')
+            .ok_or_else(|| format!("missing path in ws URL: {ws_url}"))?;
+        let path = format!("/{path_part}");
+        let mut stream = TcpStream::connect(host_port)
+            .map_err(|e| format!("WebSocket TCP connect failed: {e}"))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+
+        let handshake = format!(
+            "GET {path} HTTP/1.1\r\n\
+             Host: {host_port}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream
+            .write_all(handshake.as_bytes())
+            .map_err(|e| format!("WebSocket handshake write failed: {e}"))?;
+
+        let mut hdr = Vec::new();
+        let mut b = [0u8; 1];
+        while hdr.len() < 4096 {
+            stream
+                .read_exact(&mut b)
+                .map_err(|e| format!("WebSocket handshake read failed: {e}"))?;
+            hdr.push(b[0]);
+            if hdr.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        let hdr_str = String::from_utf8_lossy(&hdr);
+        if !hdr_str.starts_with("HTTP/1.1 101") {
+            return Err(format!("WebSocket upgrade rejected: {}", hdr_str.lines().next().unwrap_or("")));
+        }
+        Ok(Self { stream, next_id: 1 })
+    }
+
+    fn send_text(&mut self, text: &str) -> Result<(), String> {
+        let payload = text.as_bytes();
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x81); // FIN + text frame
+        let mask_key = [0x37u8, 0xFA, 0x21, 0x3D];
+        if payload.len() < 126 {
+            frame.push(0x80 | (payload.len() as u8));
+        } else if payload.len() <= 65535 {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask_key);
+        for (i, &byte) in payload.iter().enumerate() {
+            frame.push(byte ^ mask_key[i % 4]);
+        }
+        self.stream
+            .write_all(&frame)
+            .map_err(|e| format!("WebSocket send failed: {e}"))
+    }
+
+    fn recv_json(&mut self) -> Result<serde_json::Value, String> {
+        loop {
+            let mut h2 = [0u8; 2];
+            self.stream
+                .read_exact(&mut h2)
+                .map_err(|e| format!("WebSocket read header failed: {e}"))?;
+            let opcode = h2[0] & 0x0F;
+            let masked = (h2[1] & 0x80) != 0;
+            let mut len = (h2[1] & 0x7F) as usize;
+            if len == 126 {
+                let mut b2 = [0u8; 2];
+                self.stream
+                    .read_exact(&mut b2)
+                    .map_err(|e| format!("WebSocket len16 read failed: {e}"))?;
+                len = u16::from_be_bytes(b2) as usize;
+            } else if len == 127 {
+                let mut b8 = [0u8; 8];
+                self.stream
+                    .read_exact(&mut b8)
+                    .map_err(|e| format!("WebSocket len64 read failed: {e}"))?;
+                len = u64::from_be_bytes(b8) as usize;
+            }
+            let mut mask = [0u8; 4];
+            if masked {
+                self.stream
+                    .read_exact(&mut mask)
+                    .map_err(|e| format!("WebSocket mask read failed: {e}"))?;
+            }
+            let mut data = vec![0u8; len];
+            self.stream
+                .read_exact(&mut data)
+                .map_err(|e| format!("WebSocket payload read failed: {e}"))?;
+            if masked {
+                for (i, b) in data.iter_mut().enumerate() {
+                    *b ^= mask[i % 4];
+                }
+            }
+            if opcode == 0x8 {
+                return Err("WebSocket closed by target".into());
+            }
+            if opcode == 0x1 {
+                let txt = String::from_utf8_lossy(&data);
+                return serde_json::from_str(&txt)
+                    .map_err(|e| format!("CDP response JSON parse failed: {e}"));
+            }
+        }
+    }
+
+    fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+        events_out: &mut Vec<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let msg = serde_json::json!({ "id": id, "method": method, "params": params });
+        self.send_text(&msg.to_string())?;
+        for _ in 0..64 {
+            let resp = self.recv_json()?;
+            if resp.get("id").and_then(|v| v.as_u64()) == Some(id) {
+                return Ok(resp);
+            }
+            events_out.push(resp);
+        }
+        Err(format!("timed out waiting for CDP response to {method}"))
+    }
+}
+
+pub fn run_webview2_cdp_suite(
+    env: &EnvironmentContext,
+    cdp_port: u16,
+    logs: &mut Vec<String>,
+) -> Vec<TestCaseResult> {
+    let mut results = Vec::new();
+    let t0 = Instant::now();
+
+    let owner = find_tcp_listener_owner(cdp_port);
+    let version_res = http_get_local_json(cdp_port, "/json/version");
+    let list_res = http_get_local_json(cdp_port, "/json/list");
+
+    let (Ok(version_json), Ok(list_json)) = (version_res, list_res) else {
+        logs.push(format!(
+            "[webview2] no CDP endpoint reachable on 127.0.0.1:{cdp_port} (owner={owner:?})"
+        ));
+        results.push(TestCaseResult {
+            id: "webview2.cdp_endpoint_and_runtime".into(),
+            suite: "webview2".into(),
+            name: "WebView2 CDP Process Verification, WebGL2 & Runtime Diagnostics".into(),
+            status: TestStatus::NotTested,
+            duration_ms: t0.elapsed().as_millis() as u64,
+            summary: format!(
+                "No WebView2 CDP debugging endpoint active on 127.0.0.1:{cdp_port} (running msedgewebview2 PIDs: {:?})",
+                env.running_webview2_pids
+            ),
+            reason: Some(
+                "Production WinTheme Studio does not enable `--remote-debugging-port` by default."
+                    .into(),
+            ),
+            needed_to_complete: Some(format!(
+                "Launch WinTheme Studio with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=\"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=--expose-gc --remote-debugging-port={cdp_port}\"` on `WinSta0\\Default`, then re-run `--suite webview2 --cdp-port {cdp_port}`."
+            )),
+            artifacts: vec![],
+            details: serde_json::json!({
+                "cdpPort": cdp_port,
+                "portOwner": owner,
+                "runningWebView2Pids": env.running_webview2_pids,
+            }),
+        });
+        return results;
+    };
+
+    let browser = version_json
+        .get("Browser")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+    let targets: Vec<CdpTargetInfo> = list_json
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|t| CdpTargetInfo {
+                    id: t.get("id").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    target_type: t.get("type").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    title: t.get("title").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    url: t.get("url").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    web_socket_debugger_url: t
+                        .get("webSocketDebuggerUrl")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let is_actual_webview2 = owner.as_ref().map(|o| o.is_webview2).unwrap_or(false);
+    let wintheme_target = targets.iter().find(|t| {
+        t.target_type == "page"
+            && (t.url.contains("window=dynamic-island")
+                || t.url.contains("tauri.localhost")
+                || t.url.contains("localhost:1420")
+                || t.title.contains("WinTheme"))
+    });
+
+    if !is_actual_webview2 {
+        logs.push(format!(
+            "[webview2] CDP port {cdp_port} is owned by {:?} (browser='{browser}'), NOT msedgewebview2.exe — refusing to count standalone Chrome as WebView2 proof",
+            owner
+        ));
+        results.push(TestCaseResult {
+            id: "webview2.cdp_endpoint_and_runtime".into(),
+            suite: "webview2".into(),
+            name: "WebView2 CDP Process Verification, WebGL2 & Runtime Diagnostics".into(),
+            status: TestStatus::Partial,
+            duration_ms: t0.elapsed().as_millis() as u64,
+            summary: format!(
+                "Port {cdp_port} answered (Browser='{browser}'), but owning process is NOT msedgewebview2.exe ({owner:?})"
+            ),
+            reason: Some(
+                "Connected CDP endpoint belongs to a standalone browser rather than WinTheme Studio's Tauri WebView2 process."
+                    .into(),
+            ),
+            needed_to_complete: Some(format!(
+                "Close standalone Chrome/Edge on port {cdp_port} or launch WinTheme Studio with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` including `--remote-debugging-port={cdp_port}`."
+            )),
+            artifacts: vec![],
+            details: serde_json::json!({
+                "portOwner": owner,
+                "browser": browser,
+                "targets": targets,
+            }),
+        });
+        return results;
+    }
+
+    // Verified msedgewebview2.exe! Inspect target via live WebSocket CDP commands.
+    let mut events = Vec::new();
+    let eval_result = wintheme_target
+        .and_then(|t| t.web_socket_debugger_url.as_deref())
+        .map(|ws_url| -> Result<serde_json::Value, String> {
+            let mut sock = LocalCdpSocket::connect(ws_url)?;
+            let _ = sock.call("Runtime.enable", serde_json::json!({}), &mut events);
+            let _ = sock.call("Log.enable", serde_json::json!({}), &mut events);
+            let _ = sock.call("Performance.enable", serde_json::json!({}), &mut events);
+            let probe_js = r#"(() => {
+                const c = document.createElement('canvas');
+                const gl2 = !!c.getContext('webgl2');
+                const island = document.querySelector('[data-dynamic-island], [data-island-glass]');
+                const rect = island ? island.getBoundingClientRect() : null;
+                const mem = performance.memory ? {
+                    usedJSHeapSize: performance.memory.usedJSHeapSize,
+                    totalJSHeapSize: performance.memory.totalJSHeapSize
+                } : null;
+                return {
+                    href: location.href,
+                    readyState: document.readyState,
+                    webgl2Available: gl2,
+                    dpr: window.devicePixelRatio,
+                    islandDomPresent: !!island,
+                    islandRect: rect ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null,
+                    memory: mem
+                };
+            })()"#;
+            let eval = sock.call(
+                "Runtime.evaluate",
+                serde_json::json!({ "expression": probe_js, "returnByValue": true }),
+                &mut events,
+            )?;
+            let perf = sock.call("Performance.getMetrics", serde_json::json!({}), &mut events)?;
+            Ok(serde_json::json!({
+                "runtimeProbe": eval.pointer("/result/result/value").cloned().unwrap_or(serde_json::Value::Null),
+                "performanceMetrics": perf.pointer("/result/metrics").cloned().unwrap_or(serde_json::Value::Null),
+                "consoleOrLogEvents": events.len(),
+            }))
+        });
+
+    match eval_result {
+        Some(Ok(diag)) => {
+            let webgl2 = diag
+                .pointer("/runtimeProbe/webgl2Available")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            logs.push(format!(
+                "[webview2] verified msedgewebview2.exe PID {:?}, webgl2={webgl2}, targets={}",
+                owner.as_ref().map(|o| o.pid),
+                targets.len()
+            ));
+            results.push(TestCaseResult {
+                id: "webview2.cdp_endpoint_and_runtime".into(),
+                suite: "webview2".into(),
+                name: "WebView2 CDP Process Verification, WebGL2 & Runtime Diagnostics".into(),
+                status: if webgl2 { TestStatus::Pass } else { TestStatus::Fail },
+                duration_ms: t0.elapsed().as_millis() as u64,
+                summary: format!(
+                    "Verified msedgewebview2.exe (PID {:?}), Browser='{browser}', WebGL2={webgl2}, target='{}'",
+                    owner.as_ref().map(|o| o.pid),
+                    wintheme_target.map(|t| t.url.as_str()).unwrap_or("")
+                ),
+                reason: (!webgl2).then(|| "WebGL2 context unavailable inside WebView2 renderer".into()),
+                needed_to_complete: None,
+                artifacts: vec![],
+                details: serde_json::json!({
+                    "portOwner": owner,
+                    "browser": browser,
+                    "targets": targets,
+                    "diagnostics": diag,
+                }),
+            });
+        }
+        Some(Err(err)) => {
+            results.push(TestCaseResult {
+                id: "webview2.cdp_endpoint_and_runtime".into(),
+                suite: "webview2".into(),
+                name: "WebView2 CDP Process Verification, WebGL2 & Runtime Diagnostics".into(),
+                status: TestStatus::Partial,
+                duration_ms: t0.elapsed().as_millis() as u64,
+                summary: format!("Verified msedgewebview2.exe, but CDP WebSocket command failed: {err}"),
+                reason: Some(err),
+                needed_to_complete: Some("Ensure no other DevTools client holds an exclusive lock on the page target.".into()),
+                artifacts: vec![],
+                details: serde_json::json!({ "portOwner": owner, "targets": targets }),
+            });
+        }
+        None => {
+            results.push(TestCaseResult {
+                id: "webview2.cdp_endpoint_and_runtime".into(),
+                suite: "webview2".into(),
+                name: "WebView2 CDP Process Verification, WebGL2 & Runtime Diagnostics".into(),
+                status: TestStatus::Partial,
+                duration_ms: t0.elapsed().as_millis() as u64,
+                summary: format!("Verified msedgewebview2.exe, but no WinTheme Studio page target matched ({} targets)", targets.len()),
+                reason: Some("No target URL matched Dynamic Island or WinTheme Studio".into()),
+                needed_to_complete: Some("Ensure Dynamic Island overlay window is open and visible.".into()),
+                artifacts: vec![],
+                details: serde_json::json!({ "portOwner": owner, "targets": targets }),
+            });
+        }
+    }
+
+    results
+}

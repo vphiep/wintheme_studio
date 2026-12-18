@@ -287,11 +287,12 @@ impl Win32Platform {
                 }
             }
             WM_DPICHANGED => {
+                // Dispatch asynchronously so we never re-enter GLIDE_LOCK from SetWindowPos,
+                // and forward to CallWindowProcW so tao/WebView2 receive the updated DPI scale.
                 let hwnd_raw = hwnd.0 as isize;
                 crate::windows::dynamic_window_manager::on_native_window_event(
                     OverlayNativeEvent::DpiChanged { hwnd: hwnd_raw },
                 );
-                return LRESULT(0);
             }
             WM_DISPLAYCHANGE => {
                 let hwnd_raw = hwnd.0 as isize;
@@ -466,10 +467,10 @@ impl Win32Platform {
     pub fn ensure_overlay_topmost(hwnd_raw: isize) {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow, GWLP_WNDPROC,
-            GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-            WS_POPUP,
+            GetWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow,
+            GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WS_EX_APPWINDOW,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         };
 
         if hwnd_raw == 0 || OVERLAY_INTENTIONALLY_HIDDEN.load(Ordering::SeqCst) {
@@ -490,18 +491,35 @@ impl Win32Platform {
             if styles_bad {
                 Self::configure_overlay_hwnd(hwnd_raw);
             }
-            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            let needs_show = IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool();
+            if needs_show {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+            // Skip redundant `SetWindowPos(HWND_TOPMOST)` when the overlay is already visible,
+            // style-clean, and strictly inside the topmost Z-band (no non-topmost window sits
+            // above it), avoiding periodic DWM Z-order recomposition churn during window drags.
+            let already_topmost_band = if !styles_bad && !needs_show {
+                match GetWindow(hwnd, GW_HWNDPREV) {
+                    Ok(prev) if !prev.0.is_null() => {
+                        let prev_ex = GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32;
+                        (prev_ex & WS_EX_TOPMOST.0) != 0
+                    }
+                    _ => true,
+                }
+            } else {
+                false
+            };
+            if !already_topmost_band {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
         }
     }
 

@@ -173,9 +173,14 @@ export function IslandSystemHud({
                 className="relative h-2 flex-1 overflow-hidden rounded-full bg-glass-track"
               >
                 <motion.div
-                  className="absolute inset-y-0 left-0 rounded-full"
+                  className="absolute inset-0 origin-left rounded-full"
                   initial={false}
-                  animate={{ width: `${hud.kind === 'volume' && hud.muted ? 0 : hud.value}%` }}
+                  animate={{
+                    scaleX: Math.max(
+                      0,
+                      Math.min(1, (hud.kind === 'volume' && hud.muted ? 0 : hud.value) / 100)
+                    ),
+                  }}
                   transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 520, damping: 40 }}
                   style={{
                     background: isBrightness

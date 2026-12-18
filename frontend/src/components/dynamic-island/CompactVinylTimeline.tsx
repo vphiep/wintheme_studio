@@ -64,14 +64,24 @@ export function CompactTimeline({ media, tint }: { media: MediaSessionInfo; tint
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const totalRef = useRef<HTMLSpanElement | null>(null);
   const duration = Math.max(0, media.duration_precise_seconds ?? media.duration_seconds ?? 0);
+  const initialPos = Math.max(0, media.position_seconds ?? media.progress_seconds ?? 0);
+  const initialRatio =
+    duration > 0 && media.timeline_available !== false
+      ? Math.max(0, Math.min(1, initialPos / duration))
+      : 0;
+  const initialElapsedText =
+    media.has_session && media.timeline_available === false
+      ? '--:--'
+      : I18nEngine.formatMediaTime(initialPos);
+  const initialTotalText =
+    duration > 0 && media.timeline_available !== false
+      ? I18nEngine.formatMediaTime(duration)
+      : '--:--';
 
   useEffect(() => {
-    let lastSecond = -1;
+    let lastSecond = Math.floor(initialPos);
     if (totalRef.current) {
-      totalRef.current.textContent =
-        duration > 0 && media.timeline_available !== false
-          ? I18nEngine.formatMediaTime(duration)
-          : '--:--';
+      totalRef.current.textContent = initialTotalText;
     }
     return engine.subscribe((snap) => {
       const ratio = Math.max(0, Math.min(1, snap.ratio));
@@ -84,19 +94,22 @@ export function CompactTimeline({ media, tint }: { media: MediaSessionInfo; tint
         }
       }
     });
-  }, [engine, duration, media.timeline_available]);
+  }, [engine, duration, media.timeline_available, initialTotalText]);
 
   return (
     <div className="flex items-center gap-1.5 font-tabular text-[9.5px] leading-none text-fg-secondary">
-      <span ref={elapsedRef} className="w-[26px] text-right">0:00</span>
+      <span ref={elapsedRef} className="w-[26px] text-right">{initialElapsedText}</span>
       <span className="relative h-[3px] min-w-0 flex-1 overflow-hidden rounded-full bg-glass-track">
         <span
           ref={fillRef}
           className="absolute inset-0 origin-left rounded-full"
-          style={{ background: `linear-gradient(90deg, ${tint}, var(--foreground-primary))`, transform: 'scaleX(0)' }}
+          style={{
+            background: `linear-gradient(90deg, ${tint}, var(--foreground-primary))`,
+            transform: `scaleX(${initialRatio})`,
+          }}
         />
       </span>
-      <span ref={totalRef} className="w-[26px]">--:--</span>
+      <span ref={totalRef} className="w-[26px]">{initialTotalText}</span>
     </div>
   );
 }

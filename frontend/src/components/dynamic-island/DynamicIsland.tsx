@@ -1425,10 +1425,13 @@ function DynamicIslandView({
     ease: motionTokens.easing.standard,
   };
 
-  const effectiveLighting: LightingStudioConfig = {
-    ...lighting,
-    audio_reactivity_enabled: vizReactivity,
-  };
+  const effectiveLighting: LightingStudioConfig = useMemo(
+    () => ({
+      ...lighting,
+      audio_reactivity_enabled: vizReactivity,
+    }),
+    [lighting, vizReactivity]
+  );
 
   const handleVolumeChange = (nextVol: number) => {
     bumpActivity();
@@ -2337,8 +2340,16 @@ function DynamicIslandView({
               />
             )}
             {showUpNextRail && (
-              <div
+              <motion.div
                 key="up-next-rail-pill"
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -6, scale: 0.94 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, x: -6, scale: 0.94 }}
+                transition={
+                  reducedMotion
+                    ? { duration: 0.08 }
+                    : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }
+                }
                 className="pointer-events-auto max-w-[230px]"
               >
                 <UpNextHoverChip
@@ -2349,7 +2360,7 @@ function DynamicIslandView({
                   onOpenQueue={openQueuePanel}
                   onActivity={bumpActivity}
                 />
-              </div>
+              </motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -2407,7 +2418,7 @@ function DynamicIslandView({
             dispatchController({ type: 'OPEN_LIGHTING_STUDIO' });
           }}
           isDesktopOverlay={isDesktopOverlay}
-          anchorHeight={dims.height}
+          anchorHeight={layoutBounds.height}
           anchorRef={islandAnchorRef}
           onToggleAudioReactivity={onToggleAudioReactivity}
           onClose={() => {

@@ -3,17 +3,20 @@ import type { MotionValue } from 'framer-motion';
 import { LiquidGlassLensRenderer } from '../../design-system/liquid-glass/LiquidGlassLensRenderer.ts';
 import {
   backdropSampleFromFrame,
+  cloneLensParams,
   LENS_MARGIN_PX,
   lensShapeFor,
+  stepLensParams,
   type FrameBackdropSample,
   type GlassRenderDiagnostics,
   type LensParams,
 } from '../../design-system/liquid-glass/liquidGlassLens.ts';
-
-/** Minimum time between behind-glass typography samples so video frames never drive React renders. */
-const BACKDROP_SAMPLE_MIN_MS = 100;
-const BACKDROP_LIGHTNESS_DELTA = 0.03;
-const BACKDROP_CHANNEL_DELTA = 12;
+import {
+  BACKDROP_SAMPLE_MIN_MS,
+  LatestFrameQueue,
+  shouldPublishBackdropSample,
+  type PublishedBackdropSample,
+} from './backdropScheduler.ts';
 
 /** The island's live geometry: the same springs that drive its SVG silhouette. */
 export interface LensGeometrySources {
@@ -32,6 +35,8 @@ export interface LensGeometrySources {
 export interface LiquidGlassLensGLOptions {
   /** Throttled behind-glass luminance/colour sample for adaptive typography (not every frame). */
   onBackdropSample?: (sample: { luminance: number; color: string }) => void;
+  /** Respect reduced motion by snapping optical transitions immediately without extra rAF frames. */
+  reducedMotion?: boolean;
 }
 
 export interface LiquidGlassLensGL {
@@ -43,7 +48,7 @@ export interface LiquidGlassLensGL {
   contextLost: boolean;
   /** Current WebGL lifecycle status for runtime diagnostics. */
   webglStatus: () => GlassRenderDiagnostics['webglStatus'];
-  /** Pass to useLiveBackdropLens: takes each captured frame into the lens texture. */
+  /** Pass to useLiveBackdropLens: stages the newest frame for rAF-aligned upload + draw. */
   onFrame: (pixels: Uint8Array, width: number, height: number) => boolean;
   /** Pass to useLiveBackdropLens: true once after the GPU context was restored (texture gone). */
   wantsFreshFrame: () => boolean;
@@ -56,8 +61,14 @@ export interface LiquidGlassLensGL {
 }
 
 /**
- * Runs the island's WebGL Liquid Glass lens on `canvasRef`. Draws only when something changes:
- * a captured frame, a geometry spring, the reveal or the parameters.
+ * Runs the island's single WebGL2 Liquid Glass lens on `canvasRef`.
+ *
+ * Frame synchronization:
+ * - Incoming backdrop frames are staged in a bounded single-slot `LatestFrameQueue` (depth <= 1).
+ * - If multiple frames arrive before the next display vsync, obsolete frames are dropped without
+ *   invoking `gl.texSubImage2D` or `gl.generateMipmap`.
+ * - Texture upload and shader draw run back-to-back inside ONE `requestAnimationFrame` callback,
+ *   aligned to the compositor deadline. Draws on demand only; nothing runs at rest.
  */
 export function useLiquidGlassLensGL(
   enabled: boolean,
@@ -67,13 +78,20 @@ export function useLiquidGlassLensGL(
   const [supported, setSupported] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const rendererRef = useRef<LiquidGlassLensRenderer | null>(null);
-  const paramsRef = useRef<LensParams | null>(null);
+  const currentParamsRef = useRef<LensParams | null>(null);
+  const targetParamsRef = useRef<LensParams | null>(null);
+  const paramsSettledRef = useRef(true);
+  const lastParamsMsRef = useRef(0);
+  const reducedMotionRef = useRef(Boolean(options.reducedMotion));
+  reducedMotionRef.current = Boolean(options.reducedMotion);
   const geometryRef = useRef<LensGeometrySources | null>(null);
+  const pendingQueueRef = useRef(new LatestFrameQueue());
   const rafRef = useRef(0);
   const unsubRef = useRef<(() => void)[]>([]);
   const freshRef = useRef(false);
   const sampleRef = useRef<FrameBackdropSample | null>(null);
-  const lastPublishedRef = useRef<{ at: number; sample: FrameBackdropSample } | null>(null);
+  const lastSampleScanAtRef = useRef(0);
+  const lastPublishedRef = useRef<PublishedBackdropSample | null>(null);
   const onBackdropSampleRef = useRef(options.onBackdropSample);
   onBackdropSampleRef.current = options.onBackdropSample;
   const webglStatusRef = useRef<GlassRenderDiagnostics['webglStatus']>('disabled');
@@ -82,11 +100,55 @@ export function useLiquidGlassLensGL(
     rafRef.current = 0;
     const r = rendererRef.current;
     const g = geometryRef.current;
-    const p = paramsRef.current;
+    const target = targetParamsRef.current;
     const canvas = canvasRef.current;
+    if (!r || !r.usable || !g || !target || !canvas) {
+      pendingQueueRef.current.clear();
+      return;
+    }
+
+    let p = currentParamsRef.current;
+    if (!p || reducedMotionRef.current) {
+      p = cloneLensParams(target);
+      currentParamsRef.current = p;
+      paramsSettledRef.current = true;
+    } else if (!paramsSettledRef.current) {
+      const nowMs = performance.now();
+      const dtSec = lastParamsMsRef.current > 0 ? Math.min(0.05, Math.max(0.001, (nowMs - lastParamsMsRef.current) / 1000)) : 1 / 60;
+      lastParamsMsRef.current = nowMs;
+      const step = stepLensParams(p, target, dtSec, p);
+      paramsSettledRef.current = step.settled;
+    }
+
+    // Consume at most ONE latest backdrop frame inside rAF so texture upload + mipmap + draw
+    // execute back-to-back in a single compositor frame and superseded frames never hit the GPU.
+    const pending = pendingQueueRef.current.take();
+    if (pending) {
+      r.upload(pending.pixels, pending.width, pending.height);
+      const now = performance.now();
+      if (!sampleRef.current || now - lastSampleScanAtRef.current >= BACKDROP_SAMPLE_MIN_MS) {
+        lastSampleScanAtRef.current = now;
+        const sample = backdropSampleFromFrame(pending.pixels, pending.width, pending.height);
+        sampleRef.current = sample;
+        const cb = onBackdropSampleRef.current;
+        if (cb && shouldPublishBackdropSample(lastPublishedRef.current, sample.lightness, now)) {
+          lastPublishedRef.current = {
+            luminance: sample.lightness,
+            color: sample.color,
+            atMs: now,
+          };
+          cb({ luminance: sample.lightness, color: sample.color });
+        }
+      }
+    }
+
     // Never resize or draw the WebGL2 canvas while no live backdrop texture exists (CSS fallback
     // is active and the canvas is opacity: 0 — drawing here would stall D3D11/ANGLE on every frame).
-    if (!r || !r.usable || !r.hasBackdrop || !g || !p || !canvas) return;
+    if (!r.hasBackdrop) {
+      paramsSettledRef.current = true;
+      currentParamsRef.current = cloneLensParams(target);
+      return;
+    }
     const w = g.width.get();
     const h = g.height.get();
     if (!(w > 1 && h > 1)) return;
@@ -122,6 +184,9 @@ export function useLiquidGlassLensGL(
         mix: g.pointerMix?.get() ?? 0,
       },
     });
+    if (!paramsSettledRef.current) {
+      rafRef.current = requestAnimationFrame(draw);
+    }
   }, [canvasRef]);
 
   const requestDraw = useCallback(() => {
@@ -131,9 +196,11 @@ export function useLiquidGlassLensGL(
   useEffect(() => {
     if (!enabled) {
       webglStatusRef.current = 'disabled';
+      pendingQueueRef.current.clear();
       setSupported(false);
       setContextLost(false);
       sampleRef.current = null;
+      lastSampleScanAtRef.current = 0;
       lastPublishedRef.current = null;
       return;
     }
@@ -149,9 +216,10 @@ export function useLiquidGlassLensGL(
     }
     rendererRef.current = renderer;
     webglStatusRef.current = 'active';
-    // Context lost: immediately expose fallback layers instead of leaving a blank canvas.
+    // Context lost: immediately expose fallback layers and discard queued pixel buffers.
     renderer.onContextLost = () => {
       webglStatusRef.current = 'context-lost';
+      pendingQueueRef.current.clear();
       setContextLost(true);
     };
     // Context lost and rebuilt (driver reset, GPU switch): ask the capture for a full frame.
@@ -177,6 +245,7 @@ export function useLiquidGlassLensGL(
       mq?.removeEventListener('change', onDpr);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
+      pendingQueueRef.current.clear();
       rendererRef.current = null;
       renderer.dispose();
       webglStatusRef.current = 'disabled';
@@ -189,25 +258,7 @@ export function useLiquidGlassLensGL(
     (pixels: Uint8Array, width: number, height: number) => {
       const r = rendererRef.current;
       if (!r || !r.usable) return false;
-      r.upload(pixels, width, height);
-      const sample = backdropSampleFromFrame(pixels, width, height);
-      sampleRef.current = sample;
-      const cb = onBackdropSampleRef.current;
-      if (cb) {
-        const now = performance.now();
-        const prev = lastPublishedRef.current;
-        const elapsedOk = !prev || now - prev.at >= BACKDROP_SAMPLE_MIN_MS;
-        const moved =
-          !prev ||
-          Math.abs(sample.lightness - prev.sample.lightness) > BACKDROP_LIGHTNESS_DELTA ||
-          Math.abs(sample.r - prev.sample.r) > BACKDROP_CHANNEL_DELTA ||
-          Math.abs(sample.g - prev.sample.g) > BACKDROP_CHANNEL_DELTA ||
-          Math.abs(sample.b - prev.sample.b) > BACKDROP_CHANNEL_DELTA;
-        if (elapsedOk && moved) {
-          lastPublishedRef.current = { at: now, sample };
-          cb({ luminance: sample.lightness, color: sample.color });
-        }
-      }
+      pendingQueueRef.current.push({ pixels, width, height });
       requestDraw();
       return true;
     },
@@ -216,7 +267,14 @@ export function useLiquidGlassLensGL(
 
   const setParams = useCallback(
     (params: LensParams) => {
-      paramsRef.current = params;
+      targetParamsRef.current = params;
+      if (!currentParamsRef.current || reducedMotionRef.current) {
+        currentParamsRef.current = cloneLensParams(params);
+        paramsSettledRef.current = true;
+      } else {
+        paramsSettledRef.current = false;
+        lastParamsMsRef.current = performance.now();
+      }
       requestDraw();
     },
     [requestDraw]
@@ -275,4 +333,3 @@ export function useLiquidGlassLensGL(
     setGeometry,
   };
 }
-

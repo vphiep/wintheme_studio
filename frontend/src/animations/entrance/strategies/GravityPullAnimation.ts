@@ -68,9 +68,10 @@ export const GravityPullAnimation: EntranceStrategy = {
       h.w.set(lerp(w0, t.w, easeOutCubic(smoothstep(0.04, T_FORM, p))));
       h.r.set(t.r);
 
-      // Centre depth: gravity acceleration to the peak (zero speed at maximum stretch), then a
-      // damped surface-tension recovery that dips slightly above rest before settling exactly.
-      const peak = t.h * (1 + over);
+      // Centre depth: gravity acceleration to the peak (capped to stay inside OVERLAY_PAD_BOTTOM),
+      // then a damped surface-tension recovery that dips slightly above rest before settling exactly.
+      const overPx = Math.min(t.h * over, 20);
+      const peak = t.h + overPx;
       let depth: number;
       if (p < T_PEAK) {
         const s = smoothstep(0, 1, p / T_PEAK);
@@ -78,13 +79,14 @@ export const GravityPullAnimation: EntranceStrategy = {
       } else {
         const tau = (p - T_PEAK) / (1 - T_PEAK);
         const osc = Math.exp(-2.6 * tau) * Math.cos(5.2 * tau);
-        depth = t.h * (1 + over * osc * (1 - smoothstep(0.86, 1, p)));
+        depth = t.h + overPx * osc * (1 - smoothstep(0.86, 1, p));
       }
       h.h.set(depth);
 
-      // Centre-led pull relaxes so the shoulders hang, then form the final curves.
+      // Centre-led pull starts cleanly at 1 (matching prime) and relaxes so shoulders form.
       const relax = 0.78 * smoothstep(0.18, 0.66, p) + 0.22 * smoothstep(0.58, 0.9, p);
-      h.deform?.set(clamp01(pullMax * (1 - relax)));
+      const activePull = lerp(1, pullMax, smoothstep(0, 0.14, p));
+      h.deform?.set(clamp01(activePull * (1 - relax)));
 
       // Surface tension: a dimple travels outward from the centre and fades out.
       const ripple = smoothstep(0.5, T_FORM, p) * (1 - smoothstep(0.66, 0.92, p));

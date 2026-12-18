@@ -339,21 +339,6 @@ static LENS_EXCLUDED_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::A
 pub(crate) fn is_overlay_excluded_from_capture() -> bool {
     LENS_EXCLUDED_HWND.load(std::sync::atomic::Ordering::SeqCst) != 0
 }
-/// Hash of the last backdrop frame sent to the webview (0 = none / force the next one).
-static LENS_LAST_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Cheap FNV-1a over 8-byte words; header included, so a resize is always a change.
-fn frame_hash(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut words = bytes.chunks_exact(8);
-    for w in &mut words {
-        h = (h ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x0100_0000_01b3);
-    }
-    for &b in words.remainder() {
-        h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    h | 1
-}
 
 /// `SetWindowDisplayAffinity` must run on the thread that owns the window (the UI thread).
 fn set_capture_exclusion(app: &AppHandle, hwnd: isize, exclude: bool) -> bool {
@@ -371,10 +356,11 @@ fn set_capture_exclusion(app: &AppHandle, hwnd: isize, exclude: bool) -> bool {
             .unwrap_or(false)
 }
 
-/// Liquid Glass lens: returns the desktop pixels directly behind the glass, for the overlay to
-/// refract and frost like Apple's Liquid Glass. `x, y, width, height` is the glass rect in CSS px
-/// of the overlay viewport; `scale` (0.1..1) downsamples the physical pixels. Binary response:
-/// `[w: u32 LE, h: u32 LE, RGBA...]`, or the header alone when the frame is unchanged. Excludes the island window from screen capture first.
+/// Liquid Glass lens: returns the latest desktop pixels directly behind the glass from the
+/// asynchronous DXGI Desktop Duplication (with reusable-DIB GDI fallback) capture worker.
+/// `x, y, width, height` is the glass rect in CSS px of the overlay viewport; `scale` (0.1..1)
+/// downsamples the physical pixels. Binary response: `[w: u32 LE, h: u32 LE, RGBA...]`, or the
+/// 8-byte header alone when the frame is unchanged. Excludes the island window from capture first.
 #[tauri::command]
 pub async fn capture_island_backdrop(
     app: AppHandle,
@@ -386,11 +372,10 @@ pub async fn capture_island_backdrop(
     fresh: Option<bool>,
 ) -> AppResult<tauri::ipc::Response> {
     use std::sync::atomic::Ordering;
-    if fresh.unwrap_or(false) {
-        // New canvas: it holds nothing yet, so the next frame must carry pixels.
-        LENS_LAST_HASH.store(0, Ordering::SeqCst);
-    }
     use tauri::Manager;
+    use crate::platform::backdrop_capture::{self, CaptureTarget, FrameTakeResult};
+
+    let want_fresh = fresh.unwrap_or(false);
     let Some(win) = app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
     else {
         return Err(AppError::Internal("island window is closed".into()));
@@ -406,36 +391,82 @@ pub async fn capture_island_backdrop(
         }
         LENS_EXCLUDED_HWND.store(hwnd, Ordering::SeqCst);
     }
-    let sf = win.scale_factor().unwrap_or(1.0).max(0.5);
-    let pos = win.inner_position().map_err(|e| AppError::Internal(e.to_string()))?;
-    let px = pos.x + (x * sf).round() as i32;
-    let py = pos.y + (y * sf).round() as i32;
+
+    // Fast path: use cached physical window position + scale from DynamicWindowManager to avoid
+    // synchronous cross-thread Win32 queries on every frame.
+    let (win_x, win_y, sf) =
+        if let Some((px, py, _pw, _ph, cached_sf)) = IslandWindowManager::cached_window_rect() {
+            (px, py, cached_sf.max(0.5))
+        } else {
+            let sf = win.scale_factor().unwrap_or(1.0).max(0.5);
+            let pos = win.inner_position().map_err(|e| AppError::Internal(e.to_string()))?;
+            (pos.x, pos.y, sf)
+        };
+
+    let px = win_x + (x * sf).round() as i32;
+    let py = win_y + (y * sf).round() as i32;
     let pw = (width * sf).round().max(1.0) as i32;
     let ph = (height * sf).round().max(1.0) as i32;
     let k = scale.clamp(0.1, 1.0);
-    let ow = ((pw as f64 * k).round() as i32).clamp(1, 1024);
-    let oh = ((ph as f64 * k).round() as i32).clamp(1, 512);
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        crate::platform::backdrop_sampler::capture_rect(px, py, pw, ph, ow, oh)
+    // Preserve source aspect ratio when clamping high-DPI captures into 1024x512 so backdrop
+    // texture UV sampling never stretches horizontally or vertically on 200% 4K monitors.
+    let raw_w = (pw as f64 * k).max(1.0);
+    let raw_h = (ph as f64 * k).max(1.0);
+    let fit = (1024.0 / raw_w).min(512.0 / raw_h).min(1.0);
+    let ow = ((raw_w * fit).round() as i32).clamp(1, 1024);
+    let oh = ((raw_h * fit).round() as i32).clamp(1, 512);
+    let target = CaptureTarget {
+        x: px,
+        y: py,
+        width: pw,
+        height: ph,
+        out_width: ow,
+        out_height: oh,
+    };
+
+    let app_for_cap = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        backdrop_capture::fetch_latest_frame(&app_for_cap, target, want_fresh)
     })
     .await
     .ok()
-    .flatten()
-    .ok_or_else(|| AppError::WindowsApi("backdrop capture failed".into()))?;
-    // Static desktop: send only the 8-byte header so the webview skips the upload and the
-    // canvas (and its lens filters) are not re-rasterized.
-    let hash = frame_hash(&bytes);
-    if LENS_LAST_HASH.swap(hash, Ordering::SeqCst) == hash {
-        return Ok(tauri::ipc::Response::new(bytes[..8].to_vec()));
+    .flatten();
+
+    match result {
+        Some(FrameTakeResult::NewFrame(frame)) => Ok(tauri::ipc::Response::new(frame.bytes)),
+        Some(FrameTakeResult::Unchanged { width, height, .. }) => {
+            let mut hdr = Vec::with_capacity(8);
+            hdr.extend_from_slice(&width.to_le_bytes());
+            hdr.extend_from_slice(&height.to_le_bytes());
+            Ok(tauri::ipc::Response::new(hdr))
+        }
+        Some(FrameTakeResult::Empty) | None => {
+            // Cold-start fallback if the worker could not produce the first frame within 60 ms.
+            let bytes = tauri::async_runtime::spawn_blocking(move || {
+                crate::platform::backdrop_sampler::capture_rect(px, py, pw, ph, ow, oh)
+            })
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| AppError::WindowsApi("backdrop capture failed".into()))?;
+            Ok(tauri::ipc::Response::new(bytes))
+        }
     }
-    Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// Turns the lens off: the island shows up in screenshots / screen sharing again.
+/// Live performance & synchronization metrics for the Dynamic Island backdrop capture worker.
+#[tauri::command]
+pub async fn get_island_backdrop_metrics(
+) -> AppResult<crate::platform::backdrop_capture::BackdropCaptureMetrics> {
+    Ok(crate::platform::backdrop_capture::metrics())
+}
+
+/// Turns the lens off: pauses the background capture worker and restores screenshot visibility.
 #[tauri::command]
 pub async fn release_island_backdrop(app: AppHandle) -> AppResult<()> {
     use std::sync::atomic::Ordering;
     use tauri::Manager;
+    crate::platform::backdrop_capture::pause();
     if let Some(win) = app.get_webview_window(crate::windows::island_window::DYNAMIC_ISLAND_LABEL) {
         let hwnd = win.hwnd().ok().map(|h| h.0 as isize);
         if let Some(hwnd) = hwnd {
@@ -449,7 +480,6 @@ pub async fn release_island_backdrop(app: AppHandle) -> AppResult<()> {
         }
     }
     LENS_EXCLUDED_HWND.store(0, Ordering::SeqCst);
-    LENS_LAST_HASH.store(0, Ordering::SeqCst);
     Ok(())
 }
 
@@ -511,7 +541,7 @@ pub async fn capture_lab_backdrop(
     .ok()
     .flatten()
     .ok_or_else(|| AppError::WindowsApi("backdrop capture failed".into()))?;
-    let hash = frame_hash(&bytes);
+    let hash = crate::platform::backdrop_sampler::frame_hash(&bytes);
     if LAB_LAST_HASH.swap(hash, Ordering::SeqCst) == hash {
         return Ok(tauri::ipc::Response::new(bytes[..8].to_vec()));
     }

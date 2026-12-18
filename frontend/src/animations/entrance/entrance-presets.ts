@@ -5,6 +5,9 @@
  */
 
 export type EntrancePresetId =
+  | 'materialize'
+  | 'magnetic_snap'
+  | 'liquid_bloom'
   | 'gravity_pull'
   | 'tumble_drop'
   | 'loading_dots'
@@ -73,6 +76,9 @@ export interface EntranceAnimationSettings {
 }
 
 export const ENTRANCE_PRESET_IDS: EntrancePresetId[] = [
+  'materialize',
+  'magnetic_snap',
+  'liquid_bloom',
   'gravity_pull',
   'tumble_drop',
   'loading_dots',
@@ -101,6 +107,45 @@ const PRESET_BASE: Record<
   EntrancePresetId,
   Omit<EntranceAnimationConfig, 'preset' | 'duration' | 'delay' | 'reducedMotionFallback'>
 > = {
+  materialize: {
+    springStiffness: 320,
+    springDamping: 30,
+    initialScale: 0.945,
+    initialOpacity: 0,
+    initialOffsetY: -4,
+    overshoot: 0.02,
+    deformationIntensity: 0,
+    blurIntensity: 1,
+    refractionIntensity: 1,
+    enableSpecularReveal: true,
+    enableContentReveal: true,
+  },
+  magnetic_snap: {
+    springStiffness: 420,
+    springDamping: 34,
+    initialScale: 0.95,
+    initialOpacity: 0.25,
+    initialOffsetY: -18,
+    overshoot: 0.08,
+    deformationIntensity: 0.25,
+    blurIntensity: 1,
+    refractionIntensity: 1,
+    enableSpecularReveal: true,
+    enableContentReveal: true,
+  },
+  liquid_bloom: {
+    springStiffness: 300,
+    springDamping: 25,
+    initialScale: 0.92,
+    initialOpacity: 0.18,
+    initialOffsetY: -4,
+    overshoot: 0.12,
+    deformationIntensity: 0.65,
+    blurIntensity: 1,
+    refractionIntensity: 1,
+    enableSpecularReveal: true,
+    enableContentReveal: true,
+  },
   gravity_pull: {
     springStiffness: 300,
     springDamping: 26,

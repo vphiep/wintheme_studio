@@ -45,7 +45,10 @@ export function MarqueeText({
   const trackRef = useRef<HTMLSpanElement | null>(null);
   /** Distance of one loop (text width + gap); 0 when the text fits. */
   const [distance, setDistance] = useState(0);
-  const textKey = typeof children === 'string' || typeof children === 'number' ? String(children) : null;
+  const textKey =
+    typeof children === 'string' || typeof children === 'number'
+      ? String(children)
+      : title ?? null;
 
   useLayoutEffect(() => {
     const outer = outerRef.current;

@@ -1,5 +1,5 @@
 import type { AudioSpectrumFrame, LightingStudioConfig } from '../../../types/liquidGlass';
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, memo } from 'react';
 import type { AdaptiveVisualizerPalette } from './AdaptiveVisualizerColorEngine';
 
 // three.js (~500 kB) is only fetched/parsed once a visualizer is actually shown.
@@ -15,7 +15,7 @@ interface AudioVisualizerProps {
   active: boolean;
 }
 
-export function AudioVisualizer({
+export const AudioVisualizer = memo(function AudioVisualizer({
   config,
   adaptivePalette,
   frame,
@@ -58,4 +58,4 @@ export function AudioVisualizer({
       </Suspense>
     </div>
   );
-}
+});

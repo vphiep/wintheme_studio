@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::models::liquid_glass::{
     AudioSpectrumFrame, DynamicIslandState, IslandHudEvent, LiquidGlassWorkspace, SystemTelemetry,
@@ -67,9 +67,46 @@ fn quantized_spectrum(frame: &AudioSpectrumFrame) -> AudioSpectrumFrame {
     }
 }
 
+/// Returns true when at least one non-dormant, visible window can render audio-reactive visuals.
+pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
+    if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible() {
+        return true;
+    }
+    if !crate::platform::webview_power::is_main_dormant() {
+        if let Some(main) = app.get_webview_window("main") {
+            if main.is_visible().unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    if let Some(fs) = app.get_webview_window("media-fullscreen") {
+        if fs.is_visible().unwrap_or(false) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn emit_audio_spectrum(app: &AppHandle, frame: &AudioSpectrumFrame) {
-    if let Err(err) = app.emit(EVENT_AUDIO_SPECTRUM, quantized_spectrum(frame)) {
-        tracing::warn!("Failed to emit {}: {}", EVENT_AUDIO_SPECTRUM, err);
+    let payload = quantized_spectrum(frame);
+    if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible() {
+        let _ = app.emit_to(
+            crate::windows::island_window::DYNAMIC_ISLAND_LABEL,
+            EVENT_AUDIO_SPECTRUM,
+            &payload,
+        );
+    }
+    if !crate::platform::webview_power::is_main_dormant() {
+        if let Some(main) = app.get_webview_window("main") {
+            if main.is_visible().unwrap_or(false) {
+                let _ = app.emit_to("main", EVENT_AUDIO_SPECTRUM, &payload);
+            }
+        }
+    }
+    if let Some(fs) = app.get_webview_window("media-fullscreen") {
+        if fs.is_visible().unwrap_or(false) {
+            let _ = app.emit_to("media-fullscreen", EVENT_AUDIO_SPECTRUM, &payload);
+        }
     }
 }
 

@@ -19,6 +19,13 @@ import {
   type PaletteColorSlots,
 } from './visualizer-materials';
 import { QUALITY_PROFILES } from './visualizer-presets';
+import {
+  computeBackingBucket,
+  createVisualizerMetrics,
+  expSmoothAlpha,
+  shouldApplyViewportResize,
+  type VisualizerLifecycleMetrics,
+} from './visualizerResize';
 
 function toColorSlots(p: AdaptiveVisualizerPalette): PaletteColorSlots {
   return {
@@ -52,6 +59,11 @@ export class AudioVisualizerEngine {
   private pixelBudget = 0;
   private cssWidth = 0;
   private cssHeight = 0;
+  /** Physical device-pixel size currently allocated on `canvas.width` / `canvas.height`. */
+  private backingWidthPx = 0;
+  private backingHeightPx = 0;
+  private viewportHeightPx = 0;
+  private metrics: VisualizerLifecycleMetrics;
 
   // Smooth palette interpolation without rebuilding materials or scene
   private paletteSpec: AdaptiveVisualizerPalette;
@@ -102,6 +114,8 @@ export class AudioVisualizerEngine {
 
     const profile = QUALITY_PROFILES[initialConfig.quality];
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
+    this.metrics = createVisualizerMetrics(initialConfig.mode);
+    this.metrics.pixelRatio = this.pixelRatio;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -112,7 +126,10 @@ export class AudioVisualizerEngine {
       premultipliedAlpha: false,
     });
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(this.pixelRatio);
+    // Keep Three.js internal pixelRatio fixed at 1 and manage physical backing buckets & viewports
+    // explicitly: Three.js setPixelRatio/setSize unconditionally re-assign canvas.width/height,
+    // which wipes the WebGL drawing buffer to transparent on every ResizeObserver callback.
+    this.renderer.setPixelRatio(1);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(40, 2.2, 0.1, 30);
@@ -139,51 +156,123 @@ export class AudioVisualizerEngine {
   }
 
   public setPixelBudget(pixels: number) {
-    this.pixelBudget = Math.max(0, pixels);
-    this.applyPixelRatio();
+    const next = Math.max(0, pixels);
+    if (Math.abs(next - this.pixelBudget) < 1) return;
+    this.pixelBudget = next;
+    if (this.cssWidth > 0 && this.cssHeight > 0) {
+      this.applyLayout(this.cssWidth, this.cssHeight, true);
+    }
   }
 
-  private applyPixelRatio() {
+  private computeTargetPixelRatio(cssWidth: number, cssHeight: number): number {
     const profile = QUALITY_PROFILES[this.config.quality];
     let ratio = Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio);
-    const area = this.cssWidth * this.cssHeight;
+    const area = cssWidth * cssHeight;
     if (this.pixelBudget > 0 && area > 0) {
       ratio = Math.min(ratio, Math.sqrt(this.pixelBudget / area));
     }
-    ratio = Math.max(0.5, ratio);
-    if (Math.abs(ratio - this.pixelRatio) < 1e-3 && this.renderer.getPixelRatio() === ratio) return;
-    this.pixelRatio = ratio;
-    this.renderer.setPixelRatio(ratio);
-    if (this.cssWidth > 0 && this.cssHeight > 0) {
-      this.renderer.setSize(this.cssWidth, this.cssHeight, false);
-    }
-    this.syncViewUniforms();
+    return Math.max(0.5, ratio);
   }
 
   private syncViewUniforms() {
     if (this.particleMat) {
       this.particleMat.uniforms.uPixelRatio.value = this.pixelRatio;
-      this.particleMat.uniforms.uViewHeight.value = Math.max(1, this.cssHeight * this.pixelRatio);
+      this.particleMat.uniforms.uViewHeight.value = Math.max(1, this.viewportHeightPx);
     }
   }
 
-  public resize(width: number, height: number) {
-    if (width <= 0 || height <= 0) return;
+  private applyLayout(width: number, height: number, force = false) {
+    if (this.disposed) return;
+    const nextPr = this.computeTargetPixelRatio(width, height);
+    const initialized = this.backingWidthPx > 0 && this.backingHeightPx > 0;
+    if (
+      !force &&
+      !shouldApplyViewportResize(
+        this.cssWidth,
+        this.cssHeight,
+        width,
+        height,
+        this.pixelRatio,
+        nextPr,
+        initialized
+      )
+    ) {
+      return;
+    }
+
+    const prChanged = Math.abs(nextPr - this.pixelRatio) >= 1e-3;
     this.cssWidth = width;
     this.cssHeight = height;
-    this.applyPixelRatio();
-    this.renderer.setSize(width, height, false);
-    this.syncViewUniforms();
-    this.camera.aspect = width / height;
+    this.pixelRatio = nextPr;
+
+    const plan = computeBackingBucket(
+      width,
+      height,
+      nextPr,
+      this.backingWidthPx,
+      this.backingHeightPx
+    );
+
+    if (plan.reallocate) {
+      this.renderer.setSize(plan.capWidthPx, plan.capHeightPx, false);
+      this.backingWidthPx = plan.capWidthPx;
+      this.backingHeightPx = plan.capHeightPx;
+      this.metrics.backingResizes += 1;
+    }
+
+    if (plan.reallocate || prChanged || !this.canvas.style.width) {
+      this.canvas.style.width = `${(plan.capWidthPx / nextPr).toFixed(2)}px`;
+      this.canvas.style.height = `${(plan.capHeightPx / nextPr).toFixed(2)}px`;
+    }
+
+    this.viewportHeightPx = plan.viewportHeightPx;
+    this.renderer.setViewport(0, 0, plan.viewportWidthPx, plan.viewportHeightPx);
+    this.renderer.setScissor(0, 0, plan.viewportWidthPx, plan.viewportHeightPx);
+    this.renderer.setScissorTest(true);
+
+    const aspect = width / height;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    if (this.auroraMat) this.auroraMat.uniforms.uAspect.value = width / height;
-    if (this.duoMat) this.duoMat.uniforms.uAspect.value = width / height;
-    if (this.silkWaveMat) this.silkWaveMat.uniforms.uAspect.value = width / height;
+    if (this.auroraMat) this.auroraMat.uniforms.uAspect.value = aspect;
+    if (this.duoMat) this.duoMat.uniforms.uAspect.value = aspect;
+    if (this.silkWaveMat) this.silkWaveMat.uniforms.uAspect.value = aspect;
+    this.syncViewUniforms();
+
+    this.metrics.viewportUpdates += 1;
+    this.metrics.cssWidth = width;
+    this.metrics.cssHeight = height;
+    this.metrics.backingWidthPx = this.backingWidthPx;
+    this.metrics.backingHeightPx = this.backingHeightPx;
+    this.metrics.pixelRatio = this.pixelRatio;
+
+    // Synchronously re-render the current scene state into the updated viewport inside the
+    // same Chromium frame (ResizeObserver runs right before Paint): eliminates blank-canvas
+    // flashes and keeps visualizer coordinates 1:1 locked to the Island spring at all refresh rates.
+    this.renderCurrentFrame(true);
+  }
+
+  public resize(width: number, height: number) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    this.applyLayout(width, height, false);
   }
 
   public setAudioFrame(frame: AudioSpectrumFrame | undefined, isPlaying: boolean) {
     this.latestFrame = frame;
+    this.setPlaying(isPlaying);
+  }
+
+  public setPlaying(isPlaying: boolean) {
     this.isPlaying = isPlaying;
+    if (this.metrics.framesRendered === 0) {
+      this.duoPause = isPlaying ? 0 : 1;
+      if (this.duoMat) {
+        this.duoMat.uniforms.uPause.value = this.duoPause;
+      }
+    }
+  }
+
+  public getMetrics(): VisualizerLifecycleMetrics {
+    return { ...this.metrics };
   }
 
   public setAdaptivePalette(next: AdaptiveVisualizerPalette) {
@@ -226,14 +315,21 @@ export class AudioVisualizerEngine {
       next.mode !== this.config.mode ||
       next.quality !== this.config.quality ||
       Math.abs(next.particle_density - this.config.particle_density) > 0.05;
+    const qualityChanged = next.quality !== this.config.quality;
 
     this.config = next;
-    this.applyPixelRatio();
+    this.metrics.mode = next.mode;
 
     if (needsRebuild) {
       this.rebuildModeGeometry();
     } else {
       this.syncScalarUniforms();
+    }
+
+    if (qualityChanged && this.cssWidth > 0 && this.cssHeight > 0) {
+      this.applyLayout(this.cssWidth, this.cssHeight, true);
+    } else if (needsRebuild) {
+      this.renderCurrentFrame(false);
     }
   }
 
@@ -460,13 +556,40 @@ export class AudioVisualizerEngine {
     this.pushPaletteUniforms();
   }
 
+  private renderCurrentFrame(fromResize: boolean) {
+    if (
+      this.disposed ||
+      this.paused ||
+      this.backingWidthPx <= 0 ||
+      this.backingHeightPx <= 0 ||
+      this.cssWidth <= 0 ||
+      this.cssHeight <= 0 ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      return;
+    }
+    const r0 = performance.now();
+    this.renderer.render(this.scene, this.camera);
+    this.metrics.lastRenderDurationMs = performance.now() - r0;
+    this.metrics.framesRendered += 1;
+    if (fromResize) {
+      this.metrics.resizeRenders += 1;
+    }
+  }
+
   public startLoop() {
-    if (this.rafId !== null || this.paused) return;
+    if (this.disposed || this.rafId !== null || this.paused) return;
     this.lastRenderTime = performance.now();
+    this.metrics.rafLoopsActive = 1;
 
     const tick = (now: number) => {
+      if (this.disposed || this.paused) {
+        this.rafId = null;
+        this.metrics.rafLoopsActive = 0;
+        return;
+      }
       this.rafId = requestAnimationFrame(tick);
-      if (this.paused || document.hidden) return;
+      if (document.hidden) return;
 
       const targetFps = Math.max(15, Math.min(120, this.config.fps_limit));
       const idle = !this.isPlaying && this.audioData.rms < 0.008;
@@ -474,10 +597,18 @@ export class AudioVisualizerEngine {
       const dtMs = now - this.lastRenderTime;
       if (dtMs < minInterval * 0.9) return;
 
+      const rafStart = performance.now();
       this.lastRenderTime = now;
-      const dt = Math.min(0.05, dtMs / 1000);
+      this.metrics.lastFrameIntervalMs = dtMs;
+      this.metrics.avgFrameIntervalMs =
+        this.metrics.avgFrameIntervalMs === 0
+          ? dtMs
+          : this.metrics.avgFrameIntervalMs * 0.85 + dtMs * 0.15;
+
+      const dt = Math.min(0.05, Math.max(0.001, dtMs / 1000));
       this.elapsedTime += dt;
 
+      const a0 = performance.now();
       stepAudioReactiveState(
         this.audioData,
         this.latestFrame,
@@ -485,10 +616,12 @@ export class AudioVisualizerEngine {
         this.config,
         dt
       );
+      this.metrics.lastAudioStepMs = performance.now() - a0;
 
       this.stepPaletteTransition(dt);
       this.pushAudioUniforms(dt);
-      this.renderer.render(this.scene, this.camera);
+      this.renderCurrentFrame(false);
+      this.metrics.lastRafDurationMs = performance.now() - rafStart;
     };
 
     this.rafId = requestAnimationFrame(tick);
@@ -497,7 +630,7 @@ export class AudioVisualizerEngine {
   private pushAudioUniforms(dt: number) {
     const a = this.audioData;
     const playingTarget = this.isPlaying ? 0 : 1;
-    this.duoPause += (playingTarget - this.duoPause) * Math.min(1, dt * 7);
+    this.duoPause += (playingTarget - this.duoPause) * expSmoothAlpha(7, dt);
 
     for (const mat of this.activeMaterials) {
       const u = mat.uniforms;
@@ -536,6 +669,7 @@ export class AudioVisualizerEngine {
 
     if (this.spectrumGroup && this.spectrumBars.length > 0) {
       const c = this.currentColors;
+      const barAlpha = expSmoothAlpha(18, dt);
       for (let i = 0; i < this.spectrumBars.length; i++) {
         const bar = this.spectrumBars[i];
         const energy = a.frequencySpectrum[i] ?? 0;
@@ -543,7 +677,7 @@ export class AudioVisualizerEngine {
           0.1,
           0.1 + (energy * 1.5 + a.beat * (i < 7 ? 0.35 : 0.1)) * (0.5 + this.config.distortion)
         );
-        bar.scale.y += (targetHeight - bar.scale.y) * Math.min(1, dt * 18);
+        bar.scale.y += (targetHeight - bar.scale.y) * barAlpha;
         bar.position.y = -0.55 + bar.scale.y * 0.5;
         const t = i / Math.max(1, this.spectrumBars.length - 1);
         if (t < 0.5) {
@@ -584,6 +718,7 @@ export class AudioVisualizerEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.metrics.rafLoopsActive = 0;
   }
 
   public dispose() {

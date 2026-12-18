@@ -80,9 +80,10 @@ mod imp {
         GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PeekMessageW,
         PostThreadMessageW, CHILDID_SELF, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
-        GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG,
-        OBJID_WINDOW, PM_NOREMOVE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT,
-        WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        EVENT_SYSTEM_MOVESIZESTART, GWL_EXSTYLE, GWL_STYLE, GW_HWNDNEXT,
+        LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, MSG, OBJID_WINDOW, PM_NOREMOVE,
+        WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_QUIT, WS_CAPTION, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     };
 
     use super::{ForegroundSnapshot, WindowSignal};
@@ -94,6 +95,22 @@ mod imp {
     /// Set by `stop_hook`. Checked by the hook thread after it publishes its id, so a stop that
     /// races the thread start (id not yet visible) still ends the thread.
     static STOPPING: AtomicBool = AtomicBool::new(false);
+    /// True while an external window is inside its modal move/resize drag loop (`MOVESIZESTART`..`MOVESIZEEND`).
+    /// Used to suppress 200-1000Hz `EVENT_OBJECT_LOCATIONCHANGE` floods and mid-drag UIA COM probes
+    /// that would otherwise stall the dragged window's message loop.
+    static FOREGROUND_IN_MOVESIZE: AtomicBool = AtomicBool::new(false);
+
+    pub fn is_foreground_moving_or_resizing() -> bool {
+        if !FOREGROUND_IN_MOVESIZE.load(Ordering::Relaxed) {
+            return false;
+        }
+        // Self-heal if a crashed or elevated window missed `EVENT_SYSTEM_MOVESIZEEND`.
+        if !crate::platform::win32::Win32Platform::is_left_mouse_button_down() {
+            FOREGROUND_IN_MOVESIZE.store(false, Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
 
     fn rect(r: RECT) -> Rect {
         Rect::new(r.left, r.top, r.right, r.bottom)
@@ -334,10 +351,28 @@ mod imp {
         _time: u32,
     ) {
         let signal = match event {
-            EVENT_SYSTEM_FOREGROUND => WindowSignal::Foreground,
-            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => WindowSignal::Minimize,
-            EVENT_SYSTEM_MOVESIZEEND => WindowSignal::MoveSizeEnd,
+            EVENT_SYSTEM_FOREGROUND => {
+                FOREGROUND_IN_MOVESIZE.store(false, Ordering::SeqCst);
+                WindowSignal::Foreground
+            }
+            EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND => {
+                FOREGROUND_IN_MOVESIZE.store(false, Ordering::SeqCst);
+                WindowSignal::Minimize
+            }
+            EVENT_SYSTEM_MOVESIZESTART => {
+                FOREGROUND_IN_MOVESIZE.store(true, Ordering::SeqCst);
+                return;
+            }
+            EVENT_SYSTEM_MOVESIZEEND => {
+                FOREGROUND_IN_MOVESIZE.store(false, Ordering::SeqCst);
+                WindowSignal::MoveSizeEnd
+            }
             EVENT_OBJECT_LOCATIONCHANGE => {
+                // Suppress high-rate per-pixel drag callbacks while the user is actively moving
+                // a window; `EVENT_SYSTEM_MOVESIZEEND` fires immediately upon drop.
+                if FOREGROUND_IN_MOVESIZE.load(Ordering::Relaxed) {
+                    return;
+                }
                 // Very chatty (carets, cursors, child controls): only the foreground window itself.
                 if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
                     return;
@@ -381,7 +416,7 @@ mod imp {
             // moves (island glide) do not.
             let hooks = [
                 SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_win_event), 0, 0, flags),
-                SetWinEventHook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND, None, Some(on_win_event), 0, 0, flags | WINEVENT_SKIPOWNPROCESS),
+                SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND, None, Some(on_win_event), 0, 0, flags | WINEVENT_SKIPOWNPROCESS),
                 SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(on_win_event), 0, 0, flags | WINEVENT_SKIPOWNPROCESS),
                 SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_win_event), 0, 0, flags | WINEVENT_SKIPOWNPROCESS),
             ];
@@ -417,8 +452,14 @@ mod imp {
 
 #[cfg(target_os = "windows")]
 pub use imp::{
-    capture_foreground, capture_top_on_monitor, cursor_pos, start_hook, stop_hook, window_rect,
+    capture_foreground, capture_top_on_monitor, cursor_pos, is_foreground_moving_or_resizing,
+    start_hook, stop_hook, window_rect,
 };
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_foreground_moving_or_resizing() -> bool {
+    false
+}
 
 #[cfg(not(target_os = "windows"))]
 pub fn capture_foreground() -> Option<ForegroundSnapshot> {

@@ -689,6 +689,14 @@ fn capture_wasapi_session(
                     ring.drain(..drop_n);
                 }
 
+                if !crate::events::has_active_audio_consumers(app) {
+                    if smoothed.amplitude > 0.005 {
+                        *smoothed = AudioSpectrumFrame::default();
+                    }
+                    std::thread::sleep(Duration::from_millis(120));
+                    continue;
+                }
+
                 if ring.len() == FFT_SIZE && pushed_any {
                     let p = params_lock.lock().map(|g| *g).unwrap_or_default();
                     let raw = analyze_pcm_with_state(&ring, sample_rate, &p, &mut detector);

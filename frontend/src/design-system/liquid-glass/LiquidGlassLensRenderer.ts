@@ -140,8 +140,8 @@ void main() {
   float sqSlope = (u * u * u) / pow(max(1.0 - 0.55 * u * u * u * u, 0.2), 0.75);
   float prof = clamp(sqSlope / 1.81986, 0.0, 1.0);
   vec2 bend = -n * uPull * prof * rv;
-  float sigma = uBlur * mix(1.0, 0.28, prof) * mix(0.35, 1.0, rv);
-  float dispEdge = uDisp * pow(prof, 0.85);
+  float sigma = uBlur * mix(1.0, 0.28, prof) * rv;
+  float dispEdge = uDisp * pow(prof, 0.85) * rv;
 
   // --- Transmission (linear light).
   float tpc = texPerCss();
@@ -161,25 +161,27 @@ void main() {
   float envL = max(luma(env), 1e-3);
   vec3 envHue = clamp(env / envL, 0.55, 1.55);
   lin = mix(lin, lin * envHue, uEnvTint * rv);
-  // Saturation lift eases off over a backdrop that is already colourful.
+  // Saturation lift eases off over a backdrop that is already colourful; condenses cleanly with uReveal.
   vec3 envS = toSrgb(env);
   float envSat = (max(envS.r, max(envS.g, envS.b)) - min(envS.r, min(envS.g, envS.b))) /
                  max(max(envS.r, max(envS.g, envS.b)), 1e-3);
   float sat = mix(uSat, 1.0 + (uSat - 1.0) * 0.35, smoothstep(0.3, 0.75, envSat));
-  lin = max(mix(vec3(luma(lin)), lin, sat), 0.0) * uBright;
+  float effSat = mix(1.0, sat, rv);
+  float effBright = mix(1.0, uBright, rv);
+  lin = max(mix(vec3(luma(lin)), lin, effSat), 0.0) * effBright;
   // Non-uniform ambient illumination: concentrate subtle environmental color along the curved
   // bevel and lit rim so neutral glass retains a clear core while tinted glass keeps body depth.
   float litAmb = max(dot(n, uLight), 0.0);
   float bodyFloor = mix(0.35, 0.65, smoothstep(0.08, 0.18, uAmbient.a));
   float envSpatial = mix(bodyFloor, 1.0, pow(prof, 0.75) * 0.72 + litAmb * 0.28);
-  lin = mix(lin, toLin(uAmbient.rgb), uAmbient.a * envSpatial);
+  lin = mix(lin, toLin(uAmbient.rgb), uAmbient.a * envSpatial * rv);
   vec3 col = toSrgb(lin);
 
   // --- Adaptation: legibility veil only as strong as the backdrop here needs.
   float lm = toSrgb(vec3(luma(textureLod(uBack, uvOf(p), wideLod + 0.5).rgb))).r;
   float need = uVeilK.z > 0.0 ? smoothstep(0.3, 0.85, lm) : smoothstep(0.7, 0.15, lm);
   // Thinner over the bevel, so the rim keeps showing the bent scene (glass, not a painted slab).
-  col = mix(col, uVeil, clamp(uVeilK.x + need * uVeilK.y, 0.0, 1.0) * (1.0 - 0.55 * prof));
+  col = mix(col, uVeil, clamp(uVeilK.x + need * uVeilK.y, 0.0, 1.0) * (1.0 - 0.55 * prof) * rv);
 
   // --- Reflection. The light steers subtly toward a hovering cursor.
   vec2 pDir = uPointer - vec2(0.5);

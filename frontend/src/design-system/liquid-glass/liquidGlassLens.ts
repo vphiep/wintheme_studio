@@ -559,6 +559,104 @@ export function lensLabelShadow(isLightSurface: boolean): string {
   return isLightSurface ? '0 1px 1px rgba(255, 255, 255, 0.35)' : '0 1px 2px rgba(0, 0, 0, 0.38)';
 }
 
+/** Rate (s^-1) for exponential WebGL2 lens optical interpolation (~95% settled in ~215ms). */
+export const LENS_PARAMS_LERP_RATE = 14;
+
+/** Deep copy of a LensParams snapshot so callers can mutate an active buffer in place. */
+export function cloneLensParams(p: LensParams): LensParams {
+  return {
+    ...p,
+    veil: [p.veil[0], p.veil[1], p.veil[2]],
+    ambient: [p.ambient[0], p.ambient[1], p.ambient[2]],
+    light: [p.light[0], p.light[1]],
+  };
+}
+
+/**
+ * Advances `current` toward `target` using refresh-rate-independent exponential smoothing so
+ * hover, press, mode-resize, theme, and track-artwork transitions glide optically instead of
+ * snapping in a single WebGL2 frame. Pass `out = current` for zero-allocation rAF updates.
+ */
+export function stepLensParams(
+  current: LensParams,
+  target: LensParams,
+  dtSec: number,
+  out: LensParams = cloneLensParams(current)
+): { params: LensParams; settled: boolean } {
+  const dt = Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
+  const k = dt >= 1 ? 1 : 1 - Math.exp(-LENS_PARAMS_LERP_RATE * dt);
+
+  let maxDiff = 0;
+  const stepScalar = (a: number, b: number) => {
+    const next = a + (b - a) * k;
+    const rem = Math.abs(b - next);
+    if (rem > maxDiff) maxDiff = rem;
+    return rem < 1e-4 ? b : next;
+  };
+
+  out.family = target.family;
+  out.veilMode = target.veilMode;
+  out.blurPx = stepScalar(current.blurPx, target.blurPx);
+  out.bevelPx = stepScalar(current.bevelPx, target.bevelPx);
+  out.pullPx = stepScalar(current.pullPx, target.pullPx);
+  out.dispersion = stepScalar(current.dispersion, target.dispersion);
+  out.saturation = stepScalar(current.saturation, target.saturation);
+  out.brightness = stepScalar(current.brightness, target.brightness);
+  out.scatter = stepScalar(current.scatter, target.scatter);
+  out.envTint = stepScalar(current.envTint, target.envTint);
+  out.veil[0] = stepScalar(current.veil[0], target.veil[0]);
+  out.veil[1] = stepScalar(current.veil[1], target.veil[1]);
+  out.veil[2] = stepScalar(current.veil[2], target.veil[2]);
+  out.veilBase = stepScalar(current.veilBase, target.veilBase);
+  out.veilMax = stepScalar(current.veilMax, target.veilMax);
+  out.ambient[0] = stepScalar(current.ambient[0], target.ambient[0]);
+  out.ambient[1] = stepScalar(current.ambient[1], target.ambient[1]);
+  out.ambient[2] = stepScalar(current.ambient[2], target.ambient[2]);
+  out.ambientMix = stepScalar(current.ambientMix, target.ambientMix);
+  const lx = stepScalar(current.light[0], target.light[0]);
+  const ly = stepScalar(current.light[1], target.light[1]);
+  const lLen = Math.hypot(lx, ly) || 1;
+  out.light[0] = lx / lLen;
+  out.light[1] = ly / lLen;
+  out.shine = stepScalar(current.shine, target.shine);
+  out.rimIntensity = stepScalar(current.rimIntensity, target.rimIntensity);
+  out.specular = stepScalar(current.specular, target.specular);
+  out.innerShadow = stepScalar(current.innerShadow, target.innerShadow);
+  out.caustic = stepScalar(current.caustic, target.caustic);
+  out.grain = stepScalar(current.grain, target.grain);
+
+  const settled = maxDiff < 1e-4;
+  if (settled) {
+    out.blurPx = target.blurPx;
+    out.bevelPx = target.bevelPx;
+    out.pullPx = target.pullPx;
+    out.dispersion = target.dispersion;
+    out.saturation = target.saturation;
+    out.brightness = target.brightness;
+    out.scatter = target.scatter;
+    out.envTint = target.envTint;
+    out.veil[0] = target.veil[0];
+    out.veil[1] = target.veil[1];
+    out.veil[2] = target.veil[2];
+    out.veilBase = target.veilBase;
+    out.veilMax = target.veilMax;
+    out.ambient[0] = target.ambient[0];
+    out.ambient[1] = target.ambient[1];
+    out.ambient[2] = target.ambient[2];
+    out.ambientMix = target.ambientMix;
+    out.light[0] = target.light[0];
+    out.light[1] = target.light[1];
+    out.shine = target.shine;
+    out.rimIntensity = target.rimIntensity;
+    out.specular = target.specular;
+    out.innerShadow = target.innerShadow;
+    out.caustic = target.caustic;
+    out.grain = target.grain;
+  }
+
+  return { params: out, settled };
+}
+
 /**
  * Resolves full semantic foreground tokens + contrast telemetry for a WebGL2 lens surface.
  * Shared by Glass Test Lab and overlay lens containers.
@@ -581,14 +679,16 @@ export function resolveLensForeground(opts: {
       : opts.isLightSurface
       ? '#F4F7FC'
       : '#121826';
+  // Match actual WebGL2 optical transmission (veilBase <= 0.11 + diffuse scatter, no opaque slab)
+  // so Frosted glass over bright apps flips accurately to dark-content instead of locking white ink.
   const surfaceAlpha =
     opts.family === 'clear'
-      ? 0.08
+      ? 0.06
       : opts.family === 'frosted'
-      ? 0.52
+      ? 0.14
       : opts.family === 'tinted'
-      ? Math.max(0.12, Math.min(0.28, opts.tintMix ?? 0.2))
-      : 0.24;
+      ? Math.max(0.1, Math.min(0.24, opts.tintMix ?? 0.16))
+      : 0.12;
   return resolveGlassAppearance({
     material: opts.family,
     explicitSurfaceMode: opts.isLightSurface ? 'light' : 'dark',

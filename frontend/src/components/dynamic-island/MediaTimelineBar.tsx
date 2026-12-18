@@ -71,6 +71,14 @@ export function MediaTimelineBar({
     media.duration_precise_seconds ?? media.duration_seconds ?? 0
   );
   const isLive = media.has_session && (media.timeline_available === false || duration <= 0);
+  const initialPos = Math.max(0, media.position_seconds ?? media.progress_seconds ?? 0);
+  const initialRatio =
+    !isLive && duration > 0 ? Math.max(0, Math.min(1, initialPos / duration)) : 0;
+  const initialHideRightPct = ((1 - initialRatio) * 100).toFixed(2);
+  const initialElapsedText =
+    media.has_session && media.timeline_available === false
+      ? '--:--'
+      : I18nEngine.formatMediaTime(initialPos);
 
   // Subscribe to the single window-wide centralized timeline ticker (no per-component timer).
   useEffect(() => {
@@ -194,7 +202,7 @@ export function MediaTimelineBar({
             ref={waveFillRef}
             aria-hidden
             className="pointer-events-none absolute inset-0 flex items-center"
-            style={{ clipPath: 'inset(0 100% 0 0)' }}
+            style={{ clipPath: `inset(0 ${initialHideRightPct}% 0 0)` }}
           >
             <svg
               viewBox="0 0 320 14"
@@ -218,20 +226,20 @@ export function MediaTimelineBar({
               ref={thumbRef}
               aria-hidden
               className="pointer-events-none absolute top-1/2 h-3.5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-primary shadow will-change-[left]"
-              style={{ left: '0%' }}
+              style={{ left: `${(initialRatio * 100).toFixed(2)}%` }}
             />
           )}
         </div>
       ) : (
         <div
-          className={`relative ${trackHeightClass} w-full rounded-full bg-glass-track transition-[height] group-hover:h-2`}
+          className={`relative ${trackHeightClass} w-full rounded-full bg-glass-track`}
         >
           {fillGradient ? (
             <div
               ref={waveFillRef}
               className="h-full w-full rounded-full"
               style={{
-                clipPath: 'inset(0 100% 0 0)',
+                clipPath: `inset(0 ${initialHideRightPct}% 0 0)`,
                 background: fillGradient,
                 boxShadow: glowActive ? `0 0 8px ${accentColor}` : undefined,
               }}
@@ -241,7 +249,7 @@ export function MediaTimelineBar({
               ref={fillRef}
               className="h-full w-full origin-left rounded-full will-change-transform"
               style={{
-                transform: 'scaleX(0)',
+                transform: `scaleX(${initialRatio})`,
                 backgroundColor: seeking ? accentColor : 'currentColor',
                 opacity: 0.94,
                 boxShadow: glowActive ? `0 0 8px ${accentColor}` : undefined,
@@ -253,7 +261,7 @@ export function MediaTimelineBar({
               ref={thumbRef}
               aria-hidden
               className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-primary shadow-sm will-change-[left]"
-              style={{ left: '0%' }}
+              style={{ left: `${(initialRatio * 100).toFixed(2)}%` }}
             />
           )}
         </div>
@@ -264,14 +272,14 @@ export function MediaTimelineBar({
   const rightTimestampText = isLive
     ? t('media:liveStream')
     : rightFormat === 'remaining' && duration > 0
-    ? `-${I18nEngine.formatMediaTime(duration)}`
+    ? `-${I18nEngine.formatMediaTime(Math.max(0, duration - initialPos))}`
     : I18nEngine.formatMediaTime(duration);
 
   if (layout === 'inline') {
     return (
       <div className="relative z-10 flex items-center gap-2 font-tabular">
         <span ref={elapsedRef} style={TYPOGRAPHY_TOKENS.caption} className="shrink-0 opacity-75">
-          0:00
+          {initialElapsedText}
         </span>
         <div className="min-w-0 flex-1">{sliderElement}</div>
         {showRemaining && (
@@ -292,7 +300,7 @@ export function MediaTimelineBar({
         className="flex items-center justify-between gap-2 font-tabular"
       >
         <span ref={elapsedRef} className="opacity-75">
-          0:00
+          {initialElapsedText}
         </span>
         {footerCenterSlot && <div className="min-w-0 flex-1 px-2">{footerCenterSlot}</div>}
         {showRemaining && (

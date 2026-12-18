@@ -2,6 +2,7 @@ pub mod commands;
 pub mod errors;
 pub mod events;
 pub mod models;
+pub mod native_diagnostics;
 pub mod platform;
 pub mod security;
 pub mod services;
@@ -334,6 +335,7 @@ pub fn run() {
             commands::island::finish_island_exit,
             commands::island::finish_fullscreen_hide,
             commands::island::capture_island_backdrop,
+            commands::island::get_island_backdrop_metrics,
             commands::island::release_island_backdrop,
             commands::island::capture_lab_backdrop,
             commands::island::release_lab_backdrop,
@@ -457,6 +459,7 @@ pub fn run() {
                 st.notifications.shutdown();
                 st.screen_time.shutdown();
             }
+            crate::platform::backdrop_capture::shutdown();
             crate::windows::hotkey_manager::GlobalHotkeyManager::shutdown();
             crate::services::smart_island::shutdown();
             SystemTrayManager::shutdown();

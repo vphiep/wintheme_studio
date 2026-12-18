@@ -168,9 +168,11 @@ export function stepAudioReactiveState(
   );
   target.energy = envStep(target.energy, goalEnergy);
 
-  // Instantaneous transient detection + Rust flux fusion
+  // Instantaneous transient detection + Rust flux fusion (refresh-rate independent:
+  // k = 13.39/s matches the original 0.2 per-frame EMA at 60 Hz across 24–240 Hz).
   const energyDelta = Math.max(0, goalEnergy - target._prevEnergy);
-  target._prevEnergy = target._prevEnergy * 0.8 + goalEnergy * 0.2;
+  const prevEnergyAlpha = 1 - Math.exp(-13.39 * safeDt);
+  target._prevEnergy += (goalEnergy - target._prevEnergy) * prevEnergyAlpha;
   const incomingTransient = aboveFloor ? clamp01(incoming!.transient ?? 0) : 0;
   const goalTransient = aboveFloor
     ? clamp01(Math.max(incomingTransient, energyDelta * 4.2))
@@ -199,7 +201,9 @@ export function stepAudioReactiveState(
       target._cooldownSec = 0.11;
     }
   }
-  target._bassAvg = target._bassAvg * 0.88 + lowInstant * 0.12;
+  // k = 7.67/s matches the original 0.12 per-frame EMA at 60 Hz across all refresh rates.
+  const bassAvgAlpha = 1 - Math.exp(-7.67 * safeDt);
+  target._bassAvg += (lowInstant - target._bassAvg) * bassAvgAlpha;
   target.beat =
     detectedBeat > target.beat
       ? detectedBeat

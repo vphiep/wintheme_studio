@@ -348,6 +348,9 @@
     "playAll": "Play All",
     "reset": "Reset to defaults",
     "presets": {
+      "materialize": "Materialize Glass",
+      "magnetic_snap": "Magnetic Snap",
+      "liquid_bloom": "Liquid Bloom",
       "gravity_pull": "Gravity Pull",
       "tumble_drop": "Tumble Drop",
       "loading_dots": "Loading Dots",

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   GLASS_FAMILY_OPTICS,
   backdropSampleFromFrame,
+  cloneLensParams,
   lensVeilAmount,
   glassFamilyFor,
   lensShapeDistance,
@@ -10,6 +11,7 @@ import {
   resolveLensForeground,
   resolveLensParams,
   roundBoxDistance,
+  stepLensParams,
 } from './liquidGlassLens.ts';
 import { materialConfigFromSettings } from './LiquidGlassOptics.ts';
 
@@ -215,4 +217,54 @@ test('resolveLensForeground preserves hysteresis while flipping cleanly across d
   });
   assert.equal(onBrowser.appearanceInfo.foregroundScheme, 'dark-content');
   assert.ok(onBrowser.appearanceInfo.primaryContrast >= 4.5);
+});
+
+test('resolveLensForeground flips Frosted WebGL2 glass to dark-content over bright white apps', () => {
+  const onDark = resolveLensForeground({
+    family: 'frosted',
+    isLightSurface: false,
+    veilAlpha: 0.08,
+    backgroundLuminance: 0.14,
+    backgroundColor: '#182030',
+  });
+  assert.equal(onDark.appearanceInfo.foregroundScheme, 'light-content');
+  assert.ok(onDark.appearanceInfo.primaryContrast >= 4.5);
+
+  const onWhiteApp = resolveLensForeground({
+    family: 'frosted',
+    isLightSurface: false,
+    veilAlpha: 0.08,
+    backgroundLuminance: 0.96,
+    backgroundColor: '#F8FAFC',
+    previousScheme: 'light-content',
+  });
+  assert.equal(
+    onWhiteApp.appearanceInfo.foregroundScheme,
+    'dark-content',
+    'Frosted WebGL2 glass has no 52% dark coat and must switch to dark ink over bright apps'
+  );
+  assert.ok(onWhiteApp.appearanceInfo.primaryContrast >= 4.5);
+});
+
+test('stepLensParams interpolates smoothly across 120Hz frames and settles identically in-place', () => {
+  const idle = resolveLensParams(cfg, { isLightSurface: false, hovered: false }, 42);
+  const hovered = resolveLensParams(cfg, { isLightSurface: false, hovered: true, ambientHex: '#FF4080' }, 186);
+
+  const buf = cloneLensParams(idle);
+  const first = stepLensParams(buf, hovered, 1 / 120, buf);
+  assert.equal(first.params, buf, 'must reuse target buffer for zero per-frame allocations');
+  assert.equal(first.settled, false);
+  assert.ok(buf.brightness > idle.brightness && buf.brightness < hovered.brightness);
+  assert.ok(buf.bevelPx > idle.bevelPx && buf.bevelPx < hovered.bevelPx);
+  assert.ok(Math.abs(Math.hypot(buf.light[0], buf.light[1]) - 1) < 1e-6);
+
+  let settled = false;
+  for (let i = 0; i < 90; i++) {
+    settled = stepLensParams(buf, hovered, 1 / 120, buf).settled;
+    if (settled) break;
+  }
+  assert.equal(settled, true, 'optical interpolation must settle within 750ms');
+  assert.equal(buf.brightness, hovered.brightness);
+  assert.equal(buf.bevelPx, hovered.bevelPx);
+  assert.deepEqual(buf.ambient, hovered.ambient);
 });

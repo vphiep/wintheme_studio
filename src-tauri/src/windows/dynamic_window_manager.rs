@@ -34,7 +34,7 @@ const OVERLAY_POPOVER_BOTTOM_MARGIN: f64 = 16.0;
 
 const HIT_TOLERANCE_DIP: f64 = 1.5;
 const PROXIMITY_HALO_PX: i32 = 64;
-const FULLSCREEN_HIDE_FALLBACK: Duration = Duration::from_millis(1600);
+const FULLSCREEN_HIDE_FALLBACK: Duration = Duration::from_millis(2400);
 const EXIT_FALLBACK: Duration = Duration::from_millis(4000);
 const PARK_TTL: Duration = Duration::from_secs(10 * 60);
 const GLIDE_DURATION: Duration = Duration::from_millis(320);
@@ -182,6 +182,7 @@ struct HitState {
     last_pass_through: bool,
     last_region_boxes: Vec<(i32, i32, i32, i32, i32)>,
     capture_locked_inside: bool,
+    external_drag_active: bool,
     mouse_was_down: bool,
 }
 
@@ -198,6 +199,7 @@ impl Default for HitState {
             last_pass_through: true,
             last_region_boxes: Vec::new(),
             capture_locked_inside: false,
+            external_drag_active: false,
             mouse_was_down: false,
         }
     }
@@ -209,6 +211,10 @@ static INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN_HIDE_GENERATION: AtomicU32 = AtomicU32::new(0);
 static FULLSCREEN_HIDE_PENDING: AtomicBool = AtomicBool::new(false);
+static ANIMATED_HIDDEN: AtomicBool = AtomicBool::new(false);
+static AWAITING_REVEAL: AtomicBool = AtomicBool::new(false);
+static REVEAL_FALLBACK_GENERATION: AtomicU32 = AtomicU32::new(0);
+static NATIVE_RECONCILE_GENERATION: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_MONITOR_OVERRIDE: AtomicIsize = AtomicIsize::new(-1);
 static LAYOUT_OVERRIDE_W: AtomicU32 = AtomicU32::new(0);
 static LAYOUT_OVERRIDE_H: AtomicU32 = AtomicU32::new(0);
@@ -381,6 +387,42 @@ pub fn compute_region_boxes_physical(
     boxes
 }
 
+/// Pure hit-test state machine tracking internal drags (volume/brightness/scrub sliders that
+/// began inside the Island) vs external desktop drags (e.g. dragging another application window
+/// behind the expanded Island).
+///
+/// While an external drag is active (`lbutton_down` went down OUTSIDE the Island), the overlay
+/// stays unconditionally `PassThrough` (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) so crossing over the
+/// Island never triggers `SetWindowLongPtrW` + `SWP_FRAMECHANGED` DWM recomposition churn or
+/// steals pointer interaction from the dragged window.
+pub fn resolve_hit_test_pass_through(
+    inside: bool,
+    lbutton_down: bool,
+    mouse_was_down: &mut bool,
+    capture_locked_inside: &mut bool,
+    external_drag_active: &mut bool,
+) -> bool {
+    if !lbutton_down {
+        *capture_locked_inside = false;
+        *external_drag_active = false;
+    } else if !*mouse_was_down {
+        if inside {
+            *capture_locked_inside = true;
+            *external_drag_active = false;
+        } else {
+            *capture_locked_inside = false;
+            *external_drag_active = true;
+        }
+    }
+    *mouse_was_down = lbutton_down;
+
+    if *external_drag_active && lbutton_down {
+        return true;
+    }
+    let interactive = inside || (lbutton_down && *capture_locked_inside);
+    !interactive
+}
+
 /// Pure function evaluating hit test against a set of interactive shapes in CSS DIP coordinates.
 pub fn hit_test_shapes_dip(
     lx: f64,
@@ -432,7 +474,23 @@ pub fn derive_window_state(
     IslandWindowState::Idle
 }
 
+/// Pure guard used by `open_or_update` and `ensure_visible_topmost`: while the frontend is
+/// synchronously priming an entrance pose (cold boot, unpark, fullscreen resume, temp restore),
+/// background state pushes must not prematurely call `ShowWindow` / `ensure_overlay_topmost`.
+fn should_defer_show_for_reveal(awaiting_reveal: bool, window_visible: bool) -> bool {
+    awaiting_reveal && !window_visible
+}
+
+/// Pure guard for non-animated `set_fullscreen_suppressed(false)`: if the window was hidden via
+/// `finish_fullscreen_hide` (which leaves frontend `presenceMv = 0`), resuming MUST replay the
+/// animated reveal handshake rather than exposing an invisible ghost HWND.
+fn needs_animated_fullscreen_resume(was_animated_hidden: bool) -> bool {
+    was_animated_hidden
+}
+
 /// Handles Win32 native display, DPI, and power resume notifications routed from `overlay_wnd_proc`.
+/// Always dispatches asynchronously via a coalescing worker so `WM_DPICHANGED` triggered inside
+/// `SetWindowPos` can never re-enter `GLIDE_LOCK` on the UI message thread.
 pub fn on_native_window_event(event: OverlayNativeEvent) {
     let label = match event {
         OverlayNativeEvent::DpiChanged { hwnd } => {
@@ -450,7 +508,21 @@ pub fn on_native_window_event(event: OverlayNativeEvent) {
     };
     let app = APP_HANDLE_SLOT.lock().ok().and_then(|g| g.clone());
     if let Some(app) = app {
-        DynamicWindowManager::reconcile_native_display_change(&app, label);
+        let gen = NATIVE_RECONCILE_GENERATION
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        std::thread::Builder::new()
+            .name("island-native-reconcile".into())
+            .spawn(move || {
+                // Yield briefly so tao finishes processing WM_DPICHANGED / WM_DISPLAYCHANGE
+                // and rapid multi-monitor bursts coalesce into a single native geometry sync.
+                std::thread::sleep(Duration::from_millis(16));
+                if NATIVE_RECONCILE_GENERATION.load(Ordering::SeqCst) != gen {
+                    return;
+                }
+                DynamicWindowManager::reconcile_native_display_change(&app, label);
+            })
+            .ok();
     }
 }
 
@@ -521,6 +593,7 @@ impl DynamicWindowManager {
             h.last_pass_through = true;
             h.last_decision = Some(decision);
             h.capture_locked_inside = false;
+            h.external_drag_active = false;
             h.mouse_was_down = false;
             !was
         });
@@ -624,10 +697,15 @@ impl DynamicWindowManager {
         if !near && (!lbutton_down || with_hit_state(|h| !h.capture_locked_inside)) {
             let changed = with_hit_state(|h| {
                 let was = h.last_pass_through;
+                let _ = resolve_hit_test_pass_through(
+                    false,
+                    lbutton_down,
+                    &mut h.mouse_was_down,
+                    &mut h.capture_locked_inside,
+                    &mut h.external_drag_active,
+                );
                 h.last_pass_through = true;
                 h.last_decision = Some(HitTestDecision::PassThrough);
-                h.capture_locked_inside = false;
-                h.mouse_was_down = lbutton_down;
                 !was
             });
             if changed {
@@ -668,18 +746,14 @@ impl DynamicWindowManager {
         let (pass_through, changed, decision) = with_hit_state(|h| {
             let inside =
                 hit_test_shapes_dip(lx, ly, &h.regions, fallback, HIT_TOLERANCE_DIP);
-            // Preserve active pointer drags (e.g. volume/brightness slider, media scrub) that
-            // started inside the Island even if the pointer drifts slightly past the border.
-            if !lbutton_down {
-                h.capture_locked_inside = false;
-            } else if !h.mouse_was_down && inside {
-                h.capture_locked_inside = true;
-            }
-            h.mouse_was_down = lbutton_down;
-
-            let interactive = inside || (lbutton_down && h.capture_locked_inside);
-            let next_pt = !interactive;
-            let decision = if interactive {
+            let next_pt = resolve_hit_test_pass_through(
+                inside,
+                lbutton_down,
+                &mut h.mouse_was_down,
+                &mut h.capture_locked_inside,
+                &mut h.external_drag_active,
+            );
+            let decision = if !next_pt {
                 HitTestDecision::Interactive
             } else {
                 HitTestDecision::PassThrough
@@ -706,6 +780,21 @@ impl DynamicWindowManager {
 
     pub fn is_open(app: &AppHandle) -> bool {
         app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some() && !PARKED.load(Ordering::SeqCst)
+    }
+
+    /// Cached physical `(x, y, width, height, scale)` of the overlay HWND for zero-Win32-call
+    /// reads on the live backdrop capture hot path.
+    pub fn cached_window_rect() -> Option<(i32, i32, i32, i32, f64)> {
+        LAST_WINDOW_RECT.lock().ok().and_then(|g| *g)
+    }
+
+    /// True while the Dynamic Island overlay exists and is actively shown on screen (not parked,
+    /// not fullscreen-suppressed, not temporarily hidden).
+    pub fn is_overlay_actively_visible() -> bool {
+        CURRENT_HWND.load(Ordering::Relaxed) != 0
+            && !PARKED.load(Ordering::Relaxed)
+            && !FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
+            && !TEMP_HIDDEN.load(Ordering::Relaxed)
     }
 
     pub fn effective_monitor_index(config: &DynamicIslandConfig) -> usize {
@@ -786,7 +875,11 @@ impl DynamicWindowManager {
 
     fn show_and_configure_overlay(app: &AppHandle) {
         Self::register_app(app);
+        AWAITING_REVEAL.store(false, Ordering::SeqCst);
+        ANIMATED_HIDDEN.store(false, Ordering::SeqCst);
+        REVEAL_FALLBACK_GENERATION.fetch_add(1, Ordering::SeqCst);
         Win32Platform::set_overlay_hidden_state(false);
+        crate::platform::backdrop_capture::set_overlay_visible(true);
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(window) = handle.get_webview_window(DYNAMIC_ISLAND_LABEL) {
@@ -813,8 +906,11 @@ impl DynamicWindowManager {
     }
 
     fn hide_overlay_window(window: &WebviewWindow) {
+        AWAITING_REVEAL.store(false, Ordering::SeqCst);
+        REVEAL_FALLBACK_GENERATION.fetch_add(1, Ordering::SeqCst);
         Self::force_pass_through(HitTestDecision::Hidden);
         Win32Platform::set_overlay_hidden_state(true);
+        crate::platform::backdrop_capture::set_overlay_visible(false);
         if let Ok(hwnd) = window.hwnd() {
             let _ = Win32Platform::apply_overlay_region_boxes(hwnd.0 as isize, &[]);
         }
@@ -828,6 +924,7 @@ impl DynamicWindowManager {
             || FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
             || TEMP_HIDDEN.load(Ordering::SeqCst)
             || EXIT_PENDING.load(Ordering::SeqCst)
+            || AWAITING_REVEAL.load(Ordering::SeqCst)
         {
             return;
         }
@@ -892,7 +989,19 @@ impl DynamicWindowManager {
         if suppressed {
             Self::hide_overlay_window(&existing);
         } else if !PARKED.load(Ordering::SeqCst) && !TEMP_HIDDEN.load(Ordering::SeqCst) {
-            Self::show_and_configure_overlay(app);
+            if needs_animated_fullscreen_resume(ANIMATED_HIDDEN.load(Ordering::SeqCst)) {
+                AWAITING_REVEAL.store(true, Ordering::SeqCst);
+                if app
+                    .emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_FULLSCREEN_SHOW_EVENT, ())
+                    .is_err()
+                {
+                    Self::show_and_configure_overlay(app);
+                } else {
+                    Self::spawn_reveal_fallback(app, Duration::from_millis(900));
+                }
+            } else {
+                Self::show_and_configure_overlay(app);
+            }
         }
         wake_hit_monitor();
         Ok(())
@@ -960,6 +1069,7 @@ impl DynamicWindowManager {
             return Ok(());
         }
         if app.get_webview_window(DYNAMIC_ISLAND_LABEL).is_some() {
+            AWAITING_REVEAL.store(true, Ordering::SeqCst);
             if app
                 .emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_FULLSCREEN_SHOW_EVENT, ())
                 .is_err()
@@ -985,6 +1095,7 @@ impl DynamicWindowManager {
                 // shrinking to Compact (264px) while the WebView keeps a wider active layout
                 // (e.g. Video Compact Pill) causes horizontal clipping when exiting fullscreen
                 // before React re-syncs bounds.
+                ANIMATED_HIDDEN.store(true, Ordering::SeqCst);
                 Self::hide_overlay_window(&window);
             }
         }
@@ -1082,7 +1193,7 @@ impl DynamicWindowManager {
         match mode {
             DynamicIslandMode::Compact => (264.0, 42.0, 21.0),
             DynamicIslandMode::SystemStatus => (368.0, 56.0, 28.0),
-            DynamicIslandMode::Notification => (404.0, 92.0, 30.0),
+            DynamicIslandMode::Notification => (444.0, 92.0, 30.0),
             DynamicIslandMode::Media => (444.0, 194.0, 32.0),
             DynamicIslandMode::Interactive => (424.0, 188.0, 32.0),
             DynamicIslandMode::Expanded => (476.0, 316.0, 32.0),
@@ -1288,6 +1399,7 @@ impl DynamicWindowManager {
             }
             if PARKED.swap(false, Ordering::SeqCst) {
                 PARK_GENERATION.fetch_add(1, Ordering::SeqCst);
+                AWAITING_REVEAL.store(true, Ordering::SeqCst);
                 Win32Platform::set_overlay_hidden_state(false);
                 webview_power::set_webview_dormant(&existing, false);
                 let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, ISLAND_UNPARK_EVENT, ());
@@ -1296,7 +1408,10 @@ impl DynamicWindowManager {
                 return Ok(());
             }
             if !suppressed && !TEMP_HIDDEN.load(Ordering::SeqCst) {
-                if existing.is_visible().unwrap_or(false) {
+                let is_visible = existing.is_visible().unwrap_or(false);
+                if should_defer_show_for_reveal(AWAITING_REVEAL.load(Ordering::SeqCst), is_visible) {
+                    // Frontend is priming its entrance pose and will call `reveal_island_window()`.
+                } else if is_visible {
                     Self::ensure_visible_topmost(app);
                 } else {
                     Self::show_and_configure_overlay(app);
@@ -1340,6 +1455,7 @@ impl DynamicWindowManager {
             });
         }
 
+        AWAITING_REVEAL.store(true, Ordering::SeqCst);
         Self::reposition_window_physical(&window, rect, "create")?;
         Self::spawn_reveal_fallback(app, Duration::from_millis(2500));
         wake_hit_monitor();
@@ -1347,18 +1463,27 @@ impl DynamicWindowManager {
     }
 
     fn spawn_reveal_fallback(app: &AppHandle, after: Duration) {
+        let gen = REVEAL_FALLBACK_GENERATION
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         let handle = app.clone();
         std::thread::Builder::new()
             .name("island-reveal-fallback".into())
             .spawn(move || {
                 std::thread::sleep(after);
-                Self::reveal(&handle);
+                if REVEAL_FALLBACK_GENERATION.load(Ordering::SeqCst) == gen
+                    && AWAITING_REVEAL.load(Ordering::SeqCst)
+                {
+                    Self::reveal(&handle);
+                }
             })
             .ok();
     }
 
     pub fn reveal(app: &AppHandle) {
         Self::register_app(app);
+        AWAITING_REVEAL.store(false, Ordering::SeqCst);
+        REVEAL_FALLBACK_GENERATION.fetch_add(1, Ordering::SeqCst);
         if PARKED.load(Ordering::SeqCst)
             || FULLSCREEN_SUPPRESSED.load(Ordering::SeqCst)
             || TEMP_HIDDEN.load(Ordering::SeqCst)
@@ -1456,6 +1581,7 @@ impl DynamicWindowManager {
             return Ok(());
         };
         PARKED.store(true, Ordering::SeqCst);
+        ANIMATED_HIDDEN.store(false, Ordering::SeqCst);
         Self::hide_overlay_window(&window);
         Self::shrink_window_to_minimal_idle(app);
         webview_power::set_webview_dormant(&window, true);
@@ -1479,6 +1605,7 @@ impl DynamicWindowManager {
     pub fn close_if_open(app: &AppHandle) -> AppResult<()> {
         Self::cancel_temporary();
         Self::force_pass_through(HitTestDecision::Hidden);
+        crate::platform::backdrop_capture::set_overlay_visible(false);
         Win32Platform::set_overlay_hidden_state(false);
         INPUT_ACTIVE.store(false, Ordering::SeqCst);
         EXIT_PENDING.store(false, Ordering::SeqCst);
@@ -1489,6 +1616,9 @@ impl DynamicWindowManager {
             FULLSCREEN_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
         }
         FULLSCREEN_SUPPRESSED.store(false, Ordering::SeqCst);
+        ANIMATED_HIDDEN.store(false, Ordering::SeqCst);
+        AWAITING_REVEAL.store(false, Ordering::SeqCst);
+        REVEAL_FALLBACK_GENERATION.fetch_add(1, Ordering::SeqCst);
         ACTIVE_MONITOR_OVERRIDE.store(-1, Ordering::Relaxed);
         LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
@@ -1582,13 +1712,26 @@ impl DynamicWindowManager {
         }
         TEMP_HIDE_GENERATION.fetch_add(1, Ordering::SeqCst);
         crate::services::smart_island::before_restore(app);
-        let _ = app.emit_to(
-            DYNAMIC_ISLAND_LABEL,
-            ISLAND_TEMP_RESTORE_EVENT,
-            serde_json::json!({ "reason": reason }),
-        );
         if !PARKED.load(Ordering::SeqCst) && !FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed) {
-            Self::show_and_configure_overlay(app);
+            AWAITING_REVEAL.store(true, Ordering::SeqCst);
+            if app
+                .emit_to(
+                    DYNAMIC_ISLAND_LABEL,
+                    ISLAND_TEMP_RESTORE_EVENT,
+                    serde_json::json!({ "reason": reason }),
+                )
+                .is_err()
+            {
+                Self::show_and_configure_overlay(app);
+            } else {
+                Self::spawn_reveal_fallback(app, Duration::from_millis(900));
+            }
+        } else {
+            let _ = app.emit_to(
+                DYNAMIC_ISLAND_LABEL,
+                ISLAND_TEMP_RESTORE_EVENT,
+                serde_json::json!({ "reason": reason }),
+            );
         }
         wake_hit_monitor();
         Ok(true)
@@ -1686,6 +1829,7 @@ impl DynamicWindowManager {
             if !PARKED.load(Ordering::SeqCst)
                 && !FULLSCREEN_SUPPRESSED.load(Ordering::SeqCst)
                 && !TEMP_HIDDEN.load(Ordering::SeqCst)
+                && !AWAITING_REVEAL.load(Ordering::SeqCst)
             {
                 if let Ok(hwnd) = win.hwnd() {
                     Win32Platform::ensure_overlay_topmost(hwnd.0 as isize);
@@ -1725,7 +1869,7 @@ impl DynamicWindowManager {
         let hwnd_for_region: Option<isize> = if let Ok(hwnd) = window.hwnd() {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOZORDER,
             };
 
             let hwnd_raw = hwnd.0 as isize;
@@ -1743,9 +1887,10 @@ impl DynamicWindowManager {
                 let suppressed_or_hidden = EXIT_PENDING.load(Ordering::SeqCst)
                     || FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
                     || PARKED.load(Ordering::SeqCst)
-                    || TEMP_HIDDEN.load(Ordering::SeqCst);
+                    || TEMP_HIDDEN.load(Ordering::SeqCst)
+                    || AWAITING_REVEAL.load(Ordering::SeqCst);
                 let first_flags = if suppressed_or_hidden {
-                    SWP_NOACTIVATE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                    SWP_NOACTIVATE | SWP_NOZORDER
                 } else {
                     SWP_NOACTIVATE
                 };
@@ -1778,17 +1923,6 @@ impl DynamicWindowManager {
                         rect.pw,
                         rect.ph,
                         first_flags,
-                    );
-                }
-                if !suppressed_or_hidden {
-                    let _ = SetWindowPos(
-                        hwnd_win,
-                        Some(HWND_TOPMOST),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                     );
                 }
             }
@@ -2176,5 +2310,104 @@ mod tests {
         assert_eq!(regions[0].x, 0.0);
         assert_eq!(regions[0].width, 312.0);
         assert!(regions[0].radius <= 156.0);
+    }
+
+    #[test]
+    fn external_window_drag_stays_pass_through_when_crossing_expanded_island() {
+        let mut mouse_was_down = false;
+        let mut capture_locked_inside = false;
+        let mut external_drag_active = false;
+
+        // 1. User grabs an external window title bar outside the Island.
+        assert!(resolve_hit_test_pass_through(
+            false,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(external_drag_active);
+        assert!(!capture_locked_inside);
+
+        // 2. Dragging across the expanded Island MUST remain pass-through (zero WS_EX_LAYERED / SWP_FRAMECHANGED churn).
+        assert!(resolve_hit_test_pass_through(
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(external_drag_active);
+
+        // 3. Releasing mouse button ends external drag; hovering inside becomes interactive again.
+        assert!(!resolve_hit_test_pass_through(
+            true,
+            false,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(!external_drag_active);
+    }
+
+    #[test]
+    fn internal_island_slider_drag_stays_interactive_when_cursor_drifts_outside() {
+        let mut mouse_was_down = false;
+        let mut capture_locked_inside = false;
+        let mut external_drag_active = false;
+
+        // 1. Pointer presses down INSIDE the Island (e.g. volume/seek slider).
+        assert!(!resolve_hit_test_pass_through(
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(capture_locked_inside);
+        assert!(!external_drag_active);
+
+        // 2. Cursor drifts slightly outside the pill while dragging: stays interactive!
+        assert!(!resolve_hit_test_pass_through(
+            false,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+
+        // 3. Mouse up outside returns to pass-through.
+        assert!(resolve_hit_test_pass_through(
+            false,
+            false,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(!capture_locked_inside);
+    }
+
+    #[test]
+    fn notification_mode_matches_frontend_444px_width_without_clipping() {
+        let (nw, nh, _) = DynamicWindowManager::dimensions_for_mode(DynamicIslandMode::Notification);
+        assert!(
+            nw >= 444.0,
+            "Notification HWND base width ({nw}) must match frontend 444px pill width"
+        );
+        assert!(nh >= 92.0);
+    }
+
+    #[test]
+    fn reveal_and_fullscreen_resume_guards_prevent_unprimed_flash_and_ghost_island() {
+        // Hidden window awaiting primed frontend reveal MUST defer background ShowWindow calls.
+        assert!(should_defer_show_for_reveal(true, false));
+        // Already visible window or completed reveal proceeds normally.
+        assert!(!should_defer_show_for_reveal(true, true));
+        assert!(!should_defer_show_for_reveal(false, false));
+
+        // After finish_fullscreen_hide left frontend presenceMv = 0, resuming requires animated
+        // reveal event rather than direct ShowWindow of an invisible ghost HWND.
+        assert!(needs_animated_fullscreen_resume(true));
+        assert!(!needs_animated_fullscreen_resume(false));
     }
 }

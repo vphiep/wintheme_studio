@@ -617,6 +617,27 @@ export const tauriClient = {
       () => ({ luminance: 0.22, color: [11, 18, 32], contrast: 0, valid: false })
     ),
 
+  getIslandBackdropMetrics: () =>
+    call<{
+      backend: 'idle' | 'dxgi' | 'gdi_fallback';
+      active: boolean;
+      overlayVisible: boolean;
+      framesCaptured: number;
+      framesDelivered: number;
+      framesSuperseded: number;
+      framesSkippedUnchanged: number;
+      framesSkippedOutsideDirty: number;
+      recoveryRestarts: number;
+      queueDepth: number;
+      lastCaptureUs: number;
+      avgCaptureUs: number;
+      lastSeq: number;
+      targetWidth: number;
+      targetHeight: number;
+      outWidth: number;
+      outHeight: number;
+    } | null>('get_island_backdrop_metrics', undefined, () => null),
+
   getIslandCursorPos: () =>
     call<[number, number] | null>('get_island_cursor_pos', undefined, () => null),
 

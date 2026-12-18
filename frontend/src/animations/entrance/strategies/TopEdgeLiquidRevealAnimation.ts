@@ -30,7 +30,7 @@ export const TopEdgeLiquidRevealAnimation: EntranceStrategy = {
     h.h.set(h0);
     h.r.set(Math.max(3, h0 * 0.5));
     h.attach?.set(1);
-    h.bulge?.set(Math.min(1, 0.78 * Math.max(0.3, k)));
+    h.bulge?.set(Math.max(0, 0.26 * k));
     h.y.set(offsetY > 0 ? -offsetY : 0);
     h.material.set(cfg.initialOpacity);
   },

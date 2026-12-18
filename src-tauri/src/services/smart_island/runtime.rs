@@ -65,6 +65,8 @@ enum Msg {
 }
 
 static TX: Mutex<Option<Sender<Msg>>> = Mutex::new(None);
+static TRIGGER_PENDING: AtomicBool = AtomicBool::new(false);
+static URGENT_PENDING: AtomicBool = AtomicBool::new(false);
 static INTERACTING: AtomicBool = AtomicBool::new(false);
 static FOOTPRINT: Mutex<Footprint> = Mutex::new(Footprint::UNKNOWN);
 /// The event-loop thread (`start` runs in Tauri's setup). The worker needs it to answer monitor
@@ -162,8 +164,21 @@ fn send(msg: Msg) -> bool {
 }
 
 /// Re-evaluate soon (debounced). `urgent` uses the short foreground debounce.
+/// Coalesces bursts of triggers (e.g. 200-1000Hz window move signals) so the worker channel
+/// never builds an unbounded backlog.
 pub fn notify(urgent: bool) {
-    let _ = send(Msg::Trigger { urgent });
+    if urgent {
+        URGENT_PENDING.store(true, Ordering::SeqCst);
+    }
+    if TRIGGER_PENDING.swap(true, Ordering::SeqCst) {
+        if urgent {
+            let _ = send(Msg::Trigger { urgent: true });
+        }
+        return;
+    }
+    if !send(Msg::Trigger { urgent }) {
+        TRIGGER_PENDING.store(false, Ordering::SeqCst);
+    }
 }
 
 pub fn start(app: AppHandle) {
@@ -175,12 +190,9 @@ pub fn start(app: AppHandle) {
         }
         *g = Some(tx.clone());
     }
-    let hook_tx = Mutex::new(tx);
     window_observer::start_hook(Box::new(move |signal| {
         let urgent = matches!(signal, WindowSignal::Foreground | WindowSignal::Minimize);
-        if let Ok(tx) = hook_tx.lock() {
-            let _ = tx.send(Msg::Trigger { urgent });
-        }
+        notify(urgent);
     }));
     let _ = std::thread::Builder::new()
         .name("smart-island".into())
@@ -378,17 +390,19 @@ impl Worker {
             }
             match rx.recv_timeout(due.saturating_duration_since(now)) {
                 Ok(Msg::Trigger { urgent }) => {
+                    TRIGGER_PENDING.store(false, Ordering::SeqCst);
+                    let merged_urgent = urgent || URGENT_PENDING.swap(false, Ordering::SeqCst);
                     let now = Instant::now();
                     match &mut self.dirty {
                         Some(d) => {
                             d.last = now;
-                            d.urgent |= urgent;
+                            d.urgent |= merged_urgent;
                         }
                         None => {
                             self.dirty = Some(Dirty {
                                 first: now,
                                 last: now,
-                                urgent,
+                                urgent: merged_urgent,
                             })
                         }
                     }
@@ -594,6 +608,20 @@ impl Worker {
             }
         }
         let smart = ctx.config.smart_positioning.clone();
+        // Fast short-circuit BEFORE `raw_decision()` / cross-process UI Automation probing:
+        // when the user is interacting with the expanded Island, has temporarily hidden it, or is
+        // actively dragging a background window (`MOVESIZESTART`..`MOVESIZEEND`), placement is
+        // held anyway. Skipping `raw_decision()` here prevents up to 140 ms cross-process UIA COM
+        // calls from stalling the dragged window's message loop while the Island is expanded!
+        if !forced
+            && !smart.debug_diagnostics
+            && !crate::windows::media_fullscreen::is_in_front(&self.app)
+            && (IslandWindowManager::is_temporarily_hidden()
+                || self.interaction_active()
+                || window_observer::is_foreground_moving_or_resizing())
+        {
+            return;
+        }
         let (raw, mut diag) = self.raw_decision(&ctx, &smart, forced);
         let now = self.now_ms();
         let timing = Timing {
@@ -1048,7 +1076,11 @@ impl Worker {
                 return Some((c.regions.clone(), d));
             }
         }
-        if forced || self.uia_unavailable {
+        if forced
+            || self.uia_unavailable
+            || window_observer::is_foreground_moving_or_resizing()
+            || crate::platform::win32::Win32Platform::is_left_mouse_button_down()
+        {
             return None;
         }
         if self.uia.is_none() {

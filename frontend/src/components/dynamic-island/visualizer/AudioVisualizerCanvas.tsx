@@ -3,6 +3,7 @@ import type { AudioSpectrumFrame, LightingStudioConfig } from '../../../types/li
 import { getLatestSpectrum, subscribeSpectrum } from '../../../media/spectrumBus';
 import type { AdaptiveVisualizerPalette } from './AdaptiveVisualizerColorEngine';
 import { AudioVisualizerEngine } from './visualizer-engine';
+import type { VisualizerLifecycleMetrics } from './visualizerResize';
 
 interface AudioVisualizerCanvasProps {
   config: LightingStudioConfig;
@@ -33,14 +34,20 @@ export function AudioVisualizerCanvas({
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const liveBusActiveRef = useRef(false);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     // A fresh <canvas> per engine: the previous engine force-releases its WebGL context on
     // dispose, and a lost context can never be re-acquired from the same canvas element.
+    // Anchor at bottom-left (`bottom-0 left-0`) because WebGL viewport (0, 0) is bottom-left:
+    // the engine sizes the canvas to quantized 128px buckets and draws into the exact visible
+    // container viewport so CSS never stretches or reallocates the framebuffer during hover.
     const canvas = document.createElement('canvas');
-    canvas.className = 'h-full w-full block';
+    canvas.className = 'pointer-events-none absolute bottom-0 left-0 block';
     container.appendChild(canvas);
     canvasRef.current = canvas;
 
@@ -55,6 +62,7 @@ export function AudioVisualizerCanvas({
       engineRef.current = engine;
       engine.setPixelBudget(pixelBudget);
       engine.setOrbCentred(centred);
+      engine.setAudioFrame(getLatestSpectrum() ?? frame, isPlayingRef.current);
     } catch {
       canvas.remove();
       canvasRef.current = null;
@@ -62,22 +70,65 @@ export function AudioVisualizerCanvas({
       return;
     }
 
-    const updateSize = () => {
-      const rect = container.getBoundingClientRect();
-      engine.resize(rect.width, rect.height);
+    const syncFromClientBox = () => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (w > 0 && h > 0) {
+        engine.resize(w, h);
+      } else {
+        const rect = container.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          engine.resize(rect.width, rect.height);
+        }
+      }
     };
-    updateSize();
+    syncFromClientBox();
 
-    const observer = new ResizeObserver(updateSize);
+    // Use `entry.contentRect` (untransformed layout dimensions): avoids forcing layout reflow
+    // AND prevents CSS transform scales (hover lift / press squish) from double-scaling WebGL.
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+        engine.resize(entry.contentRect.width, entry.contentRect.height);
+      } else {
+        syncFromClientBox();
+      }
+    });
     observer.observe(container);
+    engine.setPaused(pausedRef.current || document.hidden);
     engine.startLoop();
 
+    // Re-sync sharpness if the window moves to a monitor with a different DPI scale.
+    let dprQuery: MediaQueryList | null = null;
+    const onDprChange = () => {
+      dprQuery?.removeEventListener('change', onDprChange);
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+        dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+        dprQuery.addEventListener('change', onDprChange);
+      }
+      syncFromClientBox();
+    };
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      dprQuery.addEventListener('change', onDprChange);
+    }
+
     const onVisibility = () => {
-      engine.setPaused(document.hidden || paused);
+      engine.setPaused(document.hidden || pausedRef.current);
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    const w = window as unknown as {
+      __winthemeVisualizerDiagnostics?: () => VisualizerLifecycleMetrics;
+    };
+    const getDiag = () => engine.getMetrics();
+    w.__winthemeVisualizerDiagnostics = getDiag;
+
     return () => {
+      if (w.__winthemeVisualizerDiagnostics === getDiag) {
+        delete w.__winthemeVisualizerDiagnostics;
+      }
+      dprQuery?.removeEventListener('change', onDprChange);
       document.removeEventListener('visibilitychange', onVisibility);
       observer.disconnect();
       engine.dispose();
@@ -103,13 +154,23 @@ export function AudioVisualizerCanvas({
   }, [adaptivePalette]);
 
   useEffect(() => {
-    engineRef.current?.setAudioFrame(frame ?? getLatestSpectrum(), isPlaying);
-  }, [frame, isPlaying]);
+    engineRef.current?.setPlaying(isPlaying);
+  }, [isPlaying]);
+
+  // Only push the React `frame` prop when no live spectrum bus stream is active (e.g. static
+  // previews/tests); during live playback `subscribeSpectrum` feeds full-rate frames directly
+  // without allowing throttled 20 Hz React hover commits to overwrite newer WASAPI frames.
+  useEffect(() => {
+    if (frame && !liveBusActiveRef.current && !getLatestSpectrum()) {
+      engineRef.current?.setAudioFrame(frame, isPlayingRef.current);
+    }
+  }, [frame]);
 
   // Feed the WebGL engine at full backend rate straight from the shared bus — no React render.
   useEffect(
     () =>
       subscribeSpectrum((next) => {
+        liveBusActiveRef.current = true;
         engineRef.current?.setAudioFrame(next, isPlayingRef.current);
       }),
     []

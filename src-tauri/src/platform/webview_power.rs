@@ -41,6 +41,10 @@ pub fn reset_main_dormant_flag() {
     MAIN_DORMANT.store(false, Ordering::SeqCst);
 }
 
+pub fn is_main_dormant() -> bool {
+    MAIN_DORMANT.load(Ordering::Relaxed)
+}
+
 #[cfg(target_os = "windows")]
 fn set_dormant<R: Runtime>(window: &WebviewWindow<R>, dormant: bool) {
     let result = window.with_webview(move |webview| unsafe {

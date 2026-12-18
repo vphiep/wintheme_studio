@@ -348,6 +348,9 @@
     "playAll": "Chạy tất cả",
     "reset": "Khôi phục mặc định",
     "presets": {
+      "materialize": "Kết tinh mặt kính",
+      "magnetic_snap": "Hút từ tính",
+      "liquid_bloom": "Nở giọt lỏng",
       "gravity_pull": "Trọng lực kéo",
       "tumble_drop": "Khối vuông rơi xoay",
       "loading_dots": "Chấm tải hợp khối",

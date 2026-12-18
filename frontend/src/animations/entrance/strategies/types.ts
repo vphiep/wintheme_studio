@@ -9,6 +9,9 @@ import type {
 export type MaterialChoreographyMode =
   | 'standard'
   | 'liquid_drop'
+  | 'liquid_bloom'
+  | 'magnetic_snap'
+  | 'materialize'
   | 'ink_splash'
   | 'elastic_spring'
   | 'morphing_blob'
@@ -24,6 +27,9 @@ export type MaterialChoreographyMode =
 export type ContentChoreographyMode =
   | 'standard'
   | 'impact_settle'
+  | 'bloom_emerge'
+  | 'magnetic_lock'
+  | 'glass_condense'
   | 'center_emerge'
   | 'overshoot_follow'
   | 'morph_fade'

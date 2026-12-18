@@ -17,10 +17,13 @@ import {
 } from './EntranceAnimationController.ts';
 import type { ContourDeformMode } from '../../components/dynamic-island/notch/notchGeometry.ts';
 
-test('all thirteen presets resolve for both surfaces and map to distinct strategies', () => {
-  assert.equal(ENTRANCE_PRESET_IDS.length, 13);
+test('all sixteen presets resolve for both surfaces and map to distinct strategies', () => {
+  assert.equal(ENTRANCE_PRESET_IDS.length, 16);
   assert.ok(ENTRANCE_PRESET_IDS.includes(TOP_EDGE_LIQUID_REVEAL));
   assert.ok(ENTRANCE_PRESET_IDS.includes('liquid_drip'));
+  assert.ok(ENTRANCE_PRESET_IDS.includes('materialize'));
+  assert.ok(ENTRANCE_PRESET_IDS.includes('magnetic_snap'));
+  assert.ok(ENTRANCE_PRESET_IDS.includes('liquid_bloom'));
   const materialModes = new Set<MaterialChoreographyMode>();
   const contentModes = new Set<ContentChoreographyMode>();
   for (const preset of ENTRANCE_PRESET_IDS) {
@@ -34,8 +37,8 @@ test('all thirteen presets resolve for both surfaces and map to distinct strateg
       assert.ok(c.duration >= 300 && c.springStiffness > 0 && c.springDamping > 0);
     }
   }
-  assert.equal(materialModes.size, 13, 'every preset has a unique material choreography');
-  assert.equal(contentModes.size, 13, 'every preset has a unique content choreography');
+  assert.equal(materialModes.size, 16, 'every preset has a unique material choreography');
+  assert.equal(contentModes.size, 16, 'every preset has a unique content choreography');
 });
 
 test('TOP_EDGE_LIQUID_REVEAL uppercase alias resolves to canonical preset', () => {
@@ -271,6 +274,125 @@ test('exit starts from the resting surface (reverse timeline p = 1) and stays EX
       assert.deepEqual(stages, ['EXIT'], `${tag}: stage marks must not run backwards`);
       ctrl.cancel();
       assert.equal(ch.presence.get(), 1, `${tag}: cancel restores the surface`);
+    }
+  }
+});
+
+test('refined and new entrance strategies have zero prime-to-frame0 jump and stay within HWND bottom pad', async () => {
+  const checkedPresets = [
+    'materialize',
+    'magnetic_snap',
+    'liquid_bloom',
+    'gravity_pull',
+    'liquid_drop',
+    'tumble_drop',
+    'top_edge_liquid_reveal',
+    'elastic_spring',
+  ] as const;
+
+  const OVERLAY_PAD_BOTTOM = 26;
+  const cases = [
+    { name: 'compact-island', w: 264, h: 42, r: 21, notch: false },
+    { name: 'compact-notch', w: 476, h: 34, r: 17, notch: true },
+    { name: 'expanded-media', w: 448, h: 186, r: 32, notch: false },
+  ];
+
+  for (const preset of checkedPresets) {
+    const strategy = getEntranceStrategy(preset);
+    for (const sc of cases) {
+      const ch = {
+        w: motionValue(sc.w),
+        h: motionValue(sc.h),
+        r: motionValue(sc.r),
+        x: motionValue(0),
+        y: motionValue(0),
+        sx: motionValue(1),
+        sy: motionValue(1),
+        rot: motionValue(0),
+        attach: motionValue(sc.notch ? 1 : 0),
+        bulge: motionValue(0),
+        deform: motionValue(0),
+        deformPhase: motionValue(0),
+        revealMask: motionValue(-1),
+        material: motionValue(1),
+        content: motionValue(1),
+        sweep: motionValue(-1),
+        presence: motionValue(1),
+        target: () => ({ w: sc.w, h: sc.h, r: sc.r }),
+        targetAttach: () => (sc.notch ? 1 : 0),
+        topOffset: () => (sc.notch ? 0 : 16),
+        setContourMode: () => undefined,
+      };
+      const cfg = resolveEntranceConfig(
+        { ...DEFAULT_ENTRANCE_SETTINGS, intensity: 1.0 },
+        sc.notch ? 'notch' : 'dynamic_island',
+        { presetOverride: preset }
+      );
+      strategy.prime(ch, cfg);
+      const primeSnap = {
+        w: ch.w.get(),
+        h: ch.h.get(),
+        x: ch.x.get(),
+        y: ch.y.get(),
+        rot: ch.rot.get(),
+      };
+      const tag = `${preset}/${sc.name}`;
+      let checkedStart = false;
+      let maxBottomOverhang = 0;
+
+      await strategy.play(
+        {
+          h: ch,
+          D: cfg.duration / 1000,
+          k: cfg.deformationIntensity,
+          alive: () => true,
+          target: () => ({ w: sc.w, h: sc.h, r: sc.r }),
+          setStage: () => undefined,
+          run: () => Promise.resolve(),
+          wait: () => Promise.resolve(),
+          drive: (_sec, onFrame) => {
+            for (let i = 0; i <= 120; i++) {
+              const p = i / 120;
+              onFrame(p);
+              if (!checkedStart && i === 0) {
+                checkedStart = true;
+                assert.ok(
+                  Math.abs(ch.w.get() - primeSnap.w) < 0.05,
+                  `${tag}: w jumped at p=0 (${primeSnap.w} -> ${ch.w.get()})`
+                );
+                assert.ok(
+                  Math.abs(ch.h.get() - primeSnap.h) < 0.05,
+                  `${tag}: h jumped at p=0 (${primeSnap.h} -> ${ch.h.get()})`
+                );
+                assert.ok(
+                  Math.abs(ch.y.get() - primeSnap.y) < 0.05,
+                  `${tag}: y jumped at p=0 (${primeSnap.y} -> ${ch.y.get()})`
+                );
+                assert.ok(
+                  Math.abs(ch.rot.get() - primeSnap.rot) < 0.05,
+                  `${tag}: rot jumped at p=0 (${primeSnap.rot} -> ${ch.rot.get()})`
+                );
+              }
+              const effBottom = ch.y.get() + ch.h.get() * ch.sy.get();
+              const overhang = effBottom - sc.h;
+              if (overhang > maxBottomOverhang) maxBottomOverhang = overhang;
+            }
+            return Promise.resolve();
+          },
+        },
+        cfg
+      );
+
+      assert.ok(checkedStart, `${tag}: drive() must execute`);
+      assert.ok(
+        maxBottomOverhang <= OVERLAY_PAD_BOTTOM - 2,
+        `${tag}: bottom overhang ${maxBottomOverhang.toFixed(1)}px exceeds safe pad (${OVERLAY_PAD_BOTTOM - 2}px)`
+      );
+      assert.ok(Math.abs(ch.w.get() - sc.w) < 0.1, `${tag}: w did not settle at p=1`);
+      assert.ok(Math.abs(ch.h.get() - sc.h) < 0.1, `${tag}: h did not settle at p=1`);
+      assert.ok(Math.abs(ch.y.get()) < 0.1, `${tag}: y did not settle at p=1`);
+      assert.ok(Math.abs(ch.material.get() - 1) < 0.05, `${tag}: material did not settle at p=1`);
+      assert.ok(Math.abs(ch.content.get() - 1) < 0.05, `${tag}: content did not settle at p=1`);
     }
   }
 });

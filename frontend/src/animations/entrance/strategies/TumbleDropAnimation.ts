@@ -55,18 +55,21 @@ export const TumbleDropAnimation: EntranceStrategy = {
     setStage('SHAPE_FORMATION');
     await drive(D, (p) => {
       const t = target();
+      const isNotch = (h.targetAttach?.() ?? (notch ? 1 : 0)) > 0.5;
       if (p > 0.45 && p <= 0.68) setStage('MATERIAL_REVEAL');
       else if (p > 0.68 && p <= 0.84) setStage('CONTENT_REVEAL');
       else if (p > 0.84) setStage('GEOMETRY_SETTLE');
 
-      // 1. Gravity fall with a quarter-turn tumble that slows into the landing. The visible drop
-      // is short, so the fall is eased (not pure t²) to keep the tumble readable.
+      // 1. Gravity fall with a quarter-turn tumble that lands strictly while still a 1:1 square
+      //    so the 90° -> 0° symmetry reset at p = 0.46 is completely invisible.
       const fall = clamp01(p / 0.46);
-      const landY = notch ? size * 0.3 : 0;
-      // A square is symmetric under 90°, so returning to 0 at impact is invisible.
+      const landY = isNotch ? size * 0.3 : 0;
       h.rot?.set(fall >= 1 ? 0 : 90 * smoothstep(0, 1, fall));
-      // 2. Short squash on impact.
-      const squash = Math.exp(-Math.pow((p - 0.49) / 0.05, 2)) * k;
+      // 2. Short squash strictly AFTER landing (p > 0.46) so the square never flips mid-squash.
+      const squash =
+        p <= 0.46
+          ? 0
+          : Math.exp(-Math.pow((p - 0.52) / 0.045, 2)) * smoothstep(0.46, 0.5, p) * k;
       const wS = size * (1 + 0.28 * squash);
       const hS = size * (1 - 0.24 * squash);
       // 3. Spread sideways into the pill (Notch: rising into the edge and growing its ears).
@@ -80,7 +83,7 @@ export const TumbleDropAnimation: EntranceStrategy = {
         const y = lerp(landY, 0, rise);
         h.y.set(Math.abs(y) < 0.01 ? 0 : y);
       }
-      h.attach?.set(notch ? smoothstep(0.58, 0.76, p) : 0);
+      h.attach?.set(isNotch ? smoothstep(0.58, 0.76, p) : 0);
 
       h.deformPhase?.set(p);
       h.material.set(lerp(cfg.initialOpacity, 1, smoothstep(0, 0.6, p)));

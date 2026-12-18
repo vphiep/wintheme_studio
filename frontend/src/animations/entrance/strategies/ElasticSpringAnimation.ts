@@ -39,16 +39,17 @@ export const ElasticSpringAnimation: EntranceStrategy = {
       else if (p > 0.5 && p <= 0.85) setStage('CONTENT_REVEAL');
       else if (p > 0.85) setStage('GEOMETRY_SETTLE');
 
-      // Analytical underdamped spring response (omega = 15, zeta = 0.28..0.44 scaled by k)
+      // Analytical underdamped spring response tapered smoothly to 0 at p=1 (zero end snap)
       const omega = 14.5;
       const zeta = 0.46 - 0.16 * Math.min(1, k);
-      const decay = Math.exp(-zeta * omega * p);
+      const decay = Math.exp(-zeta * omega * p) * (1 - smoothstep(0.86, 1.0, p));
       const osc = Math.cos(omega * Math.sqrt(1 - zeta * zeta) * p);
       const springUnit = 1 - decay * osc; // 0 -> overshoots >1 -> oscillates -> 1
 
       h.w.set(lerp(w0, t.w, springUnit));
-      // Inverse volume-preserving squash on overshoot
-      const stretchErr = (springUnit - 1) * 0.65;
+      // Inverse volume-preserving squash ramped in smoothly from p=0 (zero start jump)
+      const stretchEnv = smoothstep(0.08, 0.28, p) * (1 - smoothstep(0.84, 1.0, p));
+      const stretchErr = (springUnit - 1) * 0.55 * stretchEnv;
       h.h.set(lerp(h0, t.h, smoothstep(0.0, 0.35, p)) * (1 - stretchErr));
       h.r.set(lerp(Math.min(t.r, h0 * 0.48), t.r, smoothstep(0.0, 0.45, p)));
       h.attach?.set(restAttach);

@@ -46,6 +46,7 @@ import {
   StudioSlider,
   StudioToggle,
 } from '../components/studio/StudioPrimitives';
+import { MotionTestLabPanel } from '../components/glass-lab/MotionTestLabPanel';
 import { isTauriRuntime } from '../services/tauriClient';
 
 /**
@@ -909,11 +910,11 @@ export function GlassLabPage() {
           highContrast: labHighContrast,
           shadowIntensity: 0,
         },
-        persistedTheme
+        previewTheme
       );
       return { item, materialCategory, resolved };
     });
-  }, [labMaterialFilter, labHighContrast, persistedTheme]);
+  }, [labMaterialFilter, labHighContrast, previewTheme]);
 
   const aaPassCount = useMemo(
     () => contrastLabResults.filter((r) => r.resolved.appearanceInfo.primaryContrast >= 4.5).length,
@@ -1701,6 +1702,9 @@ export function GlassLabPage() {
           </div>
         </div>
       </StudioSection>
+
+      {/* Production Dynamic Island Motion & Entrance Lab (Draft-only, A/B comparison) */}
+      <MotionTestLabPanel />
     </div>
   );
 }

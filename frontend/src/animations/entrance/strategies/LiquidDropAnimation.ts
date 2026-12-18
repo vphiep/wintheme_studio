@@ -22,14 +22,14 @@ export const LiquidDropAnimation: EntranceStrategy = {
     const { h: H, r: R } = h.target();
     const k = cfg.deformationIntensity;
     const dropW = Math.max(26, Math.min(34, H * 0.85));
-    const dropH = Math.max(32, H * (1.15 + 0.15 * k));
+    const dropH = Math.max(32, Math.min(H * (1.15 + 0.15 * k), H + 16));
     h.w.set(dropW);
     h.h.set(dropH);
-    h.r.set(Math.max(dropH, R));
+    h.r.set(Math.max(dropH * 0.5, R));
     h.attach?.set(0);
     h.deform?.set(1);
     h.deformPhase?.set(0);
-    h.y.set(cfg.initialOffsetY - H * 1.35);
+    h.y.set(cfg.initialOffsetY - Math.min(H * 1.35, 64));
     h.material.set(Math.max(0.55, cfg.initialOpacity));
   },
 
@@ -48,22 +48,28 @@ export const LiquidDropAnimation: EntranceStrategy = {
       else if (p > 0.68 && p <= 0.9) setStage('CONTENT_REVEAL');
       else if (p > 0.9) setStage('GEOMETRY_SETTLE');
 
-      // Gravity fall (0..0.34) -> impact squash & spread (0.34..1.0)
+      // C1-continuous gravity fall -> impact squash & lateral spread (eliminates the p=0.34 snap)
       const fallP = clamp01(p / 0.34);
-      const yFall = lerp(startY, 0, fallP * fallP);
+      const landBlend = smoothstep(0.28, 0.4, p);
       const spreadP = easeOutCubic(smoothstep(0.32, 0.88, p));
-      // Impact squash impulse peaking right around p=0.38
-      const impact = Math.exp(-Math.pow((p - 0.38) / 0.09, 2));
-      const rebound = Math.sin(clamp01((p - 0.36) / 0.64) * Math.PI * 2.2) * Math.exp(-3.5 * clamp01((p - 0.36) / 0.64));
+      const impact = Math.exp(-Math.pow((p - 0.38) / 0.085, 2));
+      const reboundT = clamp01((p - 0.36) / 0.64);
+      const rebound =
+        Math.sin(reboundT * Math.PI * 2.0) *
+        Math.exp(-3.8 * reboundT) *
+        (1 - smoothstep(0.86, 1.0, p));
 
-      const wSpread = lerp(startW, t.w, spreadP) * (1 + 0.04 * k * rebound);
-      const hFall = lerp(startH, Math.max(startH * 1.15, t.h * 1.25), fallP);
-      const hSpread = lerp(t.h * (1 - 0.35 * k * impact), t.h * (1 + 0.06 * k * rebound), smoothstep(0.36, 0.92, p));
+      const wFall = lerp(startW, startW * 0.88, fallP);
+      const wSpread = lerp(startW * 0.88, t.w, spreadP) * (1 + 0.035 * k * rebound);
+      const hFall = lerp(startH, Math.min(startH * 1.12, t.h + 18), fallP);
+      const hSpread =
+        t.h * (1 - 0.26 * k * impact) + Math.min(t.h * 0.055, 10) * k * rebound;
+      const yVal = lerp(startY, 0, fallP * fallP) * (1 - landBlend);
 
-      h.y.set(p < 0.34 ? yFall : 0);
-      h.w.set(p < 0.34 ? lerp(startW, startW * 0.86, fallP) : wSpread);
-      h.h.set(p < 0.34 ? hFall : hSpread);
-      h.r.set(lerp(Math.max(startH, t.r), t.r, spreadP));
+      h.y.set(Math.abs(yVal) < 0.01 ? 0 : yVal);
+      h.w.set(lerp(wFall, wSpread, landBlend));
+      h.h.set(lerp(hFall, hSpread, landBlend));
+      h.r.set(lerp(Math.max(startH * 0.5, t.r), t.r, spreadP));
 
       h.deformPhase?.set(smoothstep(0.28, 0.45, p));
       h.deform?.set(1 - easeInOutSine(smoothstep(0.38, 0.88, p)));
