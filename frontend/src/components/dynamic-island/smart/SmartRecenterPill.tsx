@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, type MotionStyle } from 'framer-motion';
 import { ArrowLeft, ArrowRight, LocateFixed } from 'lucide-react';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { accessibleSpring } from '../../../animations/reduced-motion';
@@ -20,14 +20,15 @@ interface SmartRecenterPillProps {
   accentHex: string;
   height: number;
   isDesktopOverlay: boolean;
+  disabled?: boolean;
   onRecenter: () => void;
 }
 
 /**
  * Floating Magnetic Recenter Beacon beside the Island whenever Smart Island has moved it off
- * center (`left` / `right`) or compacted it (`compact`). Normally a jewel-like pulsing target
- * pill with a directional homing arrow pointing back toward monitor center; expands on hover
- * to reveal the "Recenter" label.
+ * center (`left` / `right`) or compacted it (`compact`). Derives its surface, border, specular
+ * highlight, shadow, and icon contrast from the active Island Surface Profile so it integrates
+ * seamlessly with the Island body.
  */
 export function SmartRecenterPill({
   position,
@@ -37,12 +38,14 @@ export function SmartRecenterPill({
   accentHex,
   height,
   isDesktopOverlay,
+  disabled = false,
   onRecenter,
 }: SmartRecenterPillProps) {
   const { t } = useI18n();
   const { getSpring, reducedMotion } = useMotionEngine();
   const spring = accessibleSpring(getSpring('snappy'), reducedMotion);
-  const themeOverride = resolveAccessoryThemeOverrides(themeId);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex });
+  const ctrl = themeOverride.controlTokens;
   const [hovered, setHovered] = useState(false);
   const surfaceRef = useRef<HTMLButtonElement | null>(null);
 
@@ -62,71 +65,95 @@ export function SmartRecenterPill({
     <motion.button
       ref={surfaceRef}
       type="button"
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
       data-smart-recenter-pill
       data-smart-pos={position}
+      data-island-theme={ctrl.themeId}
       data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
       data-glass-material={glass.family}
       data-glass-backend={glass.backend}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78, x: -8 }}
       animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, x: 0 }}
       exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78, x: -8 }}
-      whileHover={reducedMotion ? undefined : { scale: 1.05 }}
-      whileTap={reducedMotion ? undefined : { scale: 0.9 }}
+      whileHover={reducedMotion || disabled ? undefined : { scale: 1.05 }}
+      whileTap={reducedMotion || disabled ? undefined : { scale: 0.9 }}
       transition={spring}
-      onMouseEnter={() => setHovered(true)}
+      onMouseEnter={() => {
+        if (!disabled) setHovered(true);
+      }}
       onMouseLeave={() => setHovered(false)}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
-        onRecenter();
+        if (!disabled) onRecenter();
       }}
       title={t('dynamic-island:smart.recenterHint')}
       aria-label={label}
       style={{
-        ...glass.surfaceStyle,
-        ...themeOverride.style,
+        ...(ctrl.cssVars as MotionStyle),
+        borderRadius: glass.surfaceStyle.borderRadius ?? 999,
         height,
         minWidth: height,
-        color: themeOverride.style?.color ?? 'var(--foreground-primary)',
       }}
-      className="lg-surface pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
+      className="lg-surface island-adaptive-control pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
-      {glass.renderSpecularLayer && !themeOverride.isMatte && (
-        <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+      {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+        <div
+          aria-hidden
+          className="lg-specular-layer"
+          style={{ background: ctrl.controlHighlightBackground, borderRadius: 'inherit' }}
+        />
       )}
-      {glass.renderEdgeRing && !themeOverride.isMatte && (
-        <div aria-hidden className="lg-edge-ring" style={glass.edgeRingStyle} />
+      {glass.renderEdgeRing && !ctrl.isMatte && (
+        <div
+          aria-hidden
+          className="lg-edge-ring"
+          style={{
+            ...glass.edgeRingStyle,
+            borderColor: ctrl.controlBorder,
+          }}
+        />
       )}
 
       <span className="relative z-10 flex items-center justify-center">
-        {!reducedMotion && (
+        {!reducedMotion && !disabled && (
           <motion.span
             aria-hidden
             className="absolute inset-[-3px] rounded-full border"
-            style={{ borderColor: accentHex }}
+            style={{ borderColor: ctrl.controlIconAccent }}
             initial={{ scale: 0.85, opacity: 0.65 }}
             animate={{ scale: [0.9, 1.45], opacity: [0.6, 0] }}
             transition={{ duration: 1.9, repeat: Infinity, ease: 'easeOut' }}
           />
         )}
-        <LocateFixed className="relative h-3.5 w-3.5" style={{ color: accentHex }} />
+        <LocateFixed className="relative h-3.5 w-3.5" style={{ color: ctrl.controlIconAccent }} />
       </span>
 
       {position === 'left' && (
-        <ArrowRight className="relative z-10 h-3 w-3 opacity-80" aria-hidden />
+        <ArrowRight
+          className="relative z-10 h-3 w-3 opacity-85"
+          style={{ color: ctrl.controlIcon }}
+          aria-hidden
+        />
       )}
       {position === 'right' && (
-        <ArrowLeft className="relative z-10 h-3 w-3 opacity-80" aria-hidden />
+        <ArrowLeft
+          className="relative z-10 h-3 w-3 opacity-85"
+          style={{ color: ctrl.controlIcon }}
+          aria-hidden
+        />
       )}
 
       <AnimatePresence initial={false}>
-        {hovered && (
+        {hovered && !disabled && (
           <motion.span
             key="recenter-label"
             initial={reducedMotion ? { opacity: 0 } : { opacity: 0, width: 0 }}
             animate={reducedMotion ? { opacity: 1 } : { opacity: 1, width: 'auto' }}
             exit={reducedMotion ? { opacity: 0 } : { opacity: 0, width: 0 }}
             transition={{ duration: 0.16 }}
+            style={{ color: ctrl.controlText }}
             className="relative z-10 overflow-hidden whitespace-nowrap text-[10.5px] font-semibold"
           >
             {label}

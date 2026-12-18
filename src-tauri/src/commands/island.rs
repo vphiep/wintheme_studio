@@ -424,16 +424,37 @@ pub async fn capture_island_backdrop(
         out_height: oh,
     };
 
-    let app_for_cap = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        backdrop_capture::fetch_latest_frame(&app_for_cap, target, want_fresh)
-    })
-    .await
-    .ok()
-    .flatten();
+    let t_ipc = std::time::Instant::now();
+    // Fast inline path: steady-state reads (`!target_changed && !want_fresh`) complete in <5 µs
+    // directly under `LatestFrameSlot`'s mutex without spawning a Tokio blocking thread-pool hop.
+    let mut used_fast_path = false;
+    let result = match backdrop_capture::try_fetch_latest_frame_fast(&app, target, want_fresh) {
+        Some(fast) => {
+            used_fast_path = true;
+            Some(fast)
+        }
+        None => {
+            let app_for_cap = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                backdrop_capture::fetch_latest_frame(&app_for_cap, target, want_fresh)
+            })
+            .await
+            .ok()
+            .flatten()
+        }
+    };
 
     match result {
-        Some(FrameTakeResult::NewFrame(frame)) => Ok(tauri::ipc::Response::new(frame.bytes)),
+        Some(FrameTakeResult::NewFrame(frame)) => {
+            let ipc_us = t_ipc.elapsed().as_micros().min(u32::MAX as u128) as u32;
+            backdrop_capture::record_ipc_delivery(
+                frame.seq,
+                frame.published_mono_us,
+                ipc_us,
+                used_fast_path,
+            );
+            Ok(tauri::ipc::Response::new(frame.bytes))
+        }
         Some(FrameTakeResult::Unchanged { width, height, .. }) => {
             let mut hdr = Vec::with_capacity(8);
             hdr.extend_from_slice(&width.to_le_bytes());
@@ -441,7 +462,8 @@ pub async fn capture_island_backdrop(
             Ok(tauri::ipc::Response::new(hdr))
         }
         Some(FrameTakeResult::Empty) | None => {
-            // Cold-start fallback if the worker could not produce the first frame within 60 ms.
+            // Cold-start fallback if the worker could not produce the first frame within 45 ms.
+            let t_gdi = std::time::Instant::now();
             let bytes = tauri::async_runtime::spawn_blocking(move || {
                 crate::platform::backdrop_sampler::capture_rect(px, py, pw, ph, ow, oh)
             })
@@ -449,6 +471,8 @@ pub async fn capture_island_backdrop(
             .ok()
             .flatten()
             .ok_or_else(|| AppError::WindowsApi("backdrop capture failed".into()))?;
+            let dur_us = t_gdi.elapsed().as_micros().min(u32::MAX as u128) as u32;
+            backdrop_capture::record_cold_start_gdi_seed(dur_us);
             Ok(tauri::ipc::Response::new(bytes))
         }
     }
@@ -459,6 +483,22 @@ pub async fn capture_island_backdrop(
 pub async fn get_island_backdrop_metrics(
 ) -> AppResult<crate::platform::backdrop_capture::BackdropCaptureMetrics> {
     Ok(crate::platform::backdrop_capture::metrics())
+}
+
+/// Correlated per-frame stage timings (DXGI wait -> GPU copy -> Map -> Swizzle -> Publish -> Queue -> IPC)
+/// for the last 64 captured frames.
+#[tauri::command]
+pub async fn get_island_backdrop_stage_trace(
+) -> AppResult<Vec<crate::platform::backdrop_capture::BackdropFrameStageTrace>> {
+    Ok(crate::platform::backdrop_capture::stage_traces())
+}
+
+/// Reports whether a webview currently has active `audio:spectrum` JS consumers so idle Island /
+/// minimized Studio windows avoid running continuous 2048-point WASAPI FFTs.
+#[tauri::command]
+pub async fn set_audio_spectrum_subscribed(window: tauri::WebviewWindow, subscribed: bool) -> AppResult<()> {
+    crate::events::set_audio_spectrum_subscribed(window.label(), subscribed);
+    Ok(())
 }
 
 /// Turns the lens off: pauses the background capture worker and restores screenshot visibility.

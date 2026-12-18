@@ -8,6 +8,10 @@ import {
   ISLAND_BOUNDARY_SELECTOR,
   isElementWithinIslandBoundary,
   OVERLAY_SIDE_PAD,
+  OVERLAY_STABLE_HORIZONTAL_WIDTH,
+  resolveActiveIslandView,
+  resolveOverlayWindowBounds,
+  shouldBuildClipSvgMask,
   shouldShowPageDock,
 } from './windowGeometry.ts';
 
@@ -212,4 +216,117 @@ test('isElementWithinIslandBoundary treats child elements and portalled Island m
   );
   assert.equal(isElementWithinIslandBoundary(outsideBody, root), false, 'outside target exits boundary');
   assert.equal(isElementWithinIslandBoundary(null, root), false, 'null relatedTarget exits boundary');
+});
+
+test('resolveOverlayWindowBounds holds horizontal HWND width invariant across idle, notification, hover, and collapse while height shrinks cleanly', () => {
+  const sequence = [
+    { label: 'idle', w: 264, h: 42 },
+    { label: 'notification', w: 444, h: 92 },
+    { label: 'collapse-from-notif', w: 264, h: 42 },
+    { label: 'hover-compact', w: 408, h: 44 },
+    { label: 'expanded-widgets', w: 596, h: 372 },
+    { label: 'expanded-queue-notch', w: 632, h: 372 },
+    { label: 'auto-collapse-idle', w: 264, h: 42 },
+  ];
+
+  let committed = { w: 0, h: 0 };
+  const widths: number[] = [];
+  for (const step of sequence) {
+    const next = resolveOverlayWindowBounds({ w: step.w, h: step.h }, committed);
+    widths.push(next.w);
+    assert.equal(
+      next.w,
+      OVERLAY_STABLE_HORIZONTAL_WIDTH,
+      `step "${step.label}" must preserve stable horizontal width (zero SetWindowPos dx)`
+    );
+    assert.equal(next.h, step.h, `step "${step.label}" must still update height dynamically`);
+    committed = next;
+  }
+
+  // Even after a rare ultra-wide mode (e.g. radial_studio 720px), collapsing back keeps horizontal
+  // width monotonic while visible so Win32 SetWindowPos never shifts HWND.left rightward.
+  const wide = resolveOverlayWindowBounds({ w: 720, h: 236 }, committed);
+  assert.equal(wide.w, 720);
+  assert.equal(wide.h, 236);
+  const afterWideCollapse = resolveOverlayWindowBounds({ w: 264, h: 42 }, wide);
+  assert.equal(afterWideCollapse.w, 720, 'width must not shrink while visible');
+  assert.equal(afterWideCollapse.h, 42, 'height shrinks cleanly back to compact');
+
+  // Re-initializing from hidden state (committed = {0, 0}) resets back to the baseline stable band.
+  const afterUnpark = resolveOverlayWindowBounds({ w: 264, h: 42 }, { w: 0, h: 0 });
+  assert.equal(afterUnpark.w, OVERLAY_STABLE_HORIZONTAL_WIDTH);
+  assert.equal(afterUnpark.h, 42);
+});
+
+test('resolveActiveIslandView guarantees strict mutual exclusion across all five presentation branches', () => {
+  assert.equal(
+    resolveActiveIslandView({
+      inLightingStudio: true,
+      smartCompactActive: true,
+      effectiveMode: 'expanded',
+    }),
+    'view-lighting'
+  );
+  assert.equal(
+    resolveActiveIslandView({
+      inLightingStudio: false,
+      smartCompactActive: true,
+      effectiveMode: 'system_status',
+    }),
+    'view-smart-compact',
+    'smartCompactActive must never overlap with view-expanded'
+  );
+  assert.equal(
+    resolveActiveIslandView({
+      inLightingStudio: false,
+      smartCompactActive: false,
+      effectiveMode: 'compact',
+    }),
+    'view-compact'
+  );
+  assert.equal(
+    resolveActiveIslandView({
+      inLightingStudio: false,
+      smartCompactActive: false,
+      effectiveMode: 'media',
+    }),
+    'view-media'
+  );
+  for (const mode of ['expanded', 'interactive', 'notification', 'system_status'] as const) {
+    assert.equal(
+      resolveActiveIslandView({
+        inLightingStudio: false,
+        smartCompactActive: false,
+        effectiveMode: mode,
+      }),
+      'view-expanded'
+    );
+  }
+});
+
+test('shouldBuildClipSvgMask skips SVG data-URL document allocation on WebGL2 live lens and pure rounded rects', () => {
+  // Desktop overlay WebGL2 live lens: zero CSS backdrop-filter mounted -> NEVER allocate SVG mask
+  assert.equal(
+    shouldBuildClipSvgMask({ backdropEnabled: true, glOn: true, isPureRoundedRect: false }),
+    false
+  );
+  assert.equal(
+    shouldBuildClipSvgMask({ backdropEnabled: true, glOn: true, isPureRoundedRect: true }),
+    false
+  );
+  // CSS fallback floating rounded pill: border-radius + overflow:hidden clips natively
+  assert.equal(
+    shouldBuildClipSvgMask({ backdropEnabled: true, glOn: false, isPureRoundedRect: true }),
+    false
+  );
+  // CSS fallback concave Notch / deformed entrance: requires SVG mask
+  assert.equal(
+    shouldBuildClipSvgMask({ backdropEnabled: true, glOn: false, isPureRoundedRect: false }),
+    true
+  );
+  // Backdrop disabled: never build mask
+  assert.equal(
+    shouldBuildClipSvgMask({ backdropEnabled: false, glOn: false, isPureRoundedRect: false }),
+    false
+  );
 });

@@ -20,6 +20,7 @@
 //!   (`notify_armed` guarded under the same mutex as the frame slot), guaranteeing zero IPC floods
 //!   and zero lost wakeups.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -52,6 +53,8 @@ pub enum CaptureBackendKind {
     #[default]
     Idle,
     Dxgi,
+    /// Cold-start single GDI seed used only before DXGI has received its first DWM present.
+    GdiSeed,
     GdiFallback,
 }
 
@@ -72,6 +75,52 @@ impl CaptureTarget {
     }
 }
 
+/// Bounded ring-buffer capacity for per-frame correlated stage timings.
+const STAGE_TRACE_CAP: usize = 64;
+
+/// Granular per-stage capture durations (microseconds) correlated by frame `seq`.
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureStageBreakdown {
+    pub dxgi_acquire_wait_us: u32,
+    pub gpu_copy_us: u32,
+    pub gpu_map_wait_us: u32,
+    pub cpu_swizzle_us: u32,
+}
+
+/// Correlated end-to-end Rust pipeline trace for one backdrop frame (`seq`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackdropFrameStageTrace {
+    pub seq: u64,
+    pub backend: CaptureBackendKind,
+    pub from_cache: bool,
+    pub out_width: u32,
+    pub out_height: u32,
+    pub payload_bytes: u32,
+    pub dxgi_acquire_wait_us: u32,
+    pub gpu_copy_us: u32,
+    pub gpu_map_wait_us: u32,
+    pub cpu_swizzle_us: u32,
+    pub publish_us: u32,
+    pub queue_wait_us: u32,
+    pub ipc_handler_us: u32,
+    pub ipc_fast_path: bool,
+    pub delivered: bool,
+    pub published_mono_us: u64,
+    pub delivered_mono_us: u64,
+}
+
+static PROCESS_ORIGIN: OnceLock<Instant> = OnceLock::new();
+
+#[inline]
+fn mono_us() -> u64 {
+    PROCESS_ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_micros() as u64
+}
+
 #[derive(Debug, Clone)]
 pub struct CapturedFrame {
     pub seq: u64,
@@ -83,6 +132,7 @@ pub struct CapturedFrame {
     pub bytes: Vec<u8>,
     pub capture_duration_us: u32,
     pub backend: CaptureBackendKind,
+    pub published_mono_us: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -98,8 +148,26 @@ pub struct BackdropCaptureMetrics {
     pub frames_skipped_outside_dirty: u64,
     pub recovery_restarts: u64,
     pub queue_depth: usize,
+    /// Last capture execution duration in microseconds (strictly excluding `AcquireNextFrame` wait).
     pub last_capture_us: u32,
     pub avg_capture_us: u32,
+    /// Live DXGI Desktop Duplication presents copied from DWM.
+    pub dxgi_frames_captured: u64,
+    /// Target-resize / fresh frames satisfied directly from DXGI's cached GPU desktop surface
+    /// without blocking on `AcquireNextFrame` or invoking GDI.
+    pub dxgi_cached_crops: u64,
+    /// Cold-start GDI seed frames (honestly attributed, never labeled DXGI).
+    pub gdi_seed_frames: u64,
+    /// Full GDI fallback frames when DXGI Desktop Duplication is unavailable or lost.
+    pub gdi_fallback_frames: u64,
+    /// Pure DXGI GPU-copy + staging Map + BGRA->RGBA swizzle latency (excludes `AcquireNextFrame` wait).
+    pub last_dxgi_capture_us: u32,
+    pub avg_dxgi_capture_us: u32,
+    /// Pure GDI seed / fallback capture latency.
+    pub last_gdi_capture_us: u32,
+    pub avg_gdi_capture_us: u32,
+    /// Last kernel `AcquireNextFrame` wait duration in microseconds (tracked separately from capture time).
+    pub last_acquire_wait_us: u32,
     pub last_seq: u64,
     pub target_width: i32,
     pub target_height: i32,
@@ -145,8 +213,18 @@ pub struct LatestFrameSlot {
     frames_skipped_unchanged: u64,
     frames_skipped_outside_dirty: u64,
     recovery_restarts: u64,
+    dxgi_frames_captured: u64,
+    dxgi_cached_crops: u64,
+    gdi_seed_frames: u64,
+    gdi_fallback_frames: u64,
     last_capture_us: u32,
     avg_capture_us_f: f64,
+    last_dxgi_capture_us: u32,
+    avg_dxgi_capture_us_f: f64,
+    last_gdi_capture_us: u32,
+    avg_gdi_capture_us_f: f64,
+    last_acquire_wait_us: u32,
+    stage_traces: VecDeque<BackdropFrameStageTrace>,
 }
 
 impl LatestFrameSlot {
@@ -207,6 +285,21 @@ impl LatestFrameSlot {
         self.backend = backend;
     }
 
+    pub fn record_acquire_wait(&mut self, wait_us: u32) {
+        self.last_acquire_wait_us = wait_us;
+    }
+
+    pub fn record_cold_start_gdi_seed(&mut self, capture_us: u32) {
+        self.gdi_seed_frames += 1;
+        self.last_gdi_capture_us = capture_us;
+        if self.avg_gdi_capture_us_f == 0.0 {
+            self.avg_gdi_capture_us_f = capture_us as f64;
+        } else {
+            self.avg_gdi_capture_us_f =
+                self.avg_gdi_capture_us_f * 0.85 + (capture_us as f64) * 0.15;
+        }
+    }
+
     /// Publishes a freshly captured RGBA packet (`[w LE, h LE, RGBA...]`).
     ///
     /// - If the hash and target match the last published frame AND no fresh frame was requested,
@@ -221,10 +314,46 @@ impl LatestFrameSlot {
         capture_duration_us: u32,
         backend: CaptureBackendKind,
     ) -> (bool, bool) {
+        self.publish_with_origin(target, bytes, capture_duration_us, backend, false)
+    }
+
+    /// Same as `publish`, additionally recording whether a `Dxgi` frame came from GPU-cached
+    /// desktop cropping (so resize/spring crops are distinguishable from fresh DWM presents).
+    pub fn publish_with_origin(
+        &mut self,
+        target: CaptureTarget,
+        bytes: Vec<u8>,
+        capture_duration_us: u32,
+        backend: CaptureBackendKind,
+        from_dxgi_cache: bool,
+    ) -> (bool, bool) {
+        self.publish_traced(
+            target,
+            bytes,
+            capture_duration_us,
+            backend,
+            from_dxgi_cache,
+            CaptureStageBreakdown::default(),
+        )
+    }
+
+    /// Publishes a frame together with its granular stage breakdown, recording a correlated entry
+    /// keyed by `seq` in the bounded 64-frame trace ring buffer.
+    pub fn publish_traced(
+        &mut self,
+        target: CaptureTarget,
+        bytes: Vec<u8>,
+        capture_duration_us: u32,
+        backend: CaptureBackendKind,
+        from_dxgi_cache: bool,
+        stages: CaptureStageBreakdown,
+    ) -> (bool, bool) {
+        let t_pub = Instant::now();
         if bytes.len() < 8 {
             self.recycle_buffer(bytes);
             return (false, false);
         }
+        let payload_bytes = bytes.len().min(u32::MAX as usize) as u32;
         let width = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
         let height = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
         let hash = frame_hash(&bytes);
@@ -237,6 +366,29 @@ impl LatestFrameSlot {
         } else {
             self.avg_capture_us_f =
                 self.avg_capture_us_f * 0.85 + (capture_duration_us as f64) * 0.15;
+        }
+
+        // Strict per-backend latency attribution: GDI seeds / fallbacks NEVER pollute DXGI timings.
+        match backend {
+            CaptureBackendKind::Dxgi => {
+                self.last_dxgi_capture_us = capture_duration_us;
+                if self.avg_dxgi_capture_us_f == 0.0 {
+                    self.avg_dxgi_capture_us_f = capture_duration_us as f64;
+                } else {
+                    self.avg_dxgi_capture_us_f =
+                        self.avg_dxgi_capture_us_f * 0.85 + (capture_duration_us as f64) * 0.15;
+                }
+            }
+            CaptureBackendKind::GdiSeed | CaptureBackendKind::GdiFallback => {
+                self.last_gdi_capture_us = capture_duration_us;
+                if self.avg_gdi_capture_us_f == 0.0 {
+                    self.avg_gdi_capture_us_f = capture_duration_us as f64;
+                } else {
+                    self.avg_gdi_capture_us_f =
+                        self.avg_gdi_capture_us_f * 0.85 + (capture_duration_us as f64) * 0.15;
+                }
+            }
+            CaptureBackendKind::Idle => {}
         }
 
         if !force
@@ -254,7 +406,20 @@ impl LatestFrameSlot {
         self.last_published_target = target;
         self.served_fresh_gen = self.fresh_gen;
         self.frames_captured += 1;
+        match backend {
+            CaptureBackendKind::Dxgi => {
+                if from_dxgi_cache {
+                    self.dxgi_cached_crops += 1;
+                } else {
+                    self.dxgi_frames_captured += 1;
+                }
+            }
+            CaptureBackendKind::GdiSeed => self.gdi_seed_frames += 1,
+            CaptureBackendKind::GdiFallback => self.gdi_fallback_frames += 1,
+            CaptureBackendKind::Idle => {}
+        }
 
+        let published_mono_us = mono_us();
         let next = CapturedFrame {
             seq: self.seq,
             hash,
@@ -264,14 +429,60 @@ impl LatestFrameSlot {
             bytes,
             capture_duration_us,
             backend,
+            published_mono_us,
         };
         if let Some(old) = self.latest.replace(next) {
             self.frames_superseded += 1;
             self.recycle_buffer(old.bytes);
         }
 
+        let publish_us = t_pub.elapsed().as_micros().min(u32::MAX as u128) as u32;
+        if self.stage_traces.len() >= STAGE_TRACE_CAP {
+            self.stage_traces.pop_front();
+        }
+        self.stage_traces.push_back(BackdropFrameStageTrace {
+            seq: self.seq,
+            backend,
+            from_cache: from_dxgi_cache,
+            out_width: width,
+            out_height: height,
+            payload_bytes,
+            dxgi_acquire_wait_us: stages.dxgi_acquire_wait_us,
+            gpu_copy_us: stages.gpu_copy_us,
+            gpu_map_wait_us: stages.gpu_map_wait_us,
+            cpu_swizzle_us: stages.cpu_swizzle_us,
+            publish_us,
+            queue_wait_us: 0,
+            ipc_handler_us: 0,
+            ipc_fast_path: false,
+            delivered: false,
+            published_mono_us,
+            delivered_mono_us: 0,
+        });
+
         let should_notify = std::mem::replace(&mut self.notify_armed, false);
         (true, should_notify)
+    }
+
+    pub fn record_ipc_delivery(
+        &mut self,
+        seq: u64,
+        queue_wait_us: u32,
+        ipc_handler_us: u32,
+        ipc_fast_path: bool,
+        delivered_mono_us: u64,
+    ) {
+        if let Some(entry) = self.stage_traces.iter_mut().rev().find(|e| e.seq == seq) {
+            entry.queue_wait_us = queue_wait_us;
+            entry.ipc_handler_us = ipc_handler_us;
+            entry.ipc_fast_path = ipc_fast_path;
+            entry.delivered = true;
+            entry.delivered_mono_us = delivered_mono_us;
+        }
+    }
+
+    pub fn snapshot_stage_traces(&self) -> Vec<BackdropFrameStageTrace> {
+        self.stage_traces.iter().cloned().collect()
     }
 
     /// Consumes the newest frame if available and newer than `last_delivered_seq`, re-arming
@@ -347,6 +558,15 @@ impl LatestFrameSlot {
             queue_depth: self.queue_depth(),
             last_capture_us: self.last_capture_us,
             avg_capture_us: self.avg_capture_us_f.round() as u32,
+            dxgi_frames_captured: self.dxgi_frames_captured,
+            dxgi_cached_crops: self.dxgi_cached_crops,
+            gdi_seed_frames: self.gdi_seed_frames,
+            gdi_fallback_frames: self.gdi_fallback_frames,
+            last_dxgi_capture_us: self.last_dxgi_capture_us,
+            avg_dxgi_capture_us: self.avg_dxgi_capture_us_f.round() as u32,
+            last_gdi_capture_us: self.last_gdi_capture_us,
+            avg_gdi_capture_us: self.avg_gdi_capture_us_f.round() as u32,
+            last_acquire_wait_us: self.last_acquire_wait_us,
             last_seq: self.seq,
             target_width: target.width,
             target_height: target.height,
@@ -394,6 +614,28 @@ pub fn any_dxgi_change_intersects(
     false
 }
 
+/// Clamps DXGI dirty rects to `[0..tex_w, 0..tex_h]` and drops empty rects so incremental
+/// `CopySubresourceRegion` updates into `cached_desktop` are always bounds-safe and bit-exact.
+pub fn clamp_dirty_rects_for_cache(
+    dirty_rects: &[(i32, i32, i32, i32)],
+    tex_w: u32,
+    tex_h: u32,
+) -> Vec<(u32, u32, u32, u32)> {
+    let max_x = tex_w as i32;
+    let max_y = tex_h as i32;
+    let mut out = Vec::with_capacity(dirty_rects.len());
+    for &(l, t, r, b) in dirty_rects {
+        let x0 = l.clamp(0, max_x);
+        let y0 = t.clamp(0, max_y);
+        let x1 = r.clamp(0, max_x);
+        let y1 = b.clamp(0, max_y);
+        if x1 > x0 && y1 > y0 {
+            out.push((x0 as u32, y0 as u32, x1 as u32, y1 as u32));
+        }
+    }
+    out
+}
+
 /// Computes the adaptive GDI fallback sleep interval: stays fast while frames change and backs
 /// off smoothly toward `GDI_IDLE_MAX_INTERVAL` when the desktop is static.
 pub fn next_gdi_fallback_interval(current: Duration, changed: bool) -> Duration {
@@ -419,7 +661,7 @@ mod dxgi {
         D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Resource, ID3D11Texture2D,
         D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         D3D11_CREATE_DEVICE_SINGLETHREADED, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
-        D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+        D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING,
     };
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
@@ -432,7 +674,9 @@ mod dxgi {
         DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT,
     };
 
-    use super::{any_dxgi_change_intersects, CaptureTarget};
+    use super::{
+        any_dxgi_change_intersects, clamp_dirty_rects_for_cache, CaptureStageBreakdown, CaptureTarget,
+    };
     use crate::platform::backdrop_sampler::{
         clamp_capture_box_to_monitor, pack_bgra_region_to_rgba, ClampedMonitorRegion,
     };
@@ -447,12 +691,22 @@ mod dxgi {
     }
 
     pub enum DxgiAcquireOutcome {
-        /// Frame captured and encoded into `out`.
-        Captured,
-        /// No DWM frame arrived within timeout.
-        Timeout,
+        /// Live DWM present captured and encoded into `out`.
+        /// `capture_us` strictly measures post-`AcquireNextFrame` dirty-check + GPU copy + map + swizzle.
+        Captured {
+            capture_us: u32,
+            stages: CaptureStageBreakdown,
+        },
+        /// Target resized or fresh frame requested on a static desktop: cropped directly from
+        /// DXGI's GPU-cached desktop surface without waiting for a new DWM present or calling GDI.
+        CachedCrop {
+            capture_us: u32,
+            stages: CaptureStageBreakdown,
+        },
+        /// No DWM frame arrived within timeout and no cached desktop crop was needed/available.
+        Timeout { wait_us: u32 },
         /// DWM frame arrived, but only cursor moved or dirty/move rects missed the Island.
-        SkippedOutsideTarget,
+        SkippedOutsideTarget { wait_us: u32 },
         /// Duplicator lost access or output changed; caller must tear down and reinitialize.
         Lost,
     }
@@ -465,6 +719,12 @@ mod dxgi {
         staging: Option<ID3D11Texture2D>,
         staging_w: u32,
         staging_h: u32,
+        /// GPU-resident copy of the latest DWM composed monitor surface (`D3D11_USAGE_DEFAULT`).
+        /// Updated via async VRAM-to-VRAM `CopyResource` on every presented frame so Island
+        /// hover/collapse resizes on a static desktop re-crop in <1ms via DXGI with zero GDI seeds.
+        cached_desktop: Option<ID3D11Texture2D>,
+        cached_w: u32,
+        cached_h: u32,
         dirty_buf: Vec<RECT>,
         move_buf: Vec<DXGI_OUTDUPL_MOVE_RECT>,
         dirty_tuples: Vec<(i32, i32, i32, i32)>,
@@ -584,6 +844,9 @@ mod dxgi {
                     staging: None,
                     staging_w: 0,
                     staging_h: 0,
+                    cached_desktop: None,
+                    cached_w: 0,
+                    cached_h: 0,
                     dirty_buf: Vec::new(),
                     move_buf: Vec::new(),
                     dirty_tuples: Vec::new(),
@@ -603,6 +866,178 @@ mod dxgi {
 
         pub fn has_presented_frame(&self) -> bool {
             self.has_presented_frame
+        }
+
+        pub fn has_cached_desktop(&self) -> bool {
+            self.cached_desktop.is_some()
+        }
+
+        fn ensure_cached_desktop(&mut self, w: u32, h: u32) -> Option<ID3D11Texture2D> {
+            if let Some(ref tex) = self.cached_desktop {
+                if self.cached_w == w && self.cached_h == h {
+                    return Some(tex.clone());
+                }
+            }
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: w,
+                Height: h,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: 0,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut tex: Option<ID3D11Texture2D> = None;
+            unsafe {
+                self.device
+                    .CreateTexture2D(&desc, None, Some(&mut tex))
+                    .ok()?;
+            }
+            let tex = tex?;
+            self.cached_w = w;
+            self.cached_h = h;
+            self.cached_desktop = Some(tex.clone());
+            Some(tex)
+        }
+
+        /// Synchronizes `cached_desktop` with the latest presented DWM surface on the same adapter
+        /// & immediate context.
+        ///
+        /// - Cold-start or resolution change (`cached_w != tex_w || cached_h != tex_h`): recreates
+        ///   `cached_desktop` and runs full `CopyResource` so no stale dimensions can survive.
+        /// - Incremental dirty-only frames (`use_dirty_rects` with `move_tuples.is_empty()` and
+        ///   `1..=16` dirty rects): copies ONLY the clamped dirty boxes via `CopySubresourceRegion`,
+        ///   keeping `cached_desktop` 100% bit-exact with zero staleness and minimal GPU bandwidth.
+        /// - Otherwise: runs async full `CopyResource`.
+        unsafe fn sync_cached_desktop(
+            &mut self,
+            desktop_tex: &ID3D11Texture2D,
+            tex_w: u32,
+            tex_h: u32,
+            use_dirty_rects: bool,
+        ) {
+            let had_matching_cache =
+                self.cached_desktop.is_some() && self.cached_w == tex_w && self.cached_h == tex_h;
+            let Some(cached) = self.ensure_cached_desktop(tex_w, tex_h) else {
+                return;
+            };
+            let (Ok(dst_r), Ok(src_r)) = (
+                cached.cast::<ID3D11Resource>(),
+                desktop_tex.cast::<ID3D11Resource>(),
+            ) else {
+                return;
+            };
+
+            if had_matching_cache
+                && use_dirty_rects
+                && self.move_tuples.is_empty()
+                && !self.dirty_tuples.is_empty()
+                && self.dirty_tuples.len() <= 16
+            {
+                let clamped = clamp_dirty_rects_for_cache(&self.dirty_tuples, tex_w, tex_h);
+                if !clamped.is_empty() {
+                    for (x0, y0, x1, y1) in clamped {
+                        let src_box = D3D11_BOX {
+                            left: x0,
+                            top: y0,
+                            front: 0,
+                            right: x1,
+                            bottom: y1,
+                            back: 1,
+                        };
+                        self.context.CopySubresourceRegion(
+                            &dst_r,
+                            0,
+                            x0,
+                            y0,
+                            0,
+                            &src_r,
+                            0,
+                            Some(&src_box),
+                        );
+                    }
+                    return;
+                }
+            }
+
+            self.context.CopyResource(&dst_r, &src_r);
+        }
+
+        unsafe fn copy_and_pack_texture(
+            &mut self,
+            src_tex: &ID3D11Texture2D,
+            tex_w: u32,
+            tex_h: u32,
+            region: &ClampedMonitorRegion,
+            target: CaptureTarget,
+            out: &mut Vec<u8>,
+        ) -> Option<(bool, u32, u32, u32)> {
+            if region.src_x1 > tex_w || region.src_y1 > tex_h {
+                return None;
+            }
+            let copy_w = region.copy_w();
+            let copy_h = region.copy_h();
+            let t_copy_sub = std::time::Instant::now();
+            let staging = self.ensure_staging(copy_w, copy_h)?;
+            let src_box = D3D11_BOX {
+                left: region.src_x0,
+                top: region.src_y0,
+                front: 0,
+                right: region.src_x1,
+                bottom: region.src_y1,
+                back: 1,
+            };
+            let dst_res: ID3D11Resource = staging.cast().ok()?;
+            let src_res: ID3D11Resource = src_tex.cast().ok()?;
+            self.context.CopySubresourceRegion(
+                &dst_res,
+                0,
+                0,
+                0,
+                0,
+                &src_res,
+                0,
+                Some(&src_box),
+            );
+            let gpu_copy_us = t_copy_sub.elapsed().as_micros().min(u32::MAX as u128) as u32;
+
+            let t_map = std::time::Instant::now();
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            if self
+                .context
+                .Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .is_err()
+            {
+                return None;
+            }
+            let gpu_map_wait_us = t_map.elapsed().as_micros().min(u32::MAX as u128) as u32;
+
+            let t_swizzle = std::time::Instant::now();
+            let ok = if !mapped.pData.is_null() {
+                let row_pitch = mapped.RowPitch as usize;
+                let total_mapped = row_pitch.saturating_mul(copy_h as usize);
+                let src_slice =
+                    std::slice::from_raw_parts(mapped.pData as *const u8, total_mapped);
+                pack_bgra_region_to_rgba(
+                    src_slice,
+                    row_pitch,
+                    region,
+                    target.out_width as usize,
+                    target.out_height as usize,
+                    out,
+                )
+            } else {
+                false
+            };
+            self.context.Unmap(&dst_res, 0);
+            let cpu_swizzle_us = t_swizzle.elapsed().as_micros().min(u32::MAX as u128) as u32;
+            Some((ok, gpu_copy_us, gpu_map_wait_us, cpu_swizzle_us))
         }
 
         fn ensure_staging(&mut self, w: u32, h: u32) -> Option<ID3D11Texture2D> {
@@ -718,6 +1153,10 @@ mod dxgi {
 
         /// Acquires the next DWM frame (blocking up to `timeout_ms`) and, if it intersects
         /// `target`, copies ONLY the clamped Island rect into `out`.
+        ///
+        /// When `AcquireNextFrame` times out on a static desktop during a resize or fresh request
+        /// and a GPU-cached desktop surface is available, immediately re-crops from the cached GPU
+        /// surface in <1 ms instead of falling back to GDI.
         pub fn acquire_region(
             &mut self,
             target: CaptureTarget,
@@ -735,16 +1174,52 @@ mod dxgi {
                 return DxgiAcquireOutcome::Lost;
             };
 
+            let target_changed = target != self.last_captured_target;
+
             unsafe {
+                let t_wait = std::time::Instant::now();
                 let mut frame_info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource: Option<IDXGIResource> = None;
                 let res =
                     self.duplication
                         .AcquireNextFrame(timeout_ms, &mut frame_info, &mut resource);
+                let wait_us = t_wait.elapsed().as_micros().min(u32::MAX as u128) as u32;
+
                 if let Err(err) = res {
                     let code = err.code();
                     if code == DXGI_ERROR_WAIT_TIMEOUT {
-                        return DxgiAcquireOutcome::Timeout;
+                        if (force_copy || target_changed) && self.cached_desktop.is_some() {
+                            if let Some(cached) = self.cached_desktop.clone() {
+                                let (cw, ch) = (self.cached_w, self.cached_h);
+                                let t_copy = std::time::Instant::now();
+                                match self.copy_and_pack_texture(
+                                    &cached, cw, ch, &region, target, out,
+                                ) {
+                                    Some((true, gpu_copy_us, gpu_map_wait_us, cpu_swizzle_us)) => {
+                                        let capture_us = t_copy
+                                            .elapsed()
+                                            .as_micros()
+                                            .min(u32::MAX as u128)
+                                            as u32;
+                                        self.last_captured_target = target;
+                                        return DxgiAcquireOutcome::CachedCrop {
+                                            capture_us,
+                                            stages: CaptureStageBreakdown {
+                                                dxgi_acquire_wait_us: wait_us,
+                                                gpu_copy_us,
+                                                gpu_map_wait_us,
+                                                cpu_swizzle_us,
+                                            },
+                                        };
+                                    }
+                                    Some((false, _, _, _)) => {}
+                                    // Device lost / Map failure / resolution out of bounds:
+                                    // trigger clean DXGI recovery instead of stalling in Timeout.
+                                    None => return DxgiAcquireOutcome::Lost,
+                                }
+                            }
+                        }
+                        return DxgiAcquireOutcome::Timeout { wait_us };
                     }
                     if code == DXGI_ERROR_ACCESS_LOST
                         || code == DXGI_ERROR_INVALID_CALL
@@ -757,34 +1232,49 @@ mod dxgi {
                 }
                 let _release_guard = FrameReleaseGuard(self.duplication.clone());
 
-                let target_changed = target != self.last_captured_target;
+                // Measure pure DXGI post-acquire processing (dirty-rect query + GPU copy + map + swizzle).
+                let t_copy = std::time::Instant::now();
+
                 let desktop_updated =
                     frame_info.LastPresentTime != 0 || frame_info.AccumulatedFrames > 0;
 
                 // Pointer-only update (LastPresentTime == 0): never copy unless we still need
-                // an initial/forced copy of an already-presented desktop surface.
+                // a forced/resized crop. When `cached_desktop` is populated, crop from our
+                // verified GPU snapshot instead of reading driver-dependent pointer-only frames.
                 if !desktop_updated {
                     if !self.has_presented_frame {
-                        return DxgiAcquireOutcome::Timeout;
+                        return DxgiAcquireOutcome::Timeout { wait_us };
                     }
                     if !force_copy && !target_changed {
-                        return DxgiAcquireOutcome::SkippedOutsideTarget;
+                        return DxgiAcquireOutcome::SkippedOutsideTarget { wait_us };
+                    }
+                    if let Some(cached) = self.cached_desktop.clone() {
+                        let (cw, ch) = (self.cached_w, self.cached_h);
+                        match self.copy_and_pack_texture(&cached, cw, ch, &region, target, out) {
+                            Some((true, gpu_copy_us, gpu_map_wait_us, cpu_swizzle_us)) => {
+                                let capture_us =
+                                    t_copy.elapsed().as_micros().min(u32::MAX as u128) as u32;
+                                self.last_captured_target = target;
+                                return DxgiAcquireOutcome::CachedCrop {
+                                    capture_us,
+                                    stages: CaptureStageBreakdown {
+                                        dxgi_acquire_wait_us: wait_us,
+                                        gpu_copy_us,
+                                        gpu_map_wait_us,
+                                        cpu_swizzle_us,
+                                    },
+                                };
+                            }
+                            Some((false, _, _, _)) => return DxgiAcquireOutcome::Timeout { wait_us },
+                            None => return DxgiAcquireOutcome::Lost,
+                        }
                     }
                 } else {
                     self.has_presented_frame = true;
                 }
 
-                // Dirty/move rect intersection culling: skip GPU copy when window movement or
-                // repaint happened elsewhere on the screen!
-                if !force_copy
-                    && !target_changed
-                    && !self.frame_touches_region(&frame_info, &region)
-                {
-                    return DxgiAcquireOutcome::SkippedOutsideTarget;
-                }
-
                 let Some(resource) = resource else {
-                    return DxgiAcquireOutcome::Timeout;
+                    return DxgiAcquireOutcome::Timeout { wait_us };
                 };
                 let Ok(desktop_tex) = resource.cast::<ID3D11Texture2D>() else {
                     return DxgiAcquireOutcome::Lost;
@@ -797,78 +1287,55 @@ mod dxgi {
                     return DxgiAcquireOutcome::Lost;
                 }
 
-                // Clamp against actual texture dimensions in case mode changed mid-frame.
-                let max_w = tex_desc.Width;
-                let max_h = tex_desc.Height;
-                if region.src_x1 > max_w || region.src_y1 > max_h {
-                    return DxgiAcquireOutcome::Lost;
-                }
-
-                let copy_w = region.copy_w();
-                let copy_h = region.copy_h();
-                let Some(staging) = self.ensure_staging(copy_w, copy_h) else {
-                    return DxgiAcquireOutcome::Lost;
-                };
-
-                let src_box = D3D11_BOX {
-                    left: region.src_x0,
-                    top: region.src_y0,
-                    front: 0,
-                    right: region.src_x1,
-                    bottom: region.src_y1,
-                    back: 1,
-                };
-                let dst_res: ID3D11Resource = match staging.cast() {
-                    Ok(r) => r,
-                    Err(_) => return DxgiAcquireOutcome::Lost,
-                };
-                let src_res: ID3D11Resource = match desktop_tex.cast() {
-                    Ok(r) => r,
-                    Err(_) => return DxgiAcquireOutcome::Lost,
-                };
-                self.context.CopySubresourceRegion(
-                    &dst_res,
-                    0,
-                    0,
-                    0,
-                    0,
-                    &src_res,
-                    0,
-                    Some(&src_box),
-                );
-
-                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                if self
-                    .context
-                    .Map(&dst_res, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-                    .is_err()
+                // Dirty/move rect intersection culling: skip staging Map & CPU swizzle when
+                // window movement or repaint happened elsewhere on the screen!
+                if !force_copy
+                    && !target_changed
+                    && !self.frame_touches_region(&frame_info, &region)
                 {
-                    return DxgiAcquireOutcome::Lost;
+                    // Synchronize `cached_desktop` incrementally via dirty-rect CopySubresourceRegion
+                    // (or full CopyResource on first frame / move rects / resolution change) so no
+                    // stale region can ever persist when the Island later expands.
+                    if desktop_updated {
+                        self.sync_cached_desktop(&desktop_tex, tex_desc.Width, tex_desc.Height, true);
+                    }
+                    return DxgiAcquireOutcome::SkippedOutsideTarget { wait_us };
                 }
 
-                let ok = if !mapped.pData.is_null() {
-                    let row_pitch = mapped.RowPitch as usize;
-                    let total_mapped = row_pitch.saturating_mul(copy_h as usize);
-                    let src_slice =
-                        std::slice::from_raw_parts(mapped.pData as *const u8, total_mapped);
-                    pack_bgra_region_to_rgba(
-                        src_slice,
-                        row_pitch,
-                        &region,
-                        target.out_width as usize,
-                        target.out_height as usize,
-                        out,
-                    )
-                } else {
-                    false
-                };
-                self.context.Unmap(&dst_res, 0);
+                // Copy & Map ONLY the tiny Island rect FIRST so synchronous `Map(D3D11_MAP_READ)`
+                // never stalls behind a full-monitor `CopyResource` in the D3D11 command queue!
+                let pack_result = self.copy_and_pack_texture(
+                    &desktop_tex,
+                    tex_desc.Width,
+                    tex_desc.Height,
+                    &region,
+                    target,
+                    out,
+                );
+                let capture_us = t_copy.elapsed().as_micros().min(u32::MAX as u128) as u32;
 
-                if ok {
-                    self.last_captured_target = target;
-                    DxgiAcquireOutcome::Captured
-                } else {
-                    DxgiAcquireOutcome::Timeout
+                // Enqueue the async VRAM-to-VRAM snapshot AFTER `Unmap` (runs in background on GPU
+                // while CPU publishes & transfers IPC, keeping future hover crops sub-ms with zero
+                // critical-path stall).
+                if desktop_updated {
+                    self.sync_cached_desktop(&desktop_tex, tex_desc.Width, tex_desc.Height, false);
+                }
+
+                match pack_result {
+                    Some((true, gpu_copy_us, gpu_map_wait_us, cpu_swizzle_us)) => {
+                        self.last_captured_target = target;
+                        DxgiAcquireOutcome::Captured {
+                            capture_us,
+                            stages: CaptureStageBreakdown {
+                                dxgi_acquire_wait_us: wait_us,
+                                gpu_copy_us,
+                                gpu_map_wait_us,
+                                cpu_swizzle_us,
+                            },
+                        }
+                    }
+                    Some((false, _, _, _)) => DxgiAcquireOutcome::Timeout { wait_us },
+                    None => DxgiAcquireOutcome::Lost,
                 }
             }
         }
@@ -983,12 +1450,91 @@ pub fn metrics() -> BackdropCaptureMetrics {
         .unwrap_or_default()
 }
 
-/// Non-blocking latest-frame-wins read used by `capture_island_backdrop`.
+/// Returns the bounded ring buffer of correlated per-frame stage traces (newest last, up to 64).
+pub fn stage_traces() -> Vec<BackdropFrameStageTrace> {
+    service()
+        .slot
+        .lock()
+        .map(|s| s.snapshot_stage_traces())
+        .unwrap_or_default()
+}
+
+/// Records IPC delivery latency & fast-path attribution against the correlated frame `seq`.
+pub fn record_ipc_delivery(
+    seq: u64,
+    published_mono_us: u64,
+    ipc_handler_us: u32,
+    ipc_fast_path: bool,
+) {
+    let delivered_mono_us = mono_us();
+    let queue_wait_us = delivered_mono_us
+        .saturating_sub(published_mono_us)
+        .min(u32::MAX as u64) as u32;
+    if let Ok(mut s) = service().slot.lock() {
+        s.record_ipc_delivery(
+            seq,
+            queue_wait_us,
+            ipc_handler_us,
+            ipc_fast_path,
+            delivered_mono_us,
+        );
+    }
+}
+
+/// Records a cold-start GDI seed performed by the IPC handler when the worker hadn't produced its
+/// first frame yet, ensuring every GDI capture is attributed accurately in telemetry.
+pub fn record_cold_start_gdi_seed(capture_us: u32) {
+    let svc = service();
+    if let Ok(mut s) = svc.slot.lock() {
+        s.record_cold_start_gdi_seed(capture_us);
+    }
+}
+
+/// Zero-blocking fast path used inline by `capture_island_backdrop` before resorting to
+/// `tokio::task::spawn_blocking`.
+///
+/// Returns `Some(FrameTakeResult)` immediately (<5 µs, no thread-pool context switch) whenever
+/// the capture target hasn't changed and `fresh` is false, or whenever a matching frame is already
+/// resident in `LatestFrameSlot`. Returns `None` only when the caller needs to wait on the worker.
+pub fn try_fetch_latest_frame_fast(
+    app: &AppHandle,
+    target: CaptureTarget,
+    fresh: bool,
+) -> Option<FrameTakeResult> {
+    if !target.is_valid() {
+        return None;
+    }
+    ensure_worker_started();
+    let svc = service();
+
+    let target_changed = {
+        let mut c = svc.ctrl.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = c.target != target || !c.active;
+        if changed {
+            return None;
+        }
+        c.overlay_visible = true;
+        c.last_consumer_touch = Instant::now();
+        if c.app.is_none() {
+            c.app = Some(app.clone());
+        }
+        false
+    };
+
+    if fresh || target_changed {
+        return None;
+    }
+
+    let mut s = svc.slot.lock().unwrap_or_else(|e| e.into_inner());
+    Some(s.take_latest(false))
+}
+
+/// Non-blocking latest-frame-wins read used by `capture_island_backdrop` when `target` changed or
+/// `fresh` was requested.
 ///
 /// Updates the capture target rect, wakes the dedicated DXGI capture thread if paused, and
-/// returns the newest pre-captured frame immediately (or an 8-byte unchanged header when nothing
-/// behind the Island changed). Only blocks briefly (up to 60 ms) on cold-start / explicit
-/// `fresh` requests when the slot is completely empty so the first paint never flashes fallback.
+/// returns the newest pre-captured frame immediately (or waits briefly up to 45 ms when a resized
+/// or initial frame is needed — typically satisfied in ~1–9 ms from DXGI's cached desktop texture).
 pub fn fetch_latest_frame(
     app: &AppHandle,
     target: CaptureTarget,
@@ -1027,10 +1573,27 @@ pub fn fetch_latest_frame(
                 return Some(s.take_latest(false));
             }
         }
-        // Wake worker and wait briefly for the initial/resized frame (bounded at 60 ms).
+        // If `!fresh` and this exact target was already published & delivered, avoid burning the
+        // wait timeout waiting for an unchanged hash that will not re-publish.
+        if !fresh
+            && s.last_published_target == target
+            && s.last_delivered_seq == s.seq
+            && s.last_delivered_w == target.out_width as u32
+            && s.last_delivered_h == target.out_height as u32
+        {
+            return Some(s.take_latest(false));
+        }
+        // Disarm async `island:backdrop-ready` notifications while this IPC call is synchronously
+        // waiting on `slot_cv` so the worker never emits a redundant trailing event for the frame
+        // we are about to return directly (`take_latest` re-arms `notify_armed = true` on exit).
+        s.notify_armed = false;
+        // Wake worker and wait briefly for the initial/resized frame (bounded at 45 ms).
         svc.ctrl_cv.notify_one();
-        let deadline = Instant::now() + Duration::from_millis(60);
+        let deadline = Instant::now() + Duration::from_millis(45);
         while s.latest.as_ref().map(|f| f.target != target).unwrap_or(true) {
+            if !fresh && s.last_published_target == target && s.last_delivered_seq == s.seq {
+                break;
+            }
             let rem = deadline.saturating_duration_since(Instant::now());
             if rem.is_zero() {
                 break;
@@ -1096,10 +1659,14 @@ fn capture_worker_loop() {
                 if inactive_too_long && c.active {
                     c.active = false;
                 }
-                // Drop DXGI resources while parked so VRAM and DWM hooks are completely freed.
+                // Drop DXGI resources while parked so VRAM and DWM hooks are completely freed, and
+                // allow immediate DXGI re-open on wake (no spurious 5s GDI fallback delay).
                 #[cfg(windows)]
                 {
-                    dxgi_dup = None;
+                    if dxgi_dup.is_some() {
+                        dxgi_dup = None;
+                        last_dxgi_attempt = Instant::now() - DXGI_REPROBE_INTERVAL;
+                    }
                 }
                 if let Ok(mut s) = svc.slot.lock() {
                     s.set_backend(CaptureBackendKind::Idle);
@@ -1126,10 +1693,11 @@ fn capture_worker_loop() {
 
         #[cfg(windows)]
         {
-            // Re-open DXGI if Island moved to another monitor or reprobe timer elapsed.
+            // Re-open DXGI immediately if Island moved to another monitor, or after reprobe interval.
             if let Some(ref dup) = dxgi_dup {
                 if !dup.covers_target(target) {
                     dxgi_dup = None;
+                    last_dxgi_attempt = Instant::now() - DXGI_REPROBE_INTERVAL;
                 }
             }
             if dxgi_dup.is_none() && last_dxgi_attempt.elapsed() >= DXGI_REPROBE_INTERVAL {
@@ -1145,28 +1713,36 @@ fn capture_worker_loop() {
                 .take_spare_buffer(min_bytes);
 
             if let Some(ref mut dup) = dxgi_dup {
-                let t0 = Instant::now();
-                // Use short timeout when a fresh/initial frame is needed so we can seed via GDI
-                // immediately on a static desktop; otherwise block up to 25 ms in kernel (~0% CPU,
-                // while still reacting quickly to target resize/fresh requests).
-                let wait_ms = if force_fresh || target_changed || !dup.has_presented_frame() {
+                // Non-blocking poll (0 ms) when resizing/refreshing with a GPU-cached desktop
+                // surface ready: grabs a live DWM frame if available, else immediately crops from
+                // the cached GPU surface in <1 ms with zero 12ms wait and zero GDI seed.
+                // Steady-state kernel wait is bounded at 8 ms (down from 25 ms) so target changes
+                // wake promptly while still using ~0% CPU on a static desktop.
+                let need_immediate = force_fresh || target_changed;
+                let wait_ms = if need_immediate && dup.has_cached_desktop() {
+                    0
+                } else if need_immediate || !dup.has_presented_frame() {
                     12
                 } else {
-                    25
+                    8
                 };
-                match dup.acquire_region(target, wait_ms, force_fresh || target_changed, &mut buf) {
-                    dxgi::DxgiAcquireOutcome::Captured => {
-                        let dur_us = t0.elapsed().as_micros().min(u32::MAX as u128) as u32;
+                match dup.acquire_region(target, wait_ms, need_immediate, &mut buf) {
+                    dxgi::DxgiAcquireOutcome::Captured { capture_us, stages } => {
                         last_seen_target = target;
                         last_publish_at = Instant::now();
                         let (published, should_notify, seq) = {
                             let mut s = svc.slot.lock().unwrap_or_else(|e| e.into_inner());
-                            let (pub_ok, notify) =
-                                s.publish(target, buf, dur_us, CaptureBackendKind::Dxgi);
+                            s.record_acquire_wait(stages.dxgi_acquire_wait_us);
+                            let (pub_ok, notify) = s.publish_traced(
+                                target,
+                                buf,
+                                capture_us,
+                                CaptureBackendKind::Dxgi,
+                                false,
+                                stages,
+                            );
                             let seq = s.seq;
-                            if pub_ok {
-                                svc.slot_cv.notify_all();
-                            }
+                            svc.slot_cv.notify_all();
                             (pub_ok, notify, seq)
                         };
                         if published && should_notify {
@@ -1176,16 +1752,43 @@ fn capture_worker_loop() {
                         }
                         continue;
                     }
-                    dxgi::DxgiAcquireOutcome::SkippedOutsideTarget => {
+                    dxgi::DxgiAcquireOutcome::CachedCrop { capture_us, stages } => {
+                        last_seen_target = target;
+                        last_publish_at = Instant::now();
+                        let (published, should_notify, seq) = {
+                            let mut s = svc.slot.lock().unwrap_or_else(|e| e.into_inner());
+                            s.record_acquire_wait(stages.dxgi_acquire_wait_us);
+                            let (pub_ok, notify) = s.publish_traced(
+                                target,
+                                buf,
+                                capture_us,
+                                CaptureBackendKind::Dxgi,
+                                true,
+                                stages,
+                            );
+                            let seq = s.seq;
+                            svc.slot_cv.notify_all();
+                            (pub_ok, notify, seq)
+                        };
+                        if published && should_notify {
+                            if let Some(ref app) = app_opt {
+                                emit_frame_ready(app, seq);
+                            }
+                        }
+                        continue;
+                    }
+                    dxgi::DxgiAcquireOutcome::SkippedOutsideTarget { wait_us } => {
                         let mut s = svc.slot.lock().unwrap_or_else(|e| e.into_inner());
+                        s.record_acquire_wait(wait_us);
                         s.record_skipped_outside_dirty(CaptureBackendKind::Dxgi);
                         s.recycle_buffer(buf);
                         continue;
                     }
-                    dxgi::DxgiAcquireOutcome::Timeout => {
-                        // Static desktop right after launch or resize: seed ONE frame via reusable
-                        // GDI so the glass never waits blank for the user to move a window!
-                        if force_fresh || target_changed {
+                    dxgi::DxgiAcquireOutcome::Timeout { wait_us } => {
+                        // Cold-start static desktop BEFORE DXGI has ever observed a DWM present:
+                        // seed ONE frame via reusable GDI so glass is immediately populated, and
+                        // attribute it honestly as `CaptureBackendKind::GdiSeed` (NEVER `Dxgi`!).
+                        if need_immediate && !dup.has_cached_desktop() {
                             let g0 = Instant::now();
                             let ok = gdi_cap.capture_into(
                                 target.x,
@@ -1204,16 +1807,16 @@ fn capture_worker_loop() {
                                 let (published, should_notify, seq) = {
                                     let mut s =
                                         svc.slot.lock().unwrap_or_else(|e| e.into_inner());
-                                    let (pub_ok, notify) = s.publish(
+                                    s.record_acquire_wait(wait_us);
+                                    let (pub_ok, notify) = s.publish_with_origin(
                                         target,
                                         buf,
                                         dur_us,
-                                        CaptureBackendKind::Dxgi,
+                                        CaptureBackendKind::GdiSeed,
+                                        false,
                                     );
                                     let seq = s.seq;
-                                    if pub_ok {
-                                        svc.slot_cv.notify_all();
-                                    }
+                                    svc.slot_cv.notify_all();
                                     (pub_ok, notify, seq)
                                 };
                                 if published && should_notify {
@@ -1224,10 +1827,9 @@ fn capture_worker_loop() {
                                 continue;
                             }
                         }
-                        svc.slot
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .recycle_buffer(buf);
+                        let mut s = svc.slot.lock().unwrap_or_else(|e| e.into_inner());
+                        s.record_acquire_wait(wait_us);
+                        s.recycle_buffer(buf);
                         continue;
                     }
                     dxgi::DxgiAcquireOutcome::Lost => {
@@ -1265,9 +1867,7 @@ fn capture_worker_loop() {
                     let (pub_ok, notify) =
                         s.publish(target, buf, dur_us, CaptureBackendKind::GdiFallback);
                     let seq = s.seq;
-                    if pub_ok {
-                        svc.slot_cv.notify_all();
-                    }
+                    svc.slot_cv.notify_all();
                     (pub_ok, notify, seq)
                 };
                 gdi_interval = next_gdi_fallback_interval(gdi_interval, published);
@@ -1566,5 +2166,125 @@ mod tests {
         assert!(metrics().overlay_visible);
         pause();
         assert!(!metrics().active);
+    }
+
+    #[test]
+    fn backend_attribution_keeps_dxgi_gdi_seed_and_cached_crop_metrics_strictly_separated() {
+        let mut slot = LatestFrameSlot::new();
+        let target = CaptureTarget {
+            x: 100,
+            y: 0,
+            width: 320,
+            height: 80,
+            out_width: 320,
+            out_height: 80,
+        };
+        let target_expanded = CaptureTarget {
+            x: 50,
+            y: 0,
+            width: 520,
+            height: 260,
+            out_width: 520,
+            out_height: 260,
+        };
+
+        // 1. Cold-start GDI seed must be counted as gdi_seed_frames and NEVER pollute DXGI timings.
+        slot.record_acquire_wait(12_000);
+        assert_eq!(
+            slot.publish_with_origin(target, make_packet(8, 8, 10), 17_500, CaptureBackendKind::GdiSeed, false),
+            (true, true)
+        );
+        let m1 = slot.snapshot_metrics(true, true, target);
+        assert_eq!(m1.backend, CaptureBackendKind::GdiSeed);
+        assert_eq!(m1.gdi_seed_frames, 1);
+        assert_eq!(m1.dxgi_frames_captured, 0);
+        assert_eq!(m1.dxgi_cached_crops, 0);
+        assert_eq!(m1.last_gdi_capture_us, 17_500);
+        assert_eq!(m1.last_dxgi_capture_us, 0);
+        assert_eq!(m1.avg_dxgi_capture_us, 0);
+        assert_eq!(m1.last_acquire_wait_us, 12_000);
+
+        let _ = slot.take_latest(false);
+
+        // 2. Real DXGI live frame records pure DXGI latency cleanly.
+        slot.record_acquire_wait(8_100);
+        assert_eq!(
+            slot.publish_with_origin(target, make_packet(8, 8, 20), 850, CaptureBackendKind::Dxgi, false),
+            (true, true)
+        );
+        let _ = slot.take_latest(false);
+
+        // 3. Static-desktop resize cropped from DXGI GPU cache counts under dxgi_cached_crops (0 GDI seeds).
+        slot.record_acquire_wait(15);
+        assert_eq!(
+            slot.publish_with_origin(target_expanded, make_packet(8, 8, 30), 790, CaptureBackendKind::Dxgi, true),
+            (true, true)
+        );
+        let m2 = slot.snapshot_metrics(true, true, target_expanded);
+        assert_eq!(m2.backend, CaptureBackendKind::Dxgi);
+        assert_eq!(m2.dxgi_frames_captured, 1);
+        assert_eq!(m2.dxgi_cached_crops, 1);
+        assert_eq!(m2.gdi_seed_frames, 1);
+        assert_eq!(m2.gdi_fallback_frames, 0);
+        assert_eq!(m2.last_dxgi_capture_us, 790);
+        assert!(m2.avg_dxgi_capture_us < 1_000, "DXGI average must never include GDI or AcquireNextFrame wait");
+        assert_eq!(m2.last_gdi_capture_us, 17_500);
+        assert_eq!(m2.last_acquire_wait_us, 15);
+    }
+
+    #[test]
+    fn clamp_dirty_rects_for_cache_clips_out_of_bounds_and_drops_empty_rects() {
+        let dirty = vec![
+            (-20, -10, 100, 50),     // overhangs top-left -> (0, 0, 100, 50)
+            (1800, 1000, 2000, 1200), // overhangs bottom-right -> (1800, 1000, 1920, 1080)
+            (500, 500, 500, 600),    // zero width -> dropped
+            (2000, 100, 2100, 200),  // fully outside -> dropped
+            (10, 20, 30, 40),        // interior -> preserved
+        ];
+        let clamped = clamp_dirty_rects_for_cache(&dirty, 1920, 1080);
+        assert_eq!(
+            clamped,
+            vec![(0, 0, 100, 50), (1800, 1000, 1920, 1080), (10, 20, 30, 40)]
+        );
+    }
+
+    #[test]
+    fn stage_trace_ring_buffer_bounds_memory_and_correlates_by_seq() {
+        let mut slot = LatestFrameSlot::new();
+        let target = CaptureTarget {
+            x: 0,
+            y: 0,
+            width: 370,
+            height: 90,
+            out_width: 8,
+            out_height: 8,
+        };
+        for i in 0..80u8 {
+            let (pub_ok, _) = slot.publish_traced(
+                target,
+                make_packet(8, 8, i.wrapping_add(1)),
+                850,
+                CaptureBackendKind::Dxgi,
+                false,
+                CaptureStageBreakdown {
+                    dxgi_acquire_wait_us: 7_000,
+                    gpu_copy_us: 18,
+                    gpu_map_wait_us: 780,
+                    cpu_swizzle_us: 40,
+                },
+            );
+            assert!(pub_ok);
+            if let FrameTakeResult::NewFrame(f) = slot.take_latest(false) {
+                slot.record_ipc_delivery(f.seq, 3_200, 2, true, f.published_mono_us + 3_200);
+            }
+        }
+        let traces = slot.snapshot_stage_traces();
+        assert_eq!(traces.len(), STAGE_TRACE_CAP);
+        assert_eq!(traces.last().unwrap().seq, 80);
+        assert!(traces.last().unwrap().delivered);
+        assert!(traces.last().unwrap().ipc_fast_path);
+        assert_eq!(traces.last().unwrap().gpu_copy_us, 18);
+        assert_eq!(traces.last().unwrap().gpu_map_wait_us, 780);
+        assert_eq!(traces.last().unwrap().queue_wait_us, 3_200);
     }
 }

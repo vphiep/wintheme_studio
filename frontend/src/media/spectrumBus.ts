@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauriRuntime } from '../services/tauriClient';
 import type { AudioSpectrumFrame } from '../types/liquidGlass';
+
+function reportAudioDemand(subscribed: boolean) {
+  if (!isTauriRuntime()) return;
+  void invoke('set_audio_spectrum_subscribed', { subscribed }).catch(() => undefined);
+}
 
 /**
  * Shared, per-webview audio spectrum bus.
@@ -62,6 +68,7 @@ function startDevSynth() {
 function ensureListening() {
   startDevSynth();
   if (unlistenPromise || !isTauriRuntime()) return;
+  reportAudioDemand(true);
   unlistenPromise = listen<AudioSpectrumFrame>('audio:spectrum', (ev) => {
     latestFrame = ev.payload;
     listeners.forEach((fn) => fn(ev.payload));
@@ -74,9 +81,20 @@ function stopListeningIfIdle() {
     synthTimer = null;
   }
   if (listeners.size > 0 || !unlistenPromise) return;
+  reportAudioDemand(false);
   const pending = unlistenPromise;
   unlistenPromise = null;
   void pending.then((fn) => fn()).catch(() => undefined);
+}
+
+// Report idle state once on overlay/studio mount so the native WASAPI thread skips FFT when
+// nobody in this webview subscribes to audio:spectrum.
+if (typeof window !== 'undefined' && isTauriRuntime()) {
+  window.addEventListener('beforeunload', () => reportAudioDemand(false));
+  // Defer slightly so any synchronous first-render subscriber registers first.
+  window.setTimeout(() => {
+    if (listeners.size === 0) reportAudioDemand(false);
+  }, 150);
 }
 
 export function getLatestSpectrum(): AudioSpectrumFrame | undefined {

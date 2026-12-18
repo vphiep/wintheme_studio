@@ -89,10 +89,22 @@ pub struct MetricDelta {
     pub pct_change: f64,
 }
 
+/// Current report schema version. Incremented whenever test IDs, process attribution, or
+/// metric payload shapes change so incompatible baseline diffs are flagged explicitly.
+pub const HARNESS_SCHEMA_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegressionComparison {
     pub baseline_timestamp_utc: String,
+    #[serde(default)]
+    pub baseline_schema_version: u32,
+    #[serde(default)]
+    pub current_schema_version: u32,
+    #[serde(default)]
+    pub schema_compatible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_warning: Option<String>,
     pub status_changes: Vec<StatusChange>,
     pub metric_deltas: Vec<MetricDelta>,
     pub has_regressions: bool,
@@ -119,7 +131,7 @@ impl HarnessReport {
     ) -> Self {
         let summary = compute_summary(&results);
         Self {
-            schema_version: 1,
+            schema_version: HARNESS_SCHEMA_VERSION,
             timestamp_utc: Utc::now().to_rfc3339(),
             environment,
             summary,
@@ -155,8 +167,17 @@ pub fn compute_summary(results: &[TestCaseResult]) -> ReportSummary {
     s
 }
 
-/// Computes before/after status and key latency/memory metric diffs against a baseline JSON report.
+/// Computes before/after status and key latency/memory metric diffs against a baseline JSON report,
+/// explicitly validating `schema_version` compatibility before interpreting metric diffs.
 pub fn compare_reports(baseline: &HarnessReport, current: &HarnessReport) -> RegressionComparison {
+    let schema_compatible = baseline.schema_version == current.schema_version;
+    let schema_warning = (!schema_compatible).then(|| {
+        format!(
+            "Baseline schema_version={} differs from current schema_version={}; renamed tests or process-attribution changes may not be directly comparable.",
+            baseline.schema_version, current.schema_version
+        )
+    });
+
     let base_map: BTreeMap<&str, &TestCaseResult> =
         baseline.results.iter().map(|r| (r.id.as_str(), r)).collect();
     let mut status_changes = Vec::new();
@@ -171,7 +192,7 @@ pub fn compare_reports(baseline: &HarnessReport, current: &HarnessReport) -> Reg
                         | (TestStatus::Partial, TestStatus::Fail)
                         | (TestStatus::NotTested, TestStatus::Fail)
                 );
-                if regression {
+                if regression && schema_compatible {
                     has_regressions = true;
                 }
                 status_changes.push(StatusChange {
@@ -185,19 +206,36 @@ pub fn compare_reports(baseline: &HarnessReport, current: &HarnessReport) -> Reg
     }
 
     let mut metric_deltas = Vec::new();
-    let extract_perf = |rep: &HarnessReport, field: &str| -> Option<f64> {
+    let extract_metric = |rep: &HarnessReport, test_id: &str, field: &str| -> Option<f64> {
         rep.results
             .iter()
-            .find(|r| r.id == "perf.gdi_capture_latency")
+            .find(|r| r.id == test_id)
             .and_then(|r| r.details.get(field))
             .and_then(|v| v.as_f64())
     };
-    for field in ["p50Us", "p95Us", "p99Us", "meanUs"] {
-        if let (Some(b), Some(a)) = (extract_perf(baseline, field), extract_perf(current, field)) {
+    let tracked: &[(&str, &str, &str)] = &[
+        ("perf.dxgi_capture_latency", "copyMapSwizzleP50Us", "dxgi_copy_map_p50Us"),
+        ("perf.dxgi_capture_latency", "copyMapSwizzleP95Us", "dxgi_copy_map_p95Us"),
+        ("perf.gdi_capture_latency", "p50Us", "gdi_fallback_p50Us"),
+        ("perf.gdi_capture_latency", "p95Us", "gdi_fallback_p95Us"),
+        ("perf.gdi_capture_latency", "p99Us", "gdi_fallback_p99Us"),
+        ("perf.gdi_capture_latency", "meanUs", "gdi_fallback_meanUs"),
+        ("perf.dwm_pacing_and_app_resources", "dwmRefreshCountDelta", "dwm_refresh_count_delta"),
+        ("perf.dwm_pacing_and_app_resources", "framesDroppedDelta", "dwm_frames_dropped_delta"),
+        ("perf.dwm_pacing_and_app_resources", "framesMissedDelta", "dwm_frames_missed_delta"),
+        ("perf.dwm_pacing_and_app_resources", "winthemeTotalWorkingSetMb", "wintheme_tree_working_set_mb"),
+        ("perf.dwm_pacing_and_app_resources", "winthemeTotalPrivateBytesMb", "wintheme_tree_private_bytes_mb"),
+        ("perf.dwm_pacing_and_app_resources", "winthemeTotalHandles", "wintheme_tree_handles"),
+    ];
+    for &(test_id, field, metric_name) in tracked {
+        if let (Some(b), Some(a)) = (
+            extract_metric(baseline, test_id, field),
+            extract_metric(current, test_id, field),
+        ) {
             let delta = a - b;
             let pct_change = if b.abs() > 1e-9 { (delta / b) * 100.0 } else { 0.0 };
             metric_deltas.push(MetricDelta {
-                name: format!("gdi_capture_{field}"),
+                name: metric_name.to_string(),
                 before: b,
                 after: a,
                 delta,
@@ -208,6 +246,10 @@ pub fn compare_reports(baseline: &HarnessReport, current: &HarnessReport) -> Reg
 
     RegressionComparison {
         baseline_timestamp_utc: baseline.timestamp_utc.clone(),
+        baseline_schema_version: baseline.schema_version,
+        current_schema_version: current.schema_version,
+        schema_compatible,
+        schema_warning,
         status_changes,
         metric_deltas,
         has_regressions,
@@ -321,9 +363,17 @@ pub fn render_markdown_report(report: &HarnessReport) -> String {
     if let Some(cmp) = &report.comparison {
         md.push_str("## Regression Comparison vs Baseline\n\n");
         md.push_str(&format!(
-            "- **Baseline**: `{}` · **Regressions Detected**: `{}`\n\n",
-            cmp.baseline_timestamp_utc, cmp.has_regressions
+            "- **Baseline**: `{}` (schema v{} vs v{}, compatible=`{}`) · **Regressions Detected**: `{}`\n",
+            cmp.baseline_timestamp_utc,
+            cmp.baseline_schema_version,
+            cmp.current_schema_version,
+            cmp.schema_compatible,
+            cmp.has_regressions
         ));
+        if let Some(warn) = &cmp.schema_warning {
+            md.push_str(&format!("- **Schema Warning**: {warn}\n"));
+        }
+        md.push('\n');
         if !cmp.status_changes.is_empty() {
             md.push_str("| Test ID | Before | After | Regression |\n|---|---|---|---|\n");
             for sc in &cmp.status_changes {
@@ -369,6 +419,8 @@ mod tests {
             monitor_count: 1,
             running_wintheme_pids: vec![],
             running_webview2_pids: vec![],
+            wintheme_webview2_pids: vec![],
+            unrelated_os_webview2_count: 0,
         }
     }
 
@@ -436,15 +488,24 @@ mod tests {
         );
 
         let cmp = compare_reports(&base, &cur);
+        assert!(cmp.schema_compatible);
         assert!(cmp.has_regressions);
         assert_eq!(cmp.status_changes.len(), 1);
         assert!(cmp.status_changes[0].regression);
         let p50 = cmp
             .metric_deltas
             .iter()
-            .find(|m| m.name == "gdi_capture_p50Us")
+            .find(|m| m.name == "gdi_fallback_p50Us")
             .unwrap();
         assert!((p50.delta + 200.0).abs() < 1e-6);
         assert!((p50.pct_change + 20.0).abs() < 1e-6);
+
+        // Incompatible schema versions must be explicitly surfaced instead of silently compared.
+        let mut old_base = base.clone();
+        old_base.schema_version = 1;
+        let mismatch = compare_reports(&old_base, &cur);
+        assert!(!mismatch.schema_compatible);
+        assert!(mismatch.schema_warning.is_some());
+        assert!(!mismatch.has_regressions);
     }
 }

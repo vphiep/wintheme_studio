@@ -16,8 +16,85 @@ export const ACCESSORY_SHADOW = 8;
  */
 export const EXPANDED_HUB_MIN_WIDTH = 536;
 export const EXPANDED_HUB_MIN_HEIGHT = 372;
+/**
+ * Stable horizontal content width (CSS DIP) held across visible Dynamic Island overlay states.
+ * Covers idle compact (264), idle notch (476), compact hover + dismiss rail (556), notifications
+ * (444 + 60), standard media + side HUDs (552), and all 13 expanded Page Dock tabs + notch ears +
+ * dismiss rail (536 + 36 + 60 = 632). Keeping HWND horizontal origin & width invariant while
+ * visible eliminates the 1–2 VSync Win32 `SetWindowPos` vs out-of-process WebView2 DirectComposition
+ * race that otherwise shifts & right-clips the pill during collapse/expand; transparent side wings
+ * remain 100% click-through via `WS_EX_TRANSPARENT | WS_EX_LAYERED` + `WM_NCHITTEST`.
+ */
+export const OVERLAY_STABLE_HORIZONTAL_WIDTH = 640;
 
 export type IslandWindowStateHint = 'idle' | 'hover' | 'expanded' | 'closing';
+
+export type IslandPresentationViewKey =
+  | 'view-lighting'
+  | 'view-smart-compact'
+  | 'view-compact'
+  | 'view-media'
+  | 'view-expanded';
+
+/**
+ * Single authoritative selector for the Island's active foreground content view.
+ * Guarantees mutual exclusion across all five presentation branches so two views can never
+ * mount simultaneously on the same React render.
+ */
+export function resolveActiveIslandView(params: {
+  inLightingStudio: boolean;
+  smartCompactActive: boolean;
+  effectiveMode: DynamicIslandMode;
+}): IslandPresentationViewKey {
+  if (params.inLightingStudio) return 'view-lighting';
+  if (params.smartCompactActive) return 'view-smart-compact';
+  if (params.effectiveMode === 'compact') return 'view-compact';
+  if (params.effectiveMode === 'media') return 'view-media';
+  return 'view-expanded';
+}
+
+export interface OverlayWindowBounds {
+  w: number;
+  h: number;
+}
+
+/**
+ * Resolves the target OS overlay bounds from logical content bounds while enforcing horizontal
+ * width monotonicity (`next.w >= max(target.w, committed.w, OVERLAY_STABLE_HORIZONTAL_WIDTH)`)
+ * across all visible states. Height grows immediately and shrinks cleanly after settle because
+ * `HWND.top` (`py = phys_my`) and top-aligned DOM (`items-start`) never shift vertically.
+ */
+export function resolveOverlayWindowBounds(
+  target: OverlayWindowBounds,
+  committed: OverlayWindowBounds,
+  minStableWidth = OVERLAY_STABLE_HORIZONTAL_WIDTH
+): OverlayWindowBounds {
+  const rw = Math.max(0, Math.round(target.w));
+  const rh = Math.max(0, Math.round(target.h));
+  if (rw <= 0 || rh <= 0) {
+    return { w: 0, h: 0 };
+  }
+  return {
+    w: Math.max(rw, committed.w > 0 ? committed.w : 0, Math.round(minStableWidth)),
+    h: rh,
+  };
+}
+
+/**
+ * Determines whether the Dynamic Island clip container actually requires a `data:image/svg+xml`
+ * CSS backdrop mask. When the WebGL2 live lens (`glOn`) is active, zero CSS `backdrop-filter`
+ * elements are mounted; when the silhouette is a pure rounded rectangle (`isPureRoundedRect`),
+ * Chromium natively clips CSS `backdrop-filter` to `border-radius` + `overflow: hidden`.
+ * Skipping unnecessary SVG data-URL masks prevents Blink from allocating hundreds of orphaned
+ * `SVGImage` `Document` / `LocalFrame` objects and OS handles during hover/collapse cycles.
+ */
+export function shouldBuildClipSvgMask(params: {
+  backdropEnabled: boolean;
+  glOn: boolean;
+  isPureRoundedRect: boolean;
+}): boolean {
+  return params.backdropEnabled && !params.glOn && !params.isPureRoundedRect;
+}
 
 export const ISLAND_BOUNDARY_SELECTOR =
   '[data-island-anchor], [data-island-hit], [data-island-portal], [data-island-popover]';

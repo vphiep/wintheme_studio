@@ -62,3 +62,59 @@
   transform: translate3d(calc((1 - var(--lg-p-media, 1)) * -8px), 0, 0);
   will-change: opacity, transform;
 }
+
+/* Shared Surface-Profile-adaptive material treatment for surrounding Dynamic Island controls
+   (Recenter, Notification Count, Hide 15s, Up Next chip, Side HUDs, Dock & Utility pills). */
+.island-adaptive-control {
+  background-color: var(--island-ctrl-bg);
+  border: 1px solid var(--island-ctrl-border);
+  box-shadow: var(--island-ctrl-shadow);
+  color: var(--island-ctrl-text);
+  backdrop-filter: var(--island-ctrl-backdrop);
+  -webkit-backdrop-filter: var(--island-ctrl-backdrop);
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms ease,
+    opacity 180ms ease;
+}
+
+.island-adaptive-control:hover:not(:disabled) {
+  background-color: var(--island-ctrl-bg-hover);
+}
+
+.island-adaptive-control:active:not(:disabled),
+.island-adaptive-control[data-active="true"] {
+  background-color: var(--island-ctrl-bg-active);
+}
+
+.island-adaptive-control:focus-visible {
+  outline: none;
+  box-shadow:
+    var(--island-ctrl-shadow),
+    0 0 0 2px var(--island-ctrl-focus-ring);
+}
+
+.island-adaptive-control:disabled,
+.island-adaptive-control[aria-disabled="true"] {
+  opacity: var(--island-ctrl-disabled-opacity, 0.42);
+  cursor: not-allowed;
+}
+
+.island-adaptive-badge {
+  background-color: var(--island-ctrl-badge-bg);
+  border: 1px solid var(--island-ctrl-badge-border);
+  color: var(--island-ctrl-badge-text);
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island-adaptive-control,
+  .island-adaptive-badge {
+    transition: none;
+  }
+}

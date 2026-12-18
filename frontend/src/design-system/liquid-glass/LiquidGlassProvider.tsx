@@ -6,7 +6,11 @@ import {
   useMemo,
   type ReactNode,
 } from 'react';
-import { useAppStore } from '../../stores/useAppStore';
+import {
+  acceptIncomingLiquidGlassBroadcast,
+  acceptIncomingLiquidGlassStorage,
+  useAppStore,
+} from '../../stores/useAppStore';
 import {
   DEFAULT_LIQUID_GLASS_THEME,
   LiquidGlassEngine,
@@ -22,6 +26,8 @@ import type { LensMaterialEnvironment, LensParams } from './liquidGlassLens';
 export interface LiquidGlassContextValue {
   theme: LiquidGlassThemeConfig;
   setTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
+  /** Live draft preview propagation (updates canonical engine & sibling WebViews without persisting). */
+  previewTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
   resetTheme: () => void;
   resolveMaterial: (input?: GlassMaterialInput) => ResolvedLiquidGlass;
   resolveDescriptor: (input?: GlassMaterialInput) => LiquidGlassMaterial;
@@ -43,22 +49,42 @@ export function LiquidGlassProvider({
 }) {
   const storeTheme = useAppStore((s) => s.liquidGlassTheme);
   const setLiquidGlassTheme = useAppStore((s) => s.setLiquidGlassTheme);
+  const previewLiquidGlassTheme = useAppStore((s) => s.previewLiquidGlassTheme);
+  const applyRemoteLiquidGlassTheme = useAppStore((s) => s.applyRemoteLiquidGlassTheme);
   const resetLiquidGlassTheme = useAppStore((s) => s.resetLiquidGlassTheme);
 
-  // Sync LiquidGlassThemeConfig updates across Tauri multi-window WebViews.
+  // Sync LiquidGlassThemeConfig updates across Tauri multi-window WebViews:
+  // - BroadcastChannel carries live draft previews AND commits (zero disk I/O / zero Rust IPC)
+  // - storage event provides fallback synchronization for persisted commits
   useEffect(() => {
     const onStorage = (ev: StorageEvent) => {
       if (ev.key !== 'wintheme.liquidGlassTheme.v1' || !ev.newValue) return;
-      try {
-        const parsed = JSON.parse(ev.newValue) as Partial<LiquidGlassThemeConfig>;
-        setLiquidGlassTheme(parsed);
-      } catch {
-        // Ignore malformed external storage updates.
-      }
+      const accepted = acceptIncomingLiquidGlassStorage(ev.newValue);
+      if (accepted) applyRemoteLiquidGlassTheme(accepted);
     };
     window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [setLiquidGlassTheme]);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('wintheme.liquidGlassTheme.v1');
+        channel.onmessage = (ev: MessageEvent) => {
+          const accepted = acceptIncomingLiquidGlassBroadcast(ev.data);
+          if (accepted) applyRemoteLiquidGlassTheme(accepted);
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      if (channel) {
+        channel.onmessage = null;
+        channel.close();
+      }
+    };
+  }, [applyRemoteLiquidGlassTheme]);
 
   const mergedTheme = useMemo<LiquidGlassThemeConfig>(
     () =>
@@ -81,13 +107,14 @@ export function LiquidGlassProvider({
     () => ({
       theme: mergedTheme,
       setTheme: setLiquidGlassTheme,
+      previewTheme: previewLiquidGlassTheme,
       resetTheme: resetLiquidGlassTheme,
       resolveMaterial: (input) => LiquidGlassEngine.resolve(input, mergedTheme),
       resolveDescriptor: (input) => LiquidGlassEngine.resolveDescriptor(input, mergedTheme),
       resolveWebGLParams: (material, env, shortSidePx) =>
-        LiquidGlassEngine.resolveWebGLParams(material, env, shortSidePx),
+        LiquidGlassEngine.resolveWebGLParams(material, env, shortSidePx, mergedTheme),
     }),
-    [mergedTheme, setLiquidGlassTheme, resetLiquidGlassTheme]
+    [mergedTheme, setLiquidGlassTheme, previewLiquidGlassTheme, resetLiquidGlassTheme]
   );
 
   // Sync root theme attributes & global material tokens so all subscribed surfaces stay coherent.
@@ -103,6 +130,10 @@ export function LiquidGlassProvider({
     root.dataset.appearance = effective;
     root.dataset.glassFamily = mergedTheme.materialFamily;
     root.style.setProperty('--lg-material-family', mergedTheme.materialFamily);
+    root.style.setProperty(
+      '--lg-clarity',
+      mergedTheme.clarity === null ? 'auto' : String(mergedTheme.clarity)
+    );
     root.style.setProperty('--lg-material-intensity', String(mergedTheme.materialIntensity));
     root.style.setProperty('--lg-blur-intensity', String(mergedTheme.blurIntensity));
     root.style.setProperty('--lg-specular-intensity', String(mergedTheme.specularIntensity));
@@ -121,13 +152,14 @@ export function useLiquidGlass(): LiquidGlassContextValue {
     return {
       theme: DEFAULT_LIQUID_GLASS_THEME,
       setTheme: () => {},
+      previewTheme: () => {},
       resetTheme: () => {},
       resolveMaterial: (input) =>
         LiquidGlassEngine.resolve(input, DEFAULT_LIQUID_GLASS_THEME),
       resolveDescriptor: (input) =>
         LiquidGlassEngine.resolveDescriptor(input, DEFAULT_LIQUID_GLASS_THEME),
       resolveWebGLParams: (material, env, shortSidePx) =>
-        LiquidGlassEngine.resolveWebGLParams(material, env, shortSidePx),
+        LiquidGlassEngine.resolveWebGLParams(material, env, shortSidePx, DEFAULT_LIQUID_GLASS_THEME),
     };
   }
   return ctx;

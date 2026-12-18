@@ -1,5 +1,10 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { motion } from 'framer-motion';
+import {
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import { motion, type MotionStyle } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
 import { useForegroundTransition, useGlassSurface } from '../../design-system/liquid-glass';
@@ -23,7 +28,8 @@ interface SideHudPillProps {
 
 /**
  * Floating Liquid Glass HUD Pill (Brightness / Volume) inspired by MediaMate & NotchNook.
- * Uses the centralized LiquidGlassMaterial Engine cleanly without creating separate glass styles.
+ * Uses the centralized LiquidGlassMaterial Engine and derives its visual surface from the active
+ * Island Surface Profile cleanly without creating separate glass styles.
  */
 export function SideHudPill({
   icon,
@@ -43,7 +49,12 @@ export function SideHudPill({
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const themeOverride = resolveAccessoryThemeOverrides(themeId);
+  const fallbackTone = isLightSurface ? 'light' : 'dark';
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, {
+    tone: fallbackTone,
+    accentHex: tintHex,
+  });
+  const ctrl = themeOverride.controlTokens;
   const resolvedAppearance =
     themeOverride.toneOverride ??
     (isLightSurface === undefined ? undefined : isLightSurface ? 'light' : 'dark');
@@ -59,6 +70,7 @@ export function SideHudPill({
   useForegroundTransition(surfaceRef, glass.foregroundCssVars, undefined, reducedMotion);
 
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
+  const isLightCtrl = ctrl.polarity === 'light';
 
   const computeFromPointer = (clientX: number): number => {
     const el = trackRef.current;
@@ -98,25 +110,36 @@ export function SideHudPill({
       exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
       transition={spring}
       data-island-hit
+      data-island-theme={ctrl.themeId}
       data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
       data-glass-material={glass.family}
       data-glass-backend={glass.backend}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        ...glass.surfaceStyle,
-        ...themeOverride.style,
-        color: themeOverride.style?.color ?? 'var(--foreground-primary)',
+        ...(ctrl.cssVars as MotionStyle),
+        borderRadius: glass.surfaceStyle.borderRadius ?? 999,
       }}
-      className="lg-surface pointer-events-auto relative flex h-9 w-[166px] shrink-0 items-center gap-2.5 overflow-hidden px-3"
+      className="lg-surface island-adaptive-control pointer-events-auto relative flex h-9 w-[166px] shrink-0 items-center gap-2.5 overflow-hidden px-3"
       aria-label={label}
       title={`${label}: ${clamped}%`}
     >
-      {glass.renderSpecularLayer && !themeOverride.isMatte && (
-        <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+      {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+        <div
+          aria-hidden
+          className="lg-specular-layer"
+          style={{ background: ctrl.controlHighlightBackground, borderRadius: 'inherit' }}
+        />
       )}
-      {glass.renderEdgeRing && !themeOverride.isMatte && (
-        <div aria-hidden className="lg-edge-ring" style={glass.edgeRingStyle} />
+      {glass.renderEdgeRing && !ctrl.isMatte && (
+        <div
+          aria-hidden
+          className="lg-edge-ring"
+          style={{
+            ...glass.edgeRingStyle,
+            borderColor: ctrl.controlBorder,
+          }}
+        />
       )}
 
       <button
@@ -126,7 +149,8 @@ export function SideHudPill({
           onActivity?.();
           onIconClick?.();
         }}
-        className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-fg-icon transition hover:bg-glass-hover hover:text-fg-primary"
+        style={{ color: ctrl.controlIcon }}
+        className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition hover:bg-glass-hover"
         aria-label={label}
       >
         {icon}
@@ -148,13 +172,15 @@ export function SideHudPill({
       >
         <div
           className="relative h-[5px] w-full rounded-full"
-          style={{ backgroundColor: 'var(--glass-track-bg)' }}
+          style={{
+            backgroundColor: isLightCtrl ? 'rgba(22, 23, 26, 0.14)' : 'var(--glass-track-bg)',
+          }}
         >
           <div
             className="h-full rounded-full transition-[width] duration-75"
             style={{
               width: `${clamped}%`,
-              backgroundColor: 'var(--foreground-primary)',
+              backgroundColor: ctrl.controlText,
             }}
           />
           <span
@@ -162,7 +188,7 @@ export function SideHudPill({
             style={{
               left: `${clamped}%`,
               backgroundColor: '#FFFFFF',
-              border: '1px solid var(--glass-border-strong)',
+              border: `1px solid ${ctrl.controlBorder}`,
               transform: `translate(-50%, -50%) scale(${dragging ? 1.15 : 1})`,
               transition: 'transform 120ms ease',
             }}
@@ -172,7 +198,7 @@ export function SideHudPill({
 
       {dragging && (
         <span
-          style={TYPOGRAPHY_TOKENS.caption}
+          style={{ ...TYPOGRAPHY_TOKENS.caption, color: ctrl.controlText }}
           className="relative z-10 w-7 shrink-0 text-right font-tabular text-[10px] opacity-90"
         >
           {clamped}%

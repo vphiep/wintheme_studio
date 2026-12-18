@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { isTauriRuntime, tauriClient } from '../../services/tauriClient';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -20,12 +20,30 @@ import type {
   SmartIslandPosition,
 } from '../../types/liquidGlass';
 import { DynamicIslandCompact } from './DynamicIslandCompact';
-import { DynamicIslandExpanded, type HubTab } from './DynamicIslandExpanded';
-import { IslandLightingStudioView } from './IslandLightingStudioView';
+import type { HubTab } from './DynamicIslandExpanded';
 import {
   type ResolvedVisualSilhouette,
   type SecondaryActivityItem,
 } from './IslandStateMachine';
+
+import { interactionTracer } from './interactionTrace';
+import { loadExpandedShell, prefetchFirstHoverTarget } from './expandedPrefetch';
+
+// Lazy-load expanded hub, media player, in-island lighting studio, and quick lighting popover so
+// an idle compact Dynamic Island never parses or allocates expanded/media/control-center subtrees.
+const DynamicIslandExpanded = lazy(() => {
+  interactionTracer.markExpandedShellImportStart();
+  return loadExpandedShell().then((m) => ({ default: m.DynamicIslandExpanded }));
+});
+const IslandLightingStudioView = lazy(() =>
+  import('./IslandLightingStudioView').then((m) => ({ default: m.IslandLightingStudioView }))
+);
+const DynamicIslandPlayer = lazy(() =>
+  import('./DynamicIslandPlayer').then((m) => ({ default: m.DynamicIslandPlayer }))
+);
+const QuickLightingPopover = lazy(() =>
+  import('./QuickLightingPopover').then((m) => ({ default: m.QuickLightingPopover }))
+);
 import {
   resolveVisualSilhouetteForController,
 } from './state/IslandController';
@@ -42,19 +60,23 @@ import { NotchCompactContent } from './NotchCompactContent';
 import type { NotchHubPage } from './notch/NotchChrome';
 import { IslandSystemHud } from './notch/IslandSystemHud';
 import type { ActiveIslandHud } from './notch/useIslandHud';
-import { useFileShelf } from './notch/useFileShelf';
+import {
+  attachIslandDragDropListener,
+  resolveIslandDropAction,
+  useFileShelf,
+} from './notch/useFileShelf';
 import { usePinnedApps } from './notch/usePinnedApps';
 import { useIslandHud } from './notch/useIslandHud';
 import { DynamicIslandGlass } from './DynamicIslandGlass';
+import { formatNotificationCount, resolveIslandControlTokens } from './islandThemes';
 import type { EntrancePresetId } from '../../animations/entrance/entrance-presets';
 import {
-  DynamicIslandPlayer,
   MUSIC_VIEW_ORDER,
+  MUSIC_VIEW_STORAGE_KEY,
   nextMusicViewMode,
+  VINYL_DECK_SIZE,
   type MusicViewMode,
-} from './DynamicIslandPlayer';
-import { VINYL_DECK_SIZE } from './VinylDeckView';
-import { QuickLightingPopover } from './QuickLightingPopover';
+} from '../../media/musicViewStorage';
 import { SideHudPill } from './SideHudPill';
 import { useLikedTrack } from '../../media/useLikedTrack';
 import type { EntranceStage } from '../../animations/entrance/entrance-presets';
@@ -70,7 +92,6 @@ import { useTimerActivityStatus } from './activity/useTimerActivity';
 import { IslandTimerCompact } from './activity/IslandTimerCompact';
 import { PinnedBadge, PinnedMediaUnavailable } from './activity/PinnedMediaControls';
 import { IslandDismissButton } from './activity/IslandDismissButton';
-import { MUSIC_VIEW_STORAGE_KEY } from '../../media/musicViewStorage';
 import { isQueueSupportedPath } from '../../media/queueHelpers';
 import { useNextUpTrack, useQueueStore } from '../../stores/useQueueStore';
 import { UpNextHoverChip } from '../queue/UpNextHoverChip';
@@ -82,6 +103,7 @@ import {
   computeStableLayoutBounds,
   isElementWithinIslandBoundary,
   measureInteractiveHitShapes,
+  resolveActiveIslandView,
   shouldShowPageDock,
 } from './windowGeometry';
 import { onTimerCompleted, useNotchTimers } from './notch/notchStores';
@@ -241,6 +263,10 @@ interface DynamicIslandProps {
   /** Resting footprint (DIPs, no hover/expanded growth), notch silhouette, user interaction. */
   /** Smart Island hid the window natively (fullscreen app, our own player): no pointer-leave. */
   smartAutoHidden?: boolean;
+  /** Studio preview helper: shows Hide 15s immediately without hover dwell (never used in overlay). */
+  previewControlsVisible?: boolean;
+  /** Studio preview helper: showcases the Notification Count capsule without promoting a notification to primary. */
+  previewNotificationCount?: number;
   onSmartFootprintChange?: (
     width: number,
     height: number,
@@ -300,6 +326,8 @@ function DynamicIslandView({
   smartPosition = 'default',
   onSmartRecenter,
   smartAutoHidden = false,
+  previewControlsVisible = false,
+  previewNotificationCount = 0,
   onSmartFootprintChange,
 }: DynamicIslandProps) {
   const { reducedMotion } = useMotionEngine();
@@ -335,6 +363,18 @@ function DynamicIslandView({
   );
 
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  // Keep QuickLightingPopover unmounted while idle; once opened, retain for 220ms on close so
+  // its exit animation finishes cleanly before releasing hooks and portal listeners.
+  const [quickPopoverMounted, setQuickPopoverMounted] = useState(false);
+  useEffect(() => {
+    if (quickSettingsOpen) {
+      setQuickPopoverMounted(true);
+      return;
+    }
+    if (!quickPopoverMounted) return;
+    const t = window.setTimeout(() => setQuickPopoverMounted(false), 240);
+    return () => window.clearTimeout(t);
+  }, [quickSettingsOpen, quickPopoverMounted]);
 
   const effectiveMode: DynamicIslandMode = useMemo<DynamicIslandMode>(() => {
     if (primaryActivity?.type === 'NOTIFICATION' && ctrl.presentation === 'EXPANDED') {
@@ -526,6 +566,7 @@ function DynamicIslandView({
     timerSettings.show_on_island,
     state.active_notification,
     state.notification_queue,
+    previewNotificationCount,
     shelf.items.length,
     pinSettings.pin,
     dispatchController,
@@ -646,6 +687,7 @@ function DynamicIslandView({
   const smartCompactActive =
     smartCompact &&
     !hovered &&
+    !fileDragActive &&
     !inLightingStudio &&
     !quickSettingsOpen &&
     !islandPinned &&
@@ -681,6 +723,9 @@ function DynamicIslandView({
       }
     }
 
+    let secondaryNotifTotal = 0;
+    let secondaryNotifSublabel: string | undefined;
+
     for (const secId of ctrl.secondaryActivityIds) {
       if (seenIds.has(secId)) continue;
       const act = ctrl.activities[secId];
@@ -697,14 +742,8 @@ function DynamicIslandView({
         });
       } else if (act.type === 'NOTIFICATION') {
         const p = act.payload as NotificationActivityPayload;
-        items.push({
-          id: act.id,
-          kind: 'notification',
-          label: `+${p.count}`,
-          sublabel: p.latest.title,
-          count: p.count,
-          active: true,
-        });
+        secondaryNotifTotal += Math.max(1, p.count);
+        if (!secondaryNotifSublabel) secondaryNotifSublabel = p.latest.title;
       } else if (act.type === 'CLIPBOARD') {
         items.push({
           id: act.id,
@@ -742,11 +781,18 @@ function DynamicIslandView({
         });
       }
     }
-    if ((state.notification_queue?.length ?? 0) > 0 && !items.some((i) => i.kind === 'notification')) {
+    const aggregatedNotifCount = Math.max(
+      secondaryNotifTotal,
+      state.notification_queue?.length ?? 0,
+      previewNotificationCount > 0 ? Math.floor(previewNotificationCount) : 0
+    );
+    if (aggregatedNotifCount > 0) {
       items.push({
         id: 'notif-queue',
         kind: 'notification',
-        label: `+${state.notification_queue?.length ?? 0}`,
+        label: formatNotificationCount(aggregatedNotifCount, { prefixPlus: true }),
+        sublabel: secondaryNotifSublabel,
+        count: aggregatedNotifCount,
         active: true,
       });
     }
@@ -770,6 +816,7 @@ function DynamicIslandView({
     state.media.is_playing,
     state.media.sessions,
     state.notification_queue,
+    previewNotificationCount,
     shelf.items.length,
   ]);
 
@@ -1172,6 +1219,50 @@ function DynamicIslandView({
   const hoveredRef = useRef(hovered);
   hoveredRef.current = hovered;
 
+  useEffect(() => {
+    if (hovered) {
+      interactionTracer.markHoverStateCommitted();
+    } else {
+      interactionTracer.endHover();
+    }
+  }, [hovered, effectiveMode, activeHubTab]);
+
+  // Selective idle-time prefetch for first hover: once the cold entrance finishes cleanly on the
+  // desktop overlay, warm ONLY the core expanded shell and the single active landing tab (never
+  // all 13 Page Dock panels, never the media player, never Quick Settings, never Three.js).
+  useEffect(() => {
+    if (!isDesktopOverlay || entranceStage !== 'COMPLETE') return;
+    if (state.config.enable_hover_expansion === false) return;
+    const landingTab: HubTab = activeHubTab;
+    let cancelled = false;
+    let idleId = 0;
+    let timeoutId = 0;
+    const run = () => {
+      if (!cancelled) {
+        prefetchFirstHoverTarget(landingTab);
+      }
+    };
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    timeoutId = window.setTimeout(() => {
+      timeoutId = 0;
+      if (typeof w.requestIdleCallback === 'function') {
+        idleId = w.requestIdleCallback(run, { timeout: 1200 });
+      } else {
+        run();
+      }
+    }, 650);
+    return () => {
+      cancelled = true;
+      if (timeoutId) window.clearTimeout(timeoutId);
+      if (idleId && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId);
+      }
+    };
+  }, [isDesktopOverlay, entranceStage, state.config.enable_hover_expansion, activeHubTab]);
+
   const isTextEntryControl = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
     if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
@@ -1278,6 +1369,7 @@ function DynamicIslandView({
       const fullSig = `${stateHint}|${notch ? 1 : 0}|${animating ? 1 : 0}|${viewportSig}|${signature}`;
       if (fullSig === lastHitSyncSigRef.current) return;
       lastHitSyncSigRef.current = fullSig;
+      interactionTracer.markHitRegionIpc();
       void tauriClient.setIslandHitRegions({
         stateHint,
         notch,
@@ -1420,9 +1512,13 @@ function DynamicIslandView({
       });
     }
   }, [dispatchController]);
-  const fade = {
-    duration: reducedMotion ? 0.08 : motionTokens.opacityDuration.fast,
+  const viewEnterTransition = {
+    duration: reducedMotion ? 0.05 : 0.11,
     ease: motionTokens.easing.standard,
+  };
+  const viewExitTransition = {
+    duration: reducedMotion ? 0.04 : 0.065,
+    ease: [0.4, 0, 1, 1] as const,
   };
 
   const effectiveLighting: LightingStudioConfig = useMemo(
@@ -1474,7 +1570,13 @@ function DynamicIslandView({
 
   const handleGroupPointerEnter = () => {
     clearLeaveVerifyTimer();
+    interactionTracer.beginPointerEnter();
     const hoverEnabled = enableHoverExpansionRef.current;
+    // If the user hovers before the post-boot idle prefetch fired, warm the expanded shell + active
+    // landing tab immediately during the hover-intent window so chunks are ready when expansion commits.
+    if (isDesktopOverlay && hoverEnabled) {
+      prefetchFirstHoverTarget(activeHubTab);
+    }
     dispatchController({ type: 'POINTER_ENTER', enableHoverExpansion: hoverEnabled });
     if (isDesktopOverlay && isTauriRuntime()) {
       const postInteractionEpoch = controller.interactionEpoch;
@@ -1658,10 +1760,25 @@ function DynamicIslandView({
   // NotchNook / MediaMate: system volume & brightness HUD over the island.
   const systemHud = useIslandHud(state.config.system_hud_enabled !== false);
   const shownHud = systemHudOverride ?? systemHud;
+  // Once the user has opened/interacted with an expanded state, suppress any still-lingering
+  // passive startup greeting so it never pops back onto the pill mid-collapse.
+  const hadExpandedInteractionRef = useRef(false);
+  if (effectiveMode !== 'compact') {
+    hadExpandedInteractionRef.current = true;
+  }
+  const activeViewKey = resolveActiveIslandView({
+    inLightingStudio,
+    smartCompactActive,
+    effectiveMode,
+  });
   // Passive status toasts (startup greeting, Wi-Fi/BT status) never cover higher-priority
   // notifications or user-expanded cards; active volume/brightness OSD still renders cleanly.
   const effectiveShownHud =
-    shownHud && shownHud.kind === 'status' && !systemHudOverride && effectiveMode !== 'compact'
+    shownHud &&
+    shownHud.kind === 'status' &&
+    !systemHudOverride &&
+    (effectiveMode !== 'compact' ||
+      (shownHud.event === 'startup' && hadExpandedInteractionRef.current))
       ? null
       : shownHud;
   // Charger plugged in / battery low: a light on the island edge (and a shake for low battery).
@@ -1689,36 +1806,37 @@ function DynamicIslandView({
 
   useEffect(() => {
     if (!isDesktopOverlay || !isTauriRuntime()) return;
-    const pending = getCurrentWebview().onDragDropEvent((ev) => {
-      const payload = ev.payload;
-      if (payload.type === 'enter' || payload.type === 'over') {
-        dispatchController({ type: 'DRAGGING_CHANGE', active: true });
-      } else if (payload.type === 'leave') {
-        dispatchController({ type: 'DRAGGING_CHANGE', active: false });
-      } else if (payload.type === 'drop') {
-        dispatchController({ type: 'DRAGGING_CHANGE', active: false });
-        if (payload.paths.length > 0) {
-          const appTargets = payload.paths.filter((p) => /\.(exe|lnk)$/i.test(p));
-          const audioTargets = payload.paths.filter((p) => isQueueSupportedPath(p));
-          if (audioTargets.length > 0 && activeHubTabRef.current !== 'shelf') {
-            void useQueueStore.getState().addPaths(audioTargets, 'queue');
-            setRequestedHubTab({ tab: 'queue', nonce: Date.now() });
-            dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'queue' });
-          } else if (activeHubTabRef.current === 'apps' && appTargets.length > 0) {
-            appTargets.forEach((p) => pinAppRef.current(p));
-            setRequestedHubTab({ tab: 'apps', nonce: Date.now() });
-            dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'apps' });
-          } else {
-            shelfAddRef.current(payload.paths);
-            setRequestedHubTab({ tab: 'shelf', nonce: Date.now() });
-            dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'shelf' });
-          }
+    return attachIslandDragDropListener({
+      subscribe: (handler) => getCurrentWebview().onDragDropEvent(handler),
+      onDragActiveChange: (active) => {
+        dispatchController({ type: 'DRAGGING_CHANGE', active });
+      },
+      onDropPaths: (paths) => {
+        const resolution = resolveIslandDropAction(
+          paths,
+          activeHubTabRef.current,
+          isQueueSupportedPath,
+        );
+        if (resolution.target === 'none') return;
+        const nonce = Date.now();
+        if (resolution.target === 'queue') {
+          void useQueueStore.getState().addPaths(resolution.paths, 'queue');
+          setActiveHubTab('queue');
+          setRequestedHubTab({ tab: 'queue', nonce });
+          dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'queue' });
+        } else if (resolution.target === 'apps') {
+          resolution.paths.forEach((p) => pinAppRef.current(p));
+          setActiveHubTab('apps');
+          setRequestedHubTab({ tab: 'apps', nonce });
+          dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'apps' });
+        } else {
+          shelfAddRef.current(resolution.paths);
+          setActiveHubTab('shelf');
+          setRequestedHubTab({ tab: 'shelf', nonce });
+          dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'shelf' });
         }
-      }
+      },
     });
-    return () => {
-      void pending.then((fn) => fn()).catch(() => undefined);
-    };
   }, [isDesktopOverlay, dispatchController]);
 
   // Three.js visualizer active ONLY during active music playback OR when In-Island Lighting Studio Mode is open
@@ -1873,12 +1991,22 @@ function DynamicIslandView({
   const sideHudIsLight =
     overlayPillTone === 'light' || (!darkMode && overlayPillTone === 'adaptive');
 
+  const overlayControlTokens = useMemo(
+    () =>
+      resolveIslandControlTokens(state.config.theme_id, {
+        tone: overlayPillTone,
+        accentHex,
+      }),
+    [state.config.theme_id, overlayPillTone, accentHex]
+  );
+
   // Hide button: hugs the island's left edge (out of the flex flow, so the island never moves).
   // In the music-hero layout the brightness HUD owns that side, so it sits outside the group.
   const dismissOnIsland = !showMusicSideHuds;
   const dismissButton = onTemporaryDismiss ? (
     <IslandDismissButton
       visible={dismissButtonVisible}
+      forceVisible={previewControlsVisible}
       variant={state.config.material}
       themeId={state.config.theme_id}
       tone={overlayPillTone}
@@ -1997,7 +2125,7 @@ function DynamicIslandView({
             style={{
               opacity: effectiveShownHud && effectiveMode === 'compact' ? 0 : 1,
               pointerEvents: effectiveShownHud && effectiveMode === 'compact' ? 'none' : undefined,
-              transition: reducedMotion ? undefined : 'opacity 140ms ease',
+              transition: reducedMotion ? undefined : 'opacity 60ms ease',
             }}
             className="flex h-full w-full flex-col overflow-hidden"
           >
@@ -2006,16 +2134,27 @@ function DynamicIslandView({
                 <motion.div
                   key="island-page-dock-slot"
                   initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: TOP_DOCK_HEIGHT, opacity: 1 }}
-                  exit={{ height: 0, opacity: 0, pointerEvents: 'none' }}
-                  transition={
-                    reducedMotion
-                      ? { duration: 0.08, ease: 'linear' }
+                  animate={{
+                    height: TOP_DOCK_HEIGHT,
+                    opacity: 1,
+                    transition: reducedMotion
+                      ? { duration: 0.06, ease: 'linear' }
                       : {
-                          height: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-                          opacity: { duration: 0.14, ease: [0.22, 1, 0.36, 1] },
-                        }
-                  }
+                          height: { duration: 0.18, ease: [0.22, 1, 0.36, 1] },
+                          opacity: { duration: 0.12, ease: [0.22, 1, 0.36, 1] },
+                        },
+                  }}
+                  exit={{
+                    height: 0,
+                    opacity: 0,
+                    pointerEvents: 'none',
+                    transition: reducedMotion
+                      ? { duration: 0.04, ease: 'linear' }
+                      : {
+                          height: { duration: 0.065, ease: [0.4, 0, 1, 1] },
+                          opacity: { duration: 0.055, ease: [0.4, 0, 1, 1] },
+                        },
+                  }}
                   className="w-full shrink-0 overflow-hidden"
                 >
                   <IslandPageDock
@@ -2038,36 +2177,38 @@ function DynamicIslandView({
               )}
             </AnimatePresence>
             <div className="relative min-h-0 min-w-0 w-full flex-1 overflow-hidden">
-            <AnimatePresence mode="popLayout" initial={false}>
-              {inLightingStudio && (
+            <AnimatePresence mode="wait" initial={false}>
+              {activeViewKey === 'view-lighting' && (
                 <motion.div
                   key="view-lighting"
+                  data-island-view="view-lighting"
                   initial={{ opacity: 0, scale: 0.98 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none' }}
-                  transition={fade}
+                  animate={{ opacity: 1, scale: 1, transition: viewEnterTransition }}
+                  exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none', transition: viewExitTransition }}
                   className="h-full w-full"
                 >
-                  <IslandLightingStudioView
-                    lighting={effectiveLighting}
-                    spectrum={effectiveSpectrum}
-                    isPlaying={state.media.is_playing}
-                    onChangeLighting={onChangeLighting}
-                    onToggleAudioReactivity={onToggleAudioReactivity}
-                    onOpenFullStudio={onOpenFullLightingStudio}
-                    onClose={() => dispatchController({ type: 'CLOSE_LIGHTING_STUDIO' })}
-                    onActivity={bumpActivity}
-                  />
+                  <Suspense fallback={null}>
+                    <IslandLightingStudioView
+                      lighting={effectiveLighting}
+                      spectrum={effectiveSpectrum}
+                      isPlaying={state.media.is_playing}
+                      onChangeLighting={onChangeLighting}
+                      onToggleAudioReactivity={onToggleAudioReactivity}
+                      onOpenFullStudio={onOpenFullLightingStudio}
+                      onClose={() => dispatchController({ type: 'CLOSE_LIGHTING_STUDIO' })}
+                      onActivity={bumpActivity}
+                    />
+                  </Suspense>
                 </motion.div>
               )}
 
-              {smartCompactActive && (
+              {activeViewKey === 'view-smart-compact' && (
                 <motion.div
                   key="view-smart-compact"
+                  data-island-view="view-smart-compact"
                   initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={fade}
+                  animate={{ opacity: 1, transition: viewEnterTransition }}
+                  exit={{ opacity: 0, pointerEvents: 'none', transition: viewExitTransition }}
                   className="relative h-full w-full"
                 >
                   <SmartCompactContent
@@ -2080,13 +2221,13 @@ function DynamicIslandView({
                 </motion.div>
               )}
 
-              {!smartCompactActive && !inLightingStudio && effectiveMode === 'compact' && (
+              {activeViewKey === 'view-compact' && (
                 <motion.div
                   key="view-compact"
+                  data-island-view="view-compact"
                   initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={fade}
+                  animate={{ opacity: 1, transition: viewEnterTransition }}
+                  exit={{ opacity: 0, pointerEvents: 'none', transition: viewExitTransition }}
                   className="relative h-full w-full"
                 >
                   {activity.primary === 'timer' || activity.primary === 'timer_alert' ? (
@@ -2145,13 +2286,13 @@ function DynamicIslandView({
                 </motion.div>
               )}
 
-              {!smartCompactActive && !inLightingStudio && effectiveMode === 'media' && (
+              {activeViewKey === 'view-media' && (
                 <motion.div
                   key="view-media"
+                  data-island-view="view-media"
                   initial={{ opacity: 0, scale: 0.98 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none' }}
-                  transition={fade}
+                  animate={{ opacity: 1, scale: 1, transition: viewEnterTransition }}
+                  exit={{ opacity: 0, scale: 0.98, pointerEvents: 'none', transition: viewExitTransition }}
                   className="relative h-full w-full min-w-0 overflow-hidden"
                 >
                   {activity.primary === 'pinned_unavailable' && pinSettings.pin ? (
@@ -2167,137 +2308,151 @@ function DynamicIslandView({
                       </div>
                     </div>
                   ) : (
-                  <DynamicIslandPlayer
-                    state={state}
-                    classification={classification}
-                    silhouette={silhouette}
-                    clockText={clockText}
-                    musicViewMode={musicViewMode}
-                    lighting={effectiveLighting}
-                    spectrum={effectiveSpectrum}
-                    liked={liked}
-                    quickSettingsOpen={quickSettingsOpen}
-                    hovered={hovered}
-                    onToggleQuickSettings={() => {
-                      const nextOpen = !quickSettingsOpen;
-                      setQuickSettingsOpen(nextOpen);
-                    }}
-                    onOpenQueue={openQueuePanel}
-                    lyricsOpen={lyricsOpen}
-                    onToggleLyrics={() => setLyricsOpen((v) => !v)}
-                    onToggleMusicViewMode={() =>
-                      setMusicViewMode((v) => nextMusicViewMode(v))
-                    }
-                    onToggleLike={toggleLiked}
-                    onCollapse={() => {
-                      setQuickSettingsOpen(false);
-                      dispatchController({ type: 'COLLAPSE' });
-                    }}
-                    onOpenHub={() => {
-                      setQuickSettingsOpen(false);
-                      dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'widgets' });
-                    }}
-                    onSelectNotchPage={(page: NotchHubPage) => {
-                      setQuickSettingsOpen(false);
-                      if (page === 'media') {
-                        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
-                        return;
+                  <Suspense fallback={null}>
+                    <DynamicIslandPlayer
+                      state={state}
+                      classification={classification}
+                      silhouette={silhouette}
+                      clockText={clockText}
+                      musicViewMode={musicViewMode}
+                      lighting={effectiveLighting}
+                      spectrum={effectiveSpectrum}
+                      liked={liked}
+                      quickSettingsOpen={quickSettingsOpen}
+                      hovered={hovered}
+                      onToggleQuickSettings={() => {
+                        const nextOpen = !quickSettingsOpen;
+                        setQuickSettingsOpen(nextOpen);
+                      }}
+                      onOpenQueue={openQueuePanel}
+                      lyricsOpen={lyricsOpen}
+                      onToggleLyrics={() => setLyricsOpen((v) => !v)}
+                      onToggleMusicViewMode={() =>
+                        setMusicViewMode((v) => nextMusicViewMode(v))
                       }
-                      setActiveHubTab(page);
-                      setRequestedHubTab({ tab: page, nonce: Date.now() });
-                      dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: page });
-                    }}
-                    volumePercent={localVol}
-                    onSetVolume={handleVolumeChange}
-                    onSelectSession={handleSelectSession}
-                    pinnedMedia={onUpdatePinnedMedia ? pinSettings : undefined}
-                    onChangePinnedMedia={onUpdatePinnedMedia}
-                    onOverrideType={setClassificationOverride}
-                    tone={overlayPillTone}
-                    onMediaAction={onMediaAction}
-                    onUpdateMedia={onUpdateMedia}
-                    onSeekMedia={onSeekMedia}
-                    onActivity={bumpActivity}
-                  />
+                      onToggleLike={toggleLiked}
+                      onCollapse={() => {
+                        setQuickSettingsOpen(false);
+                        dispatchController({ type: 'COLLAPSE' });
+                      }}
+                      onOpenHub={() => {
+                        setQuickSettingsOpen(false);
+                        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'widgets' });
+                      }}
+                      onSelectNotchPage={(page: NotchHubPage) => {
+                        setQuickSettingsOpen(false);
+                        if (page === 'media') {
+                          dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
+                          return;
+                        }
+                        setActiveHubTab(page);
+                        setRequestedHubTab({ tab: page, nonce: Date.now() });
+                        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: page });
+                      }}
+                      volumePercent={localVol}
+                      onSetVolume={handleVolumeChange}
+                      onSelectSession={handleSelectSession}
+                      pinnedMedia={onUpdatePinnedMedia ? pinSettings : undefined}
+                      onChangePinnedMedia={onUpdatePinnedMedia}
+                      onOverrideType={setClassificationOverride}
+                      tone={overlayPillTone}
+                      onMediaAction={onMediaAction}
+                      onUpdateMedia={onUpdateMedia}
+                      onSeekMedia={onSeekMedia}
+                      onActivity={bumpActivity}
+                    />
+                  </Suspense>
                   )}
                 </motion.div>
               )}
 
-              {!inLightingStudio && effectiveMode !== 'compact' && effectiveMode !== 'media' && (
+              {activeViewKey === 'view-expanded' && (
                 <motion.div
                   key="view-expanded"
+                  data-island-view="view-expanded"
                   initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0, pointerEvents: 'none' }}
-                  transition={fade}
+                  animate={{ opacity: 1, transition: viewEnterTransition }}
+                  exit={{ opacity: 0, pointerEvents: 'none', transition: viewExitTransition }}
                   className="h-full w-full min-w-0 overflow-hidden"
                 >
-                  <DynamicIslandExpanded
-                    state={{ ...state, mode: effectiveMode }}
-                    silhouette={silhouette}
-                    spectrum={effectiveSpectrum}
-                    accentHex={accentHex}
-                    darkMode={darkMode}
-                    localVol={localVol}
-                    localMuted={localMuted}
-                    localMic={localMic}
-                    localBrightness={localBrightness}
-                    clockText={clockText}
-                    pinned={islandPinned}
-                    onTogglePinned={() => dispatchController({ type: 'TOGGLE_PINNED' })}
-                    notificationGroupCount={
-                      primaryActivity?.type === 'NOTIFICATION'
-                        ? (primaryActivity.payload as NotificationActivityPayload).count
-                        : 0
-                    }
-                    onModeChange={(nextMode) => {
-                      if (nextMode === 'compact') {
-                        dispatchController({ type: 'COLLAPSE' });
-                      } else if (nextMode === 'media') {
-                        dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
-                      } else {
-                        dispatchController({ type: 'CLICK' });
+                  <Suspense fallback={null}>
+                    <DynamicIslandExpanded
+                      state={{ ...state, mode: effectiveMode }}
+                      silhouette={silhouette}
+                      spectrum={effectiveSpectrum}
+                      accentHex={accentHex}
+                      darkMode={darkMode}
+                      localVol={localVol}
+                      localMuted={localMuted}
+                      localMic={localMic}
+                      localBrightness={localBrightness}
+                      clockText={clockText}
+                      pinned={islandPinned}
+                      onTogglePinned={() => dispatchController({ type: 'TOGGLE_PINNED' })}
+                      notificationGroupCount={
+                        primaryActivity?.type === 'NOTIFICATION'
+                          ? (primaryActivity.payload as NotificationActivityPayload).count
+                          : 0
                       }
-                    }}
-                    activeTab={activeHubTab}
-                    onActiveTabChange={handleActiveTabChange}
-                    onVolumeChange={handleVolumeChange}
-                    onBrightnessChange={handleBrightnessChange}
-                    onToggleMute={() => {
-                      const nextMute = !localMuted;
-                      setLocalMuted(nextMute);
-                      onToggleMute?.(nextMute);
-                    }}
-                    onToggleMic={handleToggleMic}
-                    onToggleThemeMode={onToggleThemeMode}
-                    onChangeQuickActiveColor={onChangeQuickActiveColor}
-                    onSelectSession={handleSelectSession}
-                    onToggleQuickSettings={() => {
-                      const nextOpen = !quickSettingsOpen;
-                      setQuickSettingsOpen(nextOpen);
-                    }}
-                    onOpenLightingStudioInIsland={() => {
-                      setQuickSettingsOpen(false);
-                      dispatchController({ type: 'OPEN_LIGHTING_STUDIO' });
-                    }}
-                    onDismissNotification={(id) => {
-                      dispatchController({ type: 'DISMISS_NOTIFICATION', id: id ?? null });
-                      const collapseAfter =
-                        controller.state.presentation !== 'EXPANDED' &&
-                        !controller.state.interaction.pinned;
-                      if (onDismissNotification) {
-                        onDismissNotification(id, collapseAfter);
-                      }
-                    }}
-                    onOpenFullLightingStudio={onOpenFullLightingStudio}
-                    onActivity={bumpActivity}
-                    requestedTab={requestedHubTab}
-                  />
+                      onModeChange={(nextMode) => {
+                        if (nextMode === 'compact') {
+                          dispatchController({ type: 'COLLAPSE' });
+                        } else if (nextMode === 'media') {
+                          dispatchController({ type: 'SELECT_EXPANDED_VIEW', view: 'media' });
+                        } else {
+                          dispatchController({ type: 'CLICK' });
+                        }
+                      }}
+                      activeTab={activeHubTab}
+                      onActiveTabChange={handleActiveTabChange}
+                      onVolumeChange={handleVolumeChange}
+                      onBrightnessChange={handleBrightnessChange}
+                      onToggleMute={() => {
+                        const nextMute = !localMuted;
+                        setLocalMuted(nextMute);
+                        onToggleMute?.(nextMute);
+                      }}
+                      onToggleMic={handleToggleMic}
+                      onToggleThemeMode={onToggleThemeMode}
+                      onChangeQuickActiveColor={onChangeQuickActiveColor}
+                      onSelectSession={handleSelectSession}
+                      onToggleQuickSettings={() => {
+                        const nextOpen = !quickSettingsOpen;
+                        setQuickSettingsOpen(nextOpen);
+                      }}
+                      onOpenLightingStudioInIsland={() => {
+                        setQuickSettingsOpen(false);
+                        dispatchController({ type: 'OPEN_LIGHTING_STUDIO' });
+                      }}
+                      onDismissNotification={(id) => {
+                        dispatchController({ type: 'DISMISS_NOTIFICATION', id: id ?? null });
+                        const collapseAfter =
+                          controller.state.presentation !== 'EXPANDED' &&
+                          !controller.state.interaction.pinned;
+                        if (onDismissNotification) {
+                          onDismissNotification(id, collapseAfter);
+                        }
+                      }}
+                      onOpenFullLightingStudio={onOpenFullLightingStudio}
+                      onActivity={bumpActivity}
+                      requestedTab={requestedHubTab}
+                    />
+                  </Suspense>
                 </motion.div>
               )}
             </AnimatePresence>
             </div>
           </div>
+          <IslandSystemHud
+            hud={effectiveShownHud}
+            radius={dims.radius}
+            accentHex={accentHex}
+            themeId={state.config.theme_id}
+            tone={overlayPillTone}
+            silhouette={silhouette}
+            isDesktopOverlay={isDesktopOverlay}
+            expanded={effectiveMode !== 'compact'}
+          />
         </DynamicIslandGlass>
         {dismissOnIsland && dismissButton}
         {/* Right rail: activity capsules & magnetic Recenter beacon beside the island (out of the flex flow: no shifting). */}
@@ -2354,6 +2509,7 @@ function DynamicIslandView({
               >
                 <UpNextHoverChip
                   visible
+                  themeId={state.config.theme_id}
                   accentHex={accentHex}
                   tone={overlayPillTone}
                   isDesktopOverlay={isDesktopOverlay}
@@ -2365,70 +2521,67 @@ function DynamicIslandView({
           </AnimatePresence>
         </div>
 
-        <IslandSystemHud
-          hud={effectiveShownHud}
-          radius={dims.radius}
-          accentHex={accentHex}
-          themeId={state.config.theme_id}
-          tone={overlayPillTone}
-          silhouette={silhouette}
-          isDesktopOverlay={isDesktopOverlay}
-          expanded={effectiveMode !== 'compact'}
-        />
-
         {fileDragActive && (
           <div
-            className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed text-[11px] font-semibold text-white"
+            data-island-theme={overlayControlTokens.themeId}
+            className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-2 border-dashed text-[11px] font-semibold"
             style={{
               borderRadius: dims.radius,
-              borderColor: accentHex,
-              background: 'rgba(8, 10, 14, 0.82)',
+              borderColor: overlayControlTokens.controlIconAccent,
+              background: overlayControlTokens.controlBackgroundHover,
+              color: overlayControlTokens.controlText,
+              backdropFilter: overlayControlTokens.controlBackdropFilter,
+              WebkitBackdropFilter: overlayControlTokens.controlBackdropFilter,
             }}
           >
             {t('dynamic-island:notch.shelfDrop')}
           </div>
         )}
 
-        {/* Render QuickLightingPopover outside DynamicIslandGlass motion transform layer so backdrop-filter & all 4 rounded corners stay crystal sharp */}
-        <QuickLightingPopover
-          open={quickSettingsOpen}
-          audioReactivityEnabled={lighting.audio_reactivity_enabled}
-          visualizerMode={lighting.mode}
-          lighting={lighting}
-          onChangeVisualizerMode={
-            onChangeLighting ? (mode) => onChangeLighting({ mode }) : undefined
-          }
-          onChangeLighting={onChangeLighting}
-          telemetry={telemetryWithLocalValues}
-          media={state.media}
-          darkMode={darkMode}
-          themeId={state.config.theme_id}
-          onSetVolume={handleVolumeChange}
-          onToggleMute={() => {
-            const nextMute = !localMuted;
-            setLocalMuted(nextMute);
-            onToggleMute?.(nextMute);
-          }}
-          onToggleMic={handleToggleMic}
-          onSetBrightness={handleBrightnessChange}
-          onMediaAction={onMediaAction}
-          onToggleThemeMode={onToggleThemeMode}
-          onOpenIslandLightingStudio={() => {
-            setQuickSettingsOpen(false);
-            dispatchController({ type: 'OPEN_LIGHTING_STUDIO' });
-          }}
-          isDesktopOverlay={isDesktopOverlay}
-          anchorHeight={layoutBounds.height}
-          anchorRef={islandAnchorRef}
-          onToggleAudioReactivity={onToggleAudioReactivity}
-          onClose={() => {
-            setQuickSettingsOpen(false);
-            dispatchController({ type: 'CLOSE_QUICK_CONTROLS' });
-          }}
-          onOpenFullStudio={onOpenFullLightingStudio}
-          onSmartRecenter={onSmartRecenter}
-          onActivity={bumpActivity}
-        />
+        {/* Render QuickLightingPopover outside DynamicIslandGlass motion transform layer so backdrop-filter & all 4 rounded corners stay crystal sharp; lazy-mounted only when opened */}
+        {quickPopoverMounted && (
+          <Suspense fallback={null}>
+            <QuickLightingPopover
+              open={quickSettingsOpen}
+              audioReactivityEnabled={lighting.audio_reactivity_enabled}
+              visualizerMode={lighting.mode}
+              lighting={lighting}
+              onChangeVisualizerMode={
+                onChangeLighting ? (mode) => onChangeLighting({ mode }) : undefined
+              }
+              onChangeLighting={onChangeLighting}
+              telemetry={telemetryWithLocalValues}
+              media={state.media}
+              darkMode={darkMode}
+              themeId={state.config.theme_id}
+              onSetVolume={handleVolumeChange}
+              onToggleMute={() => {
+                const nextMute = !localMuted;
+                setLocalMuted(nextMute);
+                onToggleMute?.(nextMute);
+              }}
+              onToggleMic={handleToggleMic}
+              onSetBrightness={handleBrightnessChange}
+              onMediaAction={onMediaAction}
+              onToggleThemeMode={onToggleThemeMode}
+              onOpenIslandLightingStudio={() => {
+                setQuickSettingsOpen(false);
+                dispatchController({ type: 'OPEN_LIGHTING_STUDIO' });
+              }}
+              isDesktopOverlay={isDesktopOverlay}
+              anchorHeight={layoutBounds.height}
+              anchorRef={islandAnchorRef}
+              onToggleAudioReactivity={onToggleAudioReactivity}
+              onClose={() => {
+                setQuickSettingsOpen(false);
+                dispatchController({ type: 'CLOSE_QUICK_CONTROLS' });
+              }}
+              onOpenFullStudio={onOpenFullLightingStudio}
+              onSmartRecenter={onSmartRecenter}
+              onActivity={bumpActivity}
+            />
+          </Suspense>
+        )}
       </div>
 
       {/* Right Floating Volume HUD Pill (Music Hero Layout, inspired by attached screenshot) */}

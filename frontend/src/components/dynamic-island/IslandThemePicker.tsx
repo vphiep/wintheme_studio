@@ -53,6 +53,15 @@ export function IslandThemePicker({
                 border: '1px solid rgba(255,255,255,0.18)',
                 boxShadow: '0 10px 24px rgba(0, 0, 0, 0.42)',
               }
+            : themeId === 'opaline-milk'
+            ? {
+                background:
+                  'linear-gradient(160deg, rgba(255, 255, 252, 0.92) 0%, rgba(245, 245, 242, 0.84) 55%, rgba(235, 235, 230, 0.86) 100%)',
+                backdropFilter: 'blur(24px) saturate(120%) brightness(1.05)',
+                border: '1px solid rgba(255, 255, 255, 0.92)',
+                boxShadow:
+                  '0 8px 20px rgba(15, 23, 42, 0.16), 0 2px 5px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
+              }
             : theme.polarity === 'light'
             ? {
                 backgroundColor: 'rgba(248, 250, 252, 0.68)',

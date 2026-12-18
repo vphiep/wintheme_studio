@@ -1,3 +1,7 @@
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::models::liquid_glass::{
@@ -67,21 +71,58 @@ fn quantized_spectrum(frame: &AudioSpectrumFrame) -> AudioSpectrumFrame {
     }
 }
 
-/// Returns true when at least one non-dormant, visible window can render audio-reactive visuals.
-pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
-    if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible() {
+static AUDIO_SUBSCRIBER_TRACKING_ACTIVE: AtomicBool = AtomicBool::new(false);
+static AUDIO_SUBSCRIBED_WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn audio_subscribed_windows() -> &'static Mutex<HashSet<String>> {
+    AUDIO_SUBSCRIBED_WINDOWS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Records whether a specific webview window currently has active `spectrumBus` consumers.
+/// Once any window reports subscription state, idle windows (e.g. resting compact Dynamic Island
+/// with no media playing) no longer force continuous WASAPI FFT computation.
+pub fn set_audio_spectrum_subscribed(window_label: &str, subscribed: bool) {
+    AUDIO_SUBSCRIBER_TRACKING_ACTIVE.store(true, Ordering::Release);
+    if let Ok(mut set) = audio_subscribed_windows().lock() {
+        if subscribed {
+            set.insert(window_label.to_string());
+        } else {
+            set.remove(window_label);
+        }
+    }
+}
+
+fn is_window_audio_subscribed(window_label: &str) -> bool {
+    if !AUDIO_SUBSCRIBER_TRACKING_ACTIVE.load(Ordering::Acquire) {
         return true;
     }
-    if !crate::platform::webview_power::is_main_dormant() {
+    audio_subscribed_windows()
+        .lock()
+        .map(|s| s.contains(window_label))
+        .unwrap_or(true)
+}
+
+/// Returns true when at least one non-dormant, visible window actually wants audio-reactive visuals.
+pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
+    if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible()
+        && is_window_audio_subscribed(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+    {
+        return true;
+    }
+    if !crate::platform::webview_power::is_main_dormant()
+        && is_window_audio_subscribed("main")
+    {
         if let Some(main) = app.get_webview_window("main") {
             if main.is_visible().unwrap_or(false) {
                 return true;
             }
         }
     }
-    if let Some(fs) = app.get_webview_window("media-fullscreen") {
-        if fs.is_visible().unwrap_or(false) {
-            return true;
+    if is_window_audio_subscribed("media-fullscreen") {
+        if let Some(fs) = app.get_webview_window("media-fullscreen") {
+            if fs.is_visible().unwrap_or(false) {
+                return true;
+            }
         }
     }
     false
@@ -89,14 +130,18 @@ pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
 
 pub fn emit_audio_spectrum(app: &AppHandle, frame: &AudioSpectrumFrame) {
     let payload = quantized_spectrum(frame);
-    if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible() {
+    if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible()
+        && is_window_audio_subscribed(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
+    {
         let _ = app.emit_to(
             crate::windows::island_window::DYNAMIC_ISLAND_LABEL,
             EVENT_AUDIO_SPECTRUM,
             &payload,
         );
     }
-    if !crate::platform::webview_power::is_main_dormant() {
+    if !crate::platform::webview_power::is_main_dormant()
+        && is_window_audio_subscribed("main")
+    {
         if let Some(main) = app.get_webview_window("main") {
             if main.is_visible().unwrap_or(false) {
                 let _ = app.emit_to("main", EVENT_AUDIO_SPECTRUM, &payload);

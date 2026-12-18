@@ -15,6 +15,8 @@ pub struct DwmTimingSnapshot {
     pub ok: bool,
     pub refresh_rate_hz: f64,
     pub qpc_refresh_period: u64,
+    #[serde(default)]
+    pub refresh_count: u64,
     pub frames_displayed: u64,
     pub frames_dropped: u64,
     pub frames_missed: u64,
@@ -76,6 +78,7 @@ pub fn query_dwm_timing() -> DwmTimingSnapshot {
                     ok: true,
                     refresh_rate_hz: hz,
                     qpc_refresh_period: info.qpcRefreshPeriod,
+                    refresh_count: info.cRefresh,
                     frames_displayed: info.cFramesDisplayed,
                     frames_dropped: info.cFramesDropped,
                     frames_missed: info.cFramesMissed,
@@ -87,6 +90,7 @@ pub fn query_dwm_timing() -> DwmTimingSnapshot {
                 ok: false,
                 refresh_rate_hz: 0.0,
                 qpc_refresh_period: 0,
+                refresh_count: 0,
                 frames_displayed: 0,
                 frames_dropped: 0,
                 frames_missed: 0,
@@ -103,6 +107,7 @@ pub fn query_dwm_timing() -> DwmTimingSnapshot {
         ok: false,
         refresh_rate_hz: 0.0,
         qpc_refresh_period: 0,
+        refresh_count: 0,
         frames_displayed: 0,
         frames_dropped: 0,
         frames_missed: 0,
@@ -225,7 +230,7 @@ pub fn run_dwm_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<Te
         timing.ok, timing.refresh_rate_hz, timing.frames_dropped, timing.frames_missed
     ));
 
-    let comp_status = if enabled && timing.ok {
+    let comp_status = if enabled && timing.ok && timing.refresh_rate_hz > 0.0 {
         TestStatus::Pass
     } else if enabled {
         TestStatus::Partial
@@ -265,14 +270,36 @@ pub fn run_dwm_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<Te
     let wins = enumerate_wintheme_windows(&env.running_wintheme_pids);
     if let Some(isl) = wins.iter().find(|w| w.title.contains("WinTheme Dynamic Island")) {
         let attrs = query_dwm_window_attributes(isl.hwnd_raw, &isl.title);
-        // Verify DWMWCP_DONOTROUND (1) and zero unexpected frame margin divergence
+        // Validate WinTheme Studio's transparent overlay DWM frame contract without silently
+        // treating failed DwmGetWindowAttribute calls as passing:
+        // - DWMWA_EXTENDED_FRAME_BOUNDS must read back cleanly and match GetWindowRect
+        // - DWMWA_WINDOW_CORNER_PREFERENCE must read back cleanly as DWMWCP_DONOTROUND (1)
+        // - DWMWA_BORDER_COLOR is write-only on Windows 11 (returns E_INVALIDARG 0x80070057 on
+        //   readback): explicitly disclose OS write-only status rather than faking readback PASS.
         let bounds_match = attrs.extended_frame_bounds.as_ref().map_or(false, |eb| {
             eb.left == isl.window_rect.left
                 && eb.top == isl.window_rect.top
                 && eb.width == isl.window_rect.width
                 && eb.height == isl.window_rect.height
         });
-        let status = if bounds_match { TestStatus::Pass } else { TestStatus::Partial };
+        let corner_status = match attrs.corner_preference {
+            Some(1) => "verified_donotround",
+            Some(_) => "mismatch",
+            None => "read_failed",
+        };
+        let corner_ok = attrs.corner_preference == Some(1);
+        let border_status = match attrs.border_color {
+            Some(0xFFFF_FFFE) => "verified_none",
+            Some(_) => "mismatch",
+            None if attrs.border_color_hr == "0x80070057" => "write_only_not_readable_by_os",
+            None => "read_failed",
+        };
+        let border_ok = matches!(
+            border_status,
+            "verified_none" | "write_only_not_readable_by_os"
+        );
+        let frame_ok = bounds_match && corner_ok && border_ok;
+        let status = if frame_ok { TestStatus::Pass } else { TestStatus::Fail };
         results.push(TestCaseResult {
             id: "dwm.island_attributes".into(),
             suite: "dwm".into(),
@@ -280,13 +307,28 @@ pub fn run_dwm_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<Te
             status,
             duration_ms: t1.elapsed().as_millis() as u64,
             summary: format!(
-                "HWND {}, bounds_match={bounds_match}, corner_pref={:?}, cloaked={:?}",
-                isl.hwnd, attrs.corner_preference, attrs.cloaked
+                "HWND {}, bounds_match={bounds_match}, corner_pref={:?} ({corner_status}), border_color={border_status} (hr={}), cloaked={:?}",
+                isl.hwnd,
+                attrs.corner_preference,
+                attrs.border_color_hr,
+                attrs.cloaked
             ),
-            reason: (!bounds_match).then(|| "DWMWA_EXTENDED_FRAME_BOUNDS differed from GetWindowRect".into()),
-            needed_to_complete: (!bounds_match).then(|| "Inspect DWM border/shadow frame margins on live Island".into()),
+            reason: (!frame_ok).then(|| format!(
+                "DWM frame config mismatch: bounds_match={bounds_match}, corner_pref={corner_status} (hr={}), border_color={border_status} (hr={})",
+                attrs.corner_preference_hr,
+                attrs.border_color_hr
+            )),
+            needed_to_complete: (!frame_ok).then(|| "Inspect DWM border/corner/frame margins on live Island".into()),
             artifacts: vec![],
-            details: serde_json::json!({ "attributes": attrs, "windowRect": isl.window_rect }),
+            details: serde_json::json!({
+                "attributes": attrs,
+                "windowRect": isl.window_rect,
+                "boundsMatch": bounds_match,
+                "cornerPreferenceStatus": corner_status,
+                "cornerPreferenceOk": corner_ok,
+                "borderColorStatus": border_status,
+                "borderColorVerifiedReadback": border_status == "verified_none",
+            }),
         });
     } else {
         results.push(TestCaseResult {

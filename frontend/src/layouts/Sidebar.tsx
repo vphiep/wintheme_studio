@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Disc3,
   FlaskConical,
+  Globe,
   Home,
   Library,
   Palette,
@@ -17,11 +18,20 @@ import {
 } from 'lucide-react';
 import { MIT_LICENSE_TEXT } from '../constants/appLicense';
 import { MUSIC_LIBRARY_ENABLED } from '../constants/features';
-import { useI18n } from '../localization';
+import { useI18n, type SupportedLocale } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type { NavSection } from '../types/settings';
 
 type NavItem = { id: NavSection; labelKey: string; icon: LucideIcon };
+
+const LANGUAGE_SWITCH_OPTIONS: Array<{
+  id: SupportedLocale;
+  shortLabel: string;
+  labelKey: string;
+}> = [
+  { id: 'en-US', shortLabel: 'EN', labelKey: 'settings:language.english' },
+  { id: 'vi-VN', shortLabel: 'VI', labelKey: 'settings:language.vietnamese' },
+];
 
 const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'home', labelKey: 'common:nav.home', icon: Home },
@@ -50,7 +60,7 @@ export function Sidebar({
   onToggleCollapse,
   onCloseMobile,
 }: SidebarProps) {
-  const { t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const activeNav = useAppStore((s) => s.activeNav);
   const setActiveNav = useAppStore((s) => s.setActiveNav);
   const diagnostics = useAppStore((s) => s.diagnostics);
@@ -161,47 +171,101 @@ export function Sidebar({
         </nav>
       </div>
 
-      {/* Bottom: Settings + Version & License */}
-      <div className="mt-2 space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-        {renderNavButton('preferences', t('common:nav.settings'), Settings, mini)}
-
+      {/* Bottom: Language switch + Settings + Version & License */}
+      <div className="mt-2 space-y-2.5">
         {mini ? (
           <button
             type="button"
-            onClick={() => setLicenseModalOpen(true)}
-            aria-label={t('common:sidebar.versionLicense')}
-            title={`${t('common:appName')} v${appVersion} · ${t('common:sidebar.license', {
-              license: appLicense,
-            })}`}
-            className="mx-auto flex h-10 w-10 flex-col items-center justify-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:bg-[var(--hover-bg)] hover:text-white"
+            onClick={() => setLocale(locale === 'vi-VN' ? 'en-US' : 'vi-VN')}
+            aria-label={t('settings:language.title')}
+            title={`${t('settings:language.title')}: ${
+              locale === 'vi-VN' ? t('settings:language.vietnamese') : t('settings:language.english')
+            }`}
+            className="mx-auto flex h-10 w-10 flex-col items-center justify-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:bg-[var(--hover-bg)] hover:text-[var(--text-primary)]"
           >
-            <Scale className="h-3.5 w-3.5" />
-            <span className="font-tabular text-[8.5px] font-semibold leading-none">
-              v{appVersion}
+            <Globe className="h-3.5 w-3.5" />
+            <span className="font-tabular text-[9px] font-semibold leading-none tracking-wide">
+              {locale === 'vi-VN' ? 'VI' : 'EN'}
             </span>
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={() => setLicenseModalOpen(true)}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-2.5 py-2 text-left transition hover:border-[var(--border-default)] hover:bg-[var(--surface-2)]"
+          <div
+            role="group"
+            aria-label={t('settings:language.title')}
+            className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] p-0.5"
           >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-[11px] font-semibold text-[var(--text-primary)]">
-                  v{appVersion}
-                </span>
-                <span className="rounded border border-[var(--border-subtle)] bg-[var(--surface-1)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)]">
-                  {appLicense}
-                </span>
-              </div>
-              <p className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
-                {t('common:sidebar.license', { license: appLicense })}
-              </p>
-            </div>
-            <Scale className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
-          </button>
+            {LANGUAGE_SWITCH_OPTIONS.map((opt) => {
+              const active = locale === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setLocale(opt.id)}
+                  aria-pressed={active}
+                  title={t(opt.labelKey)}
+                  className={`relative flex h-7 items-center justify-center rounded-md text-[11px] font-semibold tracking-wider transition-colors ${
+                    active
+                      ? 'text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId={
+                        isMobileDrawer ? 'sidebar-lang-pill-mobile' : 'sidebar-lang-pill'
+                      }
+                      transition={{ type: 'spring', stiffness: 520, damping: 36 }}
+                      className="absolute inset-0 rounded-md border border-[var(--border-default)] bg-[var(--active-bg)] shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{opt.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
+
+        <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+          {renderNavButton('preferences', t('common:nav.settings'), Settings, mini)}
+
+          {mini ? (
+            <button
+              type="button"
+              onClick={() => setLicenseModalOpen(true)}
+              aria-label={t('common:sidebar.versionLicense')}
+              title={`${t('common:appName')} v${appVersion} · ${t('common:sidebar.license', {
+                license: appLicense,
+              })}`}
+              className="mx-auto flex h-10 w-10 flex-col items-center justify-center gap-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] text-[var(--text-secondary)] transition hover:border-[var(--border-default)] hover:bg-[var(--hover-bg)] hover:text-white"
+            >
+              <Scale className="h-3.5 w-3.5" />
+              <span className="font-tabular text-[8.5px] font-semibold leading-none">
+                v{appVersion}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setLicenseModalOpen(true)}
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--app-bg)] px-2.5 py-2 text-left transition hover:border-[var(--border-default)] hover:bg-[var(--surface-2)]"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[11px] font-semibold text-[var(--text-primary)]">
+                    v{appVersion}
+                  </span>
+                  <span className="rounded border border-[var(--border-subtle)] bg-[var(--surface-1)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)]">
+                    {appLicense}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                  {t('common:sidebar.license', { license: appLicense })}
+                </p>
+              </div>
+              <Scale className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

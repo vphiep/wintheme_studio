@@ -477,10 +477,11 @@ export class LiquidGlassLensRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  dispose(): void {
+  dispose(options?: { releaseContext?: boolean }): void {
     const gl = this.gl;
-    this.canvas.removeEventListener('webglcontextlost', this.onLost);
-    this.canvas.removeEventListener('webglcontextrestored', this.onRestore);
+    const canvas = this.canvas;
+    canvas.removeEventListener('webglcontextlost', this.onLost);
+    canvas.removeEventListener('webglcontextrestored', this.onRestore);
     this.onContextLost = null;
     this.onRestored = null;
     if (!gl) return;
@@ -488,8 +489,32 @@ export class LiquidGlassLensRenderer {
     if (this.program) gl.deleteProgram(this.program);
     if (this.vao) gl.deleteVertexArray(this.vao);
     if (this.buffer) gl.deleteBuffer(this.buffer);
-    // The context is NOT lost on purpose: the same canvas hands it out again when the lens is
-    // turned back on (and React mounts effects twice in development).
+    this.texture = null;
+    this.program = null;
+    this.vao = null;
+    this.buffer = null;
+    this.hasBack = false;
     this.gl = null;
+
+    if (options?.releaseContext) {
+      // Wait one microtask so React StrictMode dev double-invocations (where the canvas remains
+      // connected in the DOM) are untouched, while true modal/surface unmounts immediately free
+      // the ANGLE/WebGL2 drawing buffer and avoid accumulating ~25 MB per open/close cycle.
+      queueMicrotask(() => {
+        if (canvas.isConnected) return;
+        try {
+          canvas.width = 0;
+          canvas.height = 0;
+          const ext = gl.getExtension('WEBGL_lose_context') as
+            | { loseContext?: () => void }
+            | null;
+          ext?.loseContext?.();
+        } catch {
+          // Ignore if context is already lost
+        }
+      });
+    }
+    // Otherwise the context is NOT lost on purpose: persistent canvases (such as Dynamic Island)
+    // hand the same context back when the lens toggles on again.
   }
 }

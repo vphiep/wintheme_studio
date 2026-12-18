@@ -1646,6 +1646,8 @@ export class IslandController {
   private idleTimerInteractionEpoch: number | null = null;
   private idleTimerDelayMs = 0;
   private expirationHandle: unknown = null;
+  private expirationGeneration = 0;
+  private disposed = false;
 
   constructor(
     config?: Partial<DynamicIslandConfig> | null,
@@ -1673,6 +1675,7 @@ export class IslandController {
   }
 
   dispatch(event: IslandControllerEvent): IslandControllerSnapshot {
+    if (this.disposed) return this.snapshot;
     const now = this.scheduler.now();
     const prev = this.snapshot;
     const next = reduceIslandController(prev, event, now);
@@ -1717,6 +1720,8 @@ export class IslandController {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.expirationGeneration += 1;
     this.clearHoverActivateTimer();
     this.clearCollapseTimer();
     this.clearIdleCollapseTimer();
@@ -1775,6 +1780,7 @@ export class IslandController {
         this.hoverActivateHandle = null;
         this.hoverTimerInteractionEpoch = null;
         if (
+          !this.disposed &&
           this.snapshot.interactionEpoch === expectedInteractionEpoch &&
           this.snapshot.interaction.hoverPending
         ) {
@@ -1799,6 +1805,7 @@ export class IslandController {
         this.collapseHandle = null;
         this.collapseTimerInteractionEpoch = null;
         if (
+          !this.disposed &&
           this.snapshot.interactionEpoch === expectedInteractionEpoch &&
           this.snapshot.interaction.collapsePending
         ) {
@@ -1838,7 +1845,7 @@ export class IslandController {
       this.idleCollapseHandle = this.scheduler.setTimeout(() => {
         this.idleCollapseHandle = null;
         this.idleTimerInteractionEpoch = null;
-        if (this.snapshot.interactionEpoch === expectedInteractionEpoch) {
+        if (!this.disposed && this.snapshot.interactionEpoch === expectedInteractionEpoch) {
           this.dispatch({ type: 'IDLE_COLLAPSE_TIMER_FIRED' });
         }
       }, s.policy.autoCollapseMs);
@@ -1846,6 +1853,7 @@ export class IslandController {
 
     // 4) Single earliest activity expiration timer (no polling!)
     this.clearExpirationTimer();
+    const expGen = ++this.expirationGeneration;
     let earliestDeadline: number | null = null;
     for (const id of s.activityOrder) {
       const act = s.activities[id];
@@ -1858,7 +1866,9 @@ export class IslandController {
       const delay = Math.max(0, earliestDeadline - now);
       this.expirationHandle = this.scheduler.setTimeout(() => {
         this.expirationHandle = null;
-        this.dispatch({ type: 'EXPIRATION_TICK' });
+        if (!this.disposed && this.expirationGeneration === expGen) {
+          this.dispatch({ type: 'EXPIRATION_TICK' });
+        }
       }, delay);
     }
   }

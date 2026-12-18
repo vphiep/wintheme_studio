@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  adjustCapturedRectForViewportResize,
   BACKDROP_SAMPLE_MIN_MS,
+  classifyCaptureRectChange,
+  computeBackdropTexRect,
+  computeCaptureEnvelope,
   FALLBACK_ACTIVE_MS,
   FALLBACK_IDLE_MS,
   FALLBACK_IDLE_STEP_MS,
@@ -130,4 +134,58 @@ test('shouldPublishBackdropSample suppresses drag chatter while keeping polarity
     shouldPublishBackdropSample(midPrev, 0.515, 500 + BACKDROP_SAMPLE_MIN_MS),
     true
   );
+});
+
+test('classifyCaptureRectChange eliminates mid-spring IPC churn and defers collapse trim', () => {
+  const expandedEnv = { x: 50, y: -16, width: 592, height: 304 };
+
+  // Initial capture required when nothing is uploaded yet.
+  assert.equal(classifyCaptureRectChange({ x: 180, y: -16, width: 320, height: 74 }, null), 'grow');
+
+  // Minor sub-2px layout/spring residual inside envelope -> 0 IPC.
+  assert.equal(
+    classifyCaptureRectChange({ x: 51, y: -15, width: 590, height: 302 }, expandedEnv),
+    'none'
+  );
+  assert.equal(
+    classifyCaptureRectChange({ x: 49, y: -17, width: 593, height: 305 }, expandedEnv),
+    'none'
+  );
+
+  // Mid-collapse rect inside expanded envelope -> deferred trim (0 mid-animation IPC).
+  assert.equal(
+    classifyCaptureRectChange({ x: 180, y: -16, width: 320, height: 74 }, expandedEnv),
+    'shrink_defer'
+  );
+
+  // Genuine overflow past envelope -> immediate grow capture.
+  assert.equal(
+    classifyCaptureRectChange({ x: 30, y: -16, width: 640, height: 320 }, expandedEnv),
+    'grow'
+  );
+});
+
+test('computeCaptureEnvelope quantizes upfront growth and computeBackdropTexRect maps pixel-exact UVs', () => {
+  const compact = { x: 180, y: -16, width: 296, height: 72 };
+  // Growing toward expanded 588x296 produces one quantized envelope covering both rects.
+  const env = computeCaptureEnvelope(compact, 588, 296, 16);
+  assert.ok(env.width >= 588 && env.width % 16 === 0);
+  assert.ok(env.height >= 296 && env.height % 16 === 0);
+  assert.ok(env.x <= compact.x && env.x + env.width >= compact.x + compact.width);
+  assert.ok(env.y <= compact.y && env.y + env.height >= compact.y + compact.height);
+
+  // Mid-spring rect inside envelope maps cleanly without stretching.
+  const mid = { x: env.x + env.width * 0.25, y: env.y, width: env.width * 0.5, height: env.height * 0.5 };
+  const uv = computeBackdropTexRect(mid, env);
+  assert.ok(Math.abs(uv.x - 0.25) < 1e-6);
+  assert.ok(Math.abs(uv.y - 0.0) < 1e-6);
+  assert.ok(Math.abs(uv.w - 0.5) < 1e-6);
+  assert.ok(Math.abs(uv.h - 0.5) < 1e-6);
+
+  // Symmetric overlay HWND resize preserves exact desktop alignment.
+  const shifted = adjustCapturedRectForViewportResize(env, 320, 688);
+  assert.equal(shifted.x, env.x + (688 - 320) * 0.5);
+  assert.equal(shifted.y, env.y);
+  assert.equal(shifted.width, env.width);
+  assert.equal(shifted.height, env.height);
 });

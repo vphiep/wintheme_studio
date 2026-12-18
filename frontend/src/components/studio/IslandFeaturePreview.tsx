@@ -198,6 +198,10 @@ export interface IslandFeaturePreviewProps {
   smartCompact?: boolean;
   /** Sample timer + a second media player beside the island (the multi-activity capsules). */
   multiActivity?: boolean;
+  /** Showcase adaptive surrounding controls (Hide 15s, Notification Count, Recenter) beside the preview island. */
+  showControlsPreview?: boolean;
+  /** Optional sample notification queue count when `showControlsPreview` is enabled (defaults to 3). */
+  previewNotificationCount?: number;
   systemHudOverride?: ActiveIslandHud | null;
   backdrop?: PreviewBackdropId;
   onBackdropChange?: (id: PreviewBackdropId) => void;
@@ -226,6 +230,8 @@ export function IslandFeaturePreview({
   openQuickSettingsNonce,
   smartCompact = false,
   multiActivity = false,
+  showControlsPreview = false,
+  previewNotificationCount = 3,
   systemHudOverride = null,
   backdrop,
   onBackdropChange,
@@ -317,6 +323,19 @@ export function IslandFeaturePreview({
       mode: localMode,
       config: mergedConfig,
       media: previewMedia,
+      notification_queue:
+        notificationOverride === null
+          ? []
+          : showControlsPreview && previewNotificationCount > 0
+          ? Array.from({ length: Math.max(0, Math.floor(previewNotificationCount)) }, (_, idx) => ({
+              id: `preview-notif-${idx + 1}`,
+              app_name: 'WinTheme Studio',
+              title: `Notification ${idx + 1}`,
+              body: 'Adaptive notification count preview',
+              severity: 'info' as const,
+              timestamp: new Date().toISOString(),
+            }))
+          : state.notification_queue,
       active_notification:
         notificationOverride !== undefined
           ? notificationOverride
@@ -340,6 +359,8 @@ export function IslandFeaturePreview({
       localMode,
       mergedConfig,
       previewMedia,
+      showControlsPreview,
+      previewNotificationCount,
       notificationOverride,
       localVolume,
       localMuted,
@@ -419,6 +440,11 @@ export function IslandFeaturePreview({
           stageBackdrop={activeBackdrop.backdropProbe}
           dismissOnOutsideClick={false}
           smartCompact={smartCompact}
+          smartPosition={showControlsPreview ? 'left' : 'default'}
+          onSmartRecenter={showControlsPreview ? () => undefined : undefined}
+          onTemporaryDismiss={showControlsPreview ? () => undefined : undefined}
+          previewControlsVisible={showControlsPreview}
+          previewNotificationCount={showControlsPreview ? previewNotificationCount : 0}
           entranceReplay={entranceReplay}
           openQuickSettingsNonce={openQuickSettingsNonce}
           systemHudOverride={systemHudOverride}

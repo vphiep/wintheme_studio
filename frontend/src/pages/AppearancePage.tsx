@@ -1,6 +1,12 @@
 import { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
-import { useLiquidGlass } from '../design-system/liquid-glass';
+import { RotateCcw, SlidersHorizontal } from 'lucide-react';
+import {
+  extractMaterialQuickAdjustFromTheme,
+  MATERIAL_QUICK_ADJUST_PRESETS,
+  matchMaterialPreset,
+  useLiquidGlass,
+} from '../design-system/liquid-glass';
+import { LiquidGlassMaterialQuickAdjust } from '../components/glass';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type {
@@ -45,6 +51,175 @@ const MATERIAL_VARIANTS: Array<{ value: GlassMaterialVariant; label: string }> =
   { value: 'light', label: 'Light Glass' },
 ];
 
+function MaterialQuickAdjustSummaryRow({ onOpen }: { onOpen: () => void }) {
+  const { theme: glassTheme } = useLiquidGlass();
+  const quickAdjustSummary = extractMaterialQuickAdjustFromTheme(glassTheme);
+  const quickAdjustPresetId = matchMaterialPreset(quickAdjustSummary);
+  const quickAdjustPresetLabel =
+    MATERIAL_QUICK_ADJUST_PRESETS.find((p) => p.id === quickAdjustPresetId)?.label ?? 'Custom';
+
+  return (
+    <StudioRow
+      label="Liquid Glass · Material"
+      description={`Interactive clarity, opacity & blur pad — ${quickAdjustPresetLabel} · Clarity ${Math.round(quickAdjustSummary.x * 100)}% · Opacity ${Math.round(quickAdjustSummary.y * 100)}% · Blur ${Math.round(quickAdjustSummary.blur * 100)}%`}
+      control={
+        <div className="flex items-center gap-2">
+          <StudioBadge active label={quickAdjustPresetLabel} />
+          <StudioButton
+            size="sm"
+            data-testid="open-material-quick-adjust"
+            onClick={onOpen}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Quick Adjust
+          </StudioButton>
+        </div>
+      }
+    />
+  );
+}
+
+function AdvancedLiquidGlassQualitySection() {
+  const { t } = useI18n();
+  const { theme: glassTheme, setTheme: setGlassTheme, resetTheme: resetGlassTheme } = useLiquidGlass();
+
+  return (
+    <StudioSection
+      title={t('settings:liquidGlass.qualityLabel')}
+      right={
+        <StudioButton size="sm" variant="ghost" onClick={resetGlassTheme}>
+          <RotateCcw className="h-3 w-3" />
+          {t('common:actions.reset')}
+        </StudioButton>
+      }
+    >
+      <div className="space-y-4">
+        <StudioRow
+          label={t('settings:liquidGlass.qualityLabel')}
+          control={
+            <div className="w-44">
+              <StudioSelect
+                value={glassTheme.performanceQuality}
+                onChange={(e) =>
+                  setGlassTheme({
+                    performanceQuality: e.target.value as typeof glassTheme.performanceQuality,
+                  })
+                }
+              >
+                <option value="low">{t('lighting:quality.low')}</option>
+                <option value="balanced">{t('lighting:quality.balanced')}</option>
+                <option value="high">{t('lighting:quality.high')}</option>
+                <option value="ultra">{t('lighting:quality.ultra')}</option>
+              </StudioSelect>
+            </div>
+          }
+        />
+
+        <StudioRow
+          label="Global Material Family"
+          description="Controls the shared material family across subscribed glass surfaces."
+          control={
+            <div className="w-44">
+              <StudioSelect
+                value={glassTheme.materialFamily}
+                onChange={(e) =>
+                  setGlassTheme({
+                    materialFamily: e.target.value as typeof glassTheme.materialFamily,
+                  })
+                }
+              >
+                <option value="auto">Auto (By Surface Role)</option>
+                <option value="clear">Clear Glass</option>
+                <option value="regular">Regular Glass</option>
+                <option value="frosted">Frosted Glass</option>
+                <option value="tinted">Tinted Glass</option>
+              </StudioSelect>
+            </div>
+          }
+        />
+
+        <StudioRow
+          label="Glass Tint"
+          description="Shared tint color propagated across glass surfaces."
+          control={
+            <div className="flex items-center gap-2">
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)] px-2 py-1">
+                <input
+                  type="color"
+                  value={glassTheme.glassTint}
+                  onChange={(e) => setGlassTheme({ glassTint: e.target.value.toUpperCase() })}
+                  aria-label="Global glass tint"
+                  className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
+                />
+                <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
+                  {glassTheme.glassTint}
+                </span>
+              </label>
+              {glassTheme.glassTint.toUpperCase() !== '#FFFFFF' && (
+                <StudioButton
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setGlassTheme({ glassTint: '#FFFFFF' })}
+                  title="Reset neutral tint"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </StudioButton>
+              )}
+            </div>
+          }
+        />
+
+        <StudioToggle
+          checked={glassTheme.transparency}
+          onChange={(checked) => setGlassTheme({ transparency: checked })}
+          label="Transparency"
+          description="Disable for near-opaque surfaces while preserving adaptive typography."
+        />
+
+        <StudioSlider
+          label={t('settings:liquidGlass.opacity')}
+          valueLabel={`${Math.round(glassTheme.materialIntensity * 100)}%`}
+          min={0.15}
+          max={2.5}
+          step={0.05}
+          value={glassTheme.materialIntensity}
+          onChange={(v) => setGlassTheme({ materialIntensity: v })}
+        />
+
+        <StudioSlider
+          label="Blur & Diffusion Intensity"
+          valueLabel={`${Math.round(glassTheme.blurIntensity * 100)}%`}
+          min={0}
+          max={2.0}
+          step={0.05}
+          value={glassTheme.blurIntensity}
+          onChange={(v) => setGlassTheme({ blurIntensity: v })}
+        />
+
+        <StudioSlider
+          label="Specular Intensity"
+          valueLabel={`${Math.round(glassTheme.specularIntensity * 100)}%`}
+          min={0}
+          max={1.5}
+          step={0.05}
+          value={glassTheme.specularIntensity}
+          onChange={(v) => setGlassTheme({ specularIntensity: v })}
+        />
+
+        <StudioSlider
+          label="Optical Depth"
+          valueLabel={`${Math.round(glassTheme.depthIntensity * 100)}%`}
+          min={0}
+          max={1.5}
+          step={0.05}
+          value={glassTheme.depthIntensity}
+          onChange={(v) => setGlassTheme({ depthIntensity: v })}
+        />
+      </div>
+    </StudioSection>
+  );
+}
+
 export function AppearancePage() {
   const { t } = useI18n();
   const islandState = useAppStore((s) => s.islandState);
@@ -54,7 +229,8 @@ export function AppearancePage() {
   const setThemeMode = useAppStore((s) => s.setThemeMode);
   const [hoveredThemeId, setHoveredThemeId] = useState<IslandThemeId | null>(null);
   const [previewMode, setPreviewMode] = useState<DynamicIslandMode>('media');
-  const { theme: glassTheme, setTheme: setGlassTheme, resetTheme: resetGlassTheme } = useLiquidGlass();
+  const [showPreviewControls, setShowPreviewControls] = useState(true);
+  const [materialQuickAdjustOpen, setMaterialQuickAdjustOpen] = useState(false);
 
   if (!islandState) return null;
   const cfg = islandState.config;
@@ -141,11 +317,21 @@ export function AppearancePage() {
           accentHex={appearance?.accent_color}
           darkMode={darkMode}
           mode={previewMode}
+          notificationOverride={
+            previewMode === 'notification'
+              ? {
+                  id: 'preview-surface-notif',
+                  title: 'Theme Snapshot Saved',
+                  body: 'Opaline Milk & adaptive controls synced cleanly.',
+                }
+              : null
+          }
+          showControlsPreview={showPreviewControls}
           configPatch={{ theme_id: hoveredThemeId ?? cfg.theme_id ?? 'liquid-glass' }}
           minHeightClassName={previewMode === 'expanded' || previewMode === 'media' ? 'min-h-[340px]' : 'min-h-[210px]'}
           toolbarLeft={
-            <div className="flex flex-wrap gap-1">
-              {(['compact', 'media', 'expanded'] as const).map((modeId) => (
+            <div className="flex flex-wrap items-center gap-1">
+              {(['compact', 'media', 'expanded', 'notification'] as const).map((modeId) => (
                 <button
                   key={modeId}
                   type="button"
@@ -159,6 +345,19 @@ export function AppearancePage() {
                   {t(`dynamic-island:modes.${modeId}`)}
                 </button>
               ))}
+              <button
+                type="button"
+                data-testid="toggle-preview-controls"
+                aria-pressed={showPreviewControls}
+                onClick={() => setShowPreviewControls((v) => !v)}
+                className={`ml-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                  showPreviewControls
+                    ? 'border-white/70 bg-white/15 text-white'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                {t('dynamic-island:smart.recenter')} &amp; HUD
+              </button>
             </div>
           }
         />
@@ -249,6 +448,8 @@ export function AppearancePage() {
               </div>
             }
           />
+
+          <MaterialQuickAdjustSummaryRow onOpen={() => setMaterialQuickAdjustOpen(true)} />
 
           <StudioRow
             label={t('dynamic-island:placement.material')}
@@ -362,139 +563,7 @@ export function AppearancePage() {
         description={t('studio:appearance.advancedDesc')}
       >
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          <StudioSection
-            title={t('settings:liquidGlass.qualityLabel')}
-            right={
-              <StudioButton size="sm" variant="ghost" onClick={resetGlassTheme}>
-                <RotateCcw className="h-3 w-3" />
-                {t('common:actions.reset')}
-              </StudioButton>
-            }
-          >
-            <div className="space-y-4">
-              <StudioRow
-                label={t('settings:liquidGlass.qualityLabel')}
-                control={
-                  <div className="w-44">
-                    <StudioSelect
-                      value={glassTheme.performanceQuality}
-                      onChange={(e) =>
-                        setGlassTheme({
-                          performanceQuality: e.target.value as typeof glassTheme.performanceQuality,
-                        })
-                      }
-                    >
-                      <option value="low">{t('lighting:quality.low')}</option>
-                      <option value="balanced">{t('lighting:quality.balanced')}</option>
-                      <option value="high">{t('lighting:quality.high')}</option>
-                      <option value="ultra">{t('lighting:quality.ultra')}</option>
-                    </StudioSelect>
-                  </div>
-                }
-              />
-
-              <StudioRow
-                label="Global Material Family"
-                description="Controls the shared material family across subscribed glass surfaces."
-                control={
-                  <div className="w-44">
-                    <StudioSelect
-                      value={glassTheme.materialFamily}
-                      onChange={(e) =>
-                        setGlassTheme({
-                          materialFamily: e.target.value as typeof glassTheme.materialFamily,
-                        })
-                      }
-                    >
-                      <option value="auto">Auto (By Surface Role)</option>
-                      <option value="clear">Clear Glass</option>
-                      <option value="regular">Regular Glass</option>
-                      <option value="frosted">Frosted Glass</option>
-                      <option value="tinted">Tinted Glass</option>
-                    </StudioSelect>
-                  </div>
-                }
-              />
-
-              <StudioRow
-                label="Glass Tint"
-                description="Shared tint color propagated across glass surfaces."
-                control={
-                  <div className="flex items-center gap-2">
-                    <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)] px-2 py-1">
-                      <input
-                        type="color"
-                        value={glassTheme.glassTint}
-                        onChange={(e) => setGlassTheme({ glassTint: e.target.value.toUpperCase() })}
-                        aria-label="Global glass tint"
-                        className="h-4 w-5 cursor-pointer border-0 bg-transparent p-0"
-                      />
-                      <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
-                        {glassTheme.glassTint}
-                      </span>
-                    </label>
-                    {glassTheme.glassTint.toUpperCase() !== '#FFFFFF' && (
-                      <StudioButton
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setGlassTheme({ glassTint: '#FFFFFF' })}
-                        title="Reset neutral tint"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                      </StudioButton>
-                    )}
-                  </div>
-                }
-              />
-
-              <StudioToggle
-                checked={glassTheme.transparency}
-                onChange={(checked) => setGlassTheme({ transparency: checked })}
-                label="Transparency"
-                description="Disable for near-opaque surfaces while preserving adaptive typography."
-              />
-
-              <StudioSlider
-                label={t('settings:liquidGlass.opacity')}
-                valueLabel={`${Math.round(glassTheme.materialIntensity * 100)}%`}
-                min={0.5}
-                max={1.6}
-                step={0.05}
-                value={glassTheme.materialIntensity}
-                onChange={(v) => setGlassTheme({ materialIntensity: v })}
-              />
-
-              <StudioSlider
-                label="Blur & Diffusion Intensity"
-                valueLabel={`${Math.round(glassTheme.blurIntensity * 100)}%`}
-                min={0.4}
-                max={1.6}
-                step={0.05}
-                value={glassTheme.blurIntensity}
-                onChange={(v) => setGlassTheme({ blurIntensity: v })}
-              />
-
-              <StudioSlider
-                label="Specular Intensity"
-                valueLabel={`${Math.round(glassTheme.specularIntensity * 100)}%`}
-                min={0}
-                max={1.5}
-                step={0.05}
-                value={glassTheme.specularIntensity}
-                onChange={(v) => setGlassTheme({ specularIntensity: v })}
-              />
-
-              <StudioSlider
-                label="Optical Depth"
-                valueLabel={`${Math.round(glassTheme.depthIntensity * 100)}%`}
-                min={0}
-                max={1.5}
-                step={0.05}
-                value={glassTheme.depthIntensity}
-                onChange={(v) => setGlassTheme({ depthIntensity: v })}
-              />
-            </div>
-          </StudioSection>
+          <AdvancedLiquidGlassQualitySection />
 
           <StudioSection
             title={t('dynamic-island:behavior.geometryTitle')}
@@ -581,6 +650,11 @@ export function AppearancePage() {
           />
         </div>
       </StudioAdvancedSection>
+
+      <LiquidGlassMaterialQuickAdjust
+        open={materialQuickAdjustOpen}
+        onClose={() => setMaterialQuickAdjustOpen(false)}
+      />
     </div>
   );
 }

@@ -29,6 +29,13 @@ import {
   type LensMaterialEnvironment,
   type LensParams,
 } from './liquidGlassLens.ts';
+import {
+  blurAxisToWebGLBlurPx,
+  blurIntensityToBlurAxis,
+  clarityAxisToOptics,
+  cssOpacityToOpacityAxis,
+  opacityAxisToWebGLVeilBase,
+} from './materialQuickAdjust.ts';
 
 export {
   createGlassMaterial,
@@ -99,8 +106,13 @@ export interface LiquidGlassThemeConfig {
   glassTint: string;
   /** Global family override (`'auto'` lets each component role use its designed family). */
   materialFamily: GlassMaterialFamily | 'auto';
-  materialIntensity: number;   // 0.4 .. 1.6 (scales fill density / inverse transmission)
-  blurIntensity: number;       // 0.4 .. 1.6 (scales diffusion & blur radius)
+  /**
+   * Continuous optical clarity (`0.0` = Frosted .. `1.0` = Clear) driven by Material Mode.
+   * `null` preserves legacy discrete per-family presets.
+   */
+  clarity: number | null;
+  materialIntensity: number;   // 0.15 .. 2.5 (scales fill density / inverse transmission)
+  blurIntensity: number;       // 0.0 .. 2.0 (scales diffusion & blur radius)
   specularIntensity: number;   // 0.0 .. 1.5 (scales specular & edge highlights)
   refractionIntensity: number; // 0.0 .. 1.5 (scales optical bezel refraction)
   depthIntensity: number;      // 0.0 .. 1.5 (scales optical depth & inner shadows)
@@ -144,6 +156,7 @@ export const DEFAULT_LIQUID_GLASS_THEME: LiquidGlassThemeConfig = {
   accentColor: '#38BDF8',
   glassTint: '#FFFFFF',
   materialFamily: 'auto',
+  clarity: null,
   materialIntensity: 1.0,
   blurIntensity: 1.0,
   specularIntensity: 1.0,
@@ -340,8 +353,12 @@ export function normalizeLiquidGlassTheme(
     accentColor: r.accentColor && isValidHexColor(r.accentColor) ? r.accentColor : d.accentColor,
     glassTint: r.glassTint && isValidHexColor(r.glassTint) ? r.glassTint : d.glassTint,
     materialFamily: familyValid ? r.materialFamily! : d.materialFamily,
-    materialIntensity: clamp(r.materialIntensity ?? d.materialIntensity, 0.4, 1.6, d.materialIntensity),
-    blurIntensity: clamp(r.blurIntensity ?? d.blurIntensity, 0.4, 1.6, d.blurIntensity),
+    clarity:
+      typeof r.clarity === 'number' && Number.isFinite(r.clarity)
+        ? clamp(r.clarity, 0, 1, 0.5)
+        : null,
+    materialIntensity: clamp(r.materialIntensity ?? d.materialIntensity, 0.15, 2.5, d.materialIntensity),
+    blurIntensity: clamp(r.blurIntensity ?? d.blurIntensity, 0, 2.0, d.blurIntensity),
     specularIntensity: clamp(r.specularIntensity ?? d.specularIntensity, 0, 1.5, d.specularIntensity),
     refractionIntensity: clamp(r.refractionIntensity ?? d.refractionIntensity, 0, 1.5, d.refractionIntensity),
     depthIntensity: clamp(r.depthIntensity ?? d.depthIntensity, 0, 1.5, d.depthIntensity),
@@ -462,37 +479,55 @@ export class LiquidGlassEngine {
         ? theme.accentColor
         : base.tint;
 
+    const hasContinuousClarity = theme.clarity !== null && !local.lockFamily;
+    const clarityOptics = hasContinuousClarity ? clarityAxisToOptics(theme.clarity!) : null;
+    const directOpacityOverride =
+      hasContinuousClarity && typeof theme.globalOverrides.opacity === 'number'
+        ? clamp(theme.globalOverrides.opacity, 0.04, 0.78, 0.24)
+        : null;
+
     const baseTransmission = local.transmission ?? base.transmission;
-    const scaledTransmission = clamp(
-      1 - (1 - baseTransmission) * theme.materialIntensity,
-      0.08,
-      1,
-      baseTransmission
-    );
-    const scaledDiffusion = clamp(
-      (local.diffusion ?? base.diffusion) * theme.blurIntensity,
-      0,
-      1,
-      base.diffusion
-    );
-    const scaledRefraction = clamp(
-      (local.refraction ?? base.refraction) * theme.refractionIntensity,
-      0,
-      1,
-      base.refraction
-    );
-    const scaledSpecular = clamp(
-      (local.specular ?? base.specular) * theme.specularIntensity,
-      0,
-      1,
-      base.specular
-    );
-    const scaledDepth = clamp(
-      (local.depth ?? base.depth) * theme.depthIntensity,
-      0,
-      1,
-      base.depth
-    );
+    const scaledTransmission =
+      directOpacityOverride !== null
+        ? clamp(1 - directOpacityOverride, 0.18, 0.96, baseTransmission)
+        : clamp(
+            1 - (1 - baseTransmission) * theme.materialIntensity,
+            0.08,
+            1,
+            baseTransmission
+          );
+    const scaledDiffusion = hasContinuousClarity
+      ? clamp(blurIntensityToBlurAxis(theme.blurIntensity), 0, 1, base.diffusion)
+      : clamp(
+          (local.diffusion ?? base.diffusion) * theme.blurIntensity,
+          0,
+          1,
+          base.diffusion
+        );
+    const scaledRefraction = clarityOptics
+      ? clamp(clarityOptics.pullFactor, 0, 1, base.refraction)
+      : clamp(
+          (local.refraction ?? base.refraction) * theme.refractionIntensity,
+          0,
+          1,
+          base.refraction
+        );
+    const scaledSpecular = clarityOptics
+      ? clamp(clarityOptics.specular * 0.85, 0, 1, base.specular)
+      : clamp(
+          (local.specular ?? base.specular) * theme.specularIntensity,
+          0,
+          1,
+          base.specular
+        );
+    const scaledDepth = clarityOptics
+      ? clamp(0.45 + (1 - theme.clarity!) * 0.35, 0, 1, base.depth)
+      : clamp(
+          (local.depth ?? base.depth) * theme.depthIntensity,
+          0,
+          1,
+          base.depth
+        );
     const baseTintStrength =
       local.tintStrength ??
       (family === 'tinted'
@@ -528,12 +563,36 @@ export class LiquidGlassEngine {
 
   /**
    * Projects a canonical `LiquidGlassMaterial` into WebGL2 shader `LensParams`.
+   * When `rawTheme` has active Material Mode overrides (`clarity !== null`), forwards the
+   * independent clarity / blur / opacity parameters directly into the shared shader model.
    */
   static resolveWebGLParams(
     material: LiquidGlassMaterial,
     env: LensMaterialEnvironment,
-    shortSidePx: number
+    shortSidePx: number,
+    rawTheme?: LiquidGlassThemeConfig
   ): LensParams {
+    if (rawTheme && rawTheme.clarity !== null && env.clarity === undefined) {
+      const theme = normalizeLiquidGlassTheme(rawTheme);
+      const yAxis =
+        typeof theme.globalOverrides.opacity === 'number'
+          ? cssOpacityToOpacityAxis(theme.globalOverrides.opacity)
+          : 0.46;
+      const blurAxis =
+        typeof theme.globalOverrides.blur === 'number'
+          ? clamp(theme.globalOverrides.blur / 48, 0, 1, 0.5)
+          : blurIntensityToBlurAxis(theme.blurIntensity);
+      return resolveLensParamsFromMaterial(
+        material,
+        {
+          ...env,
+          clarity: theme.clarity,
+          directBlurPx: blurAxisToWebGLBlurPx(blurAxis),
+          directVeilBase: opacityAxisToWebGLVeilBase(yAxis, env.isLightSurface),
+        },
+        shortSidePx
+      );
+    }
     return resolveLensParamsFromMaterial(material, env, shortSidePx);
   }
 
@@ -635,8 +694,23 @@ export class LiquidGlassEngine {
 
     // On transparent desktop overlays without live pixel sampling, nudge opacity slightly up
     // for legibility while keeping a luminous glass identity (never an opaque dark slab).
+    const hasGlobalOpacityOverride =
+      localOverrides.opacity === undefined &&
+      !localOverrides.lockFamily &&
+      typeof theme.globalOverrides.opacity === 'number';
+    const hasGlobalBlurOverride =
+      localOverrides.blur === undefined &&
+      !localOverrides.lockFamily &&
+      typeof theme.globalOverrides.blur === 'number';
+    const clarityOptics =
+      theme.clarity !== null && !localOverrides.lockFamily
+        ? clarityAxisToOptics(theme.clarity)
+        : null;
+
     const fallbackOpacityFloor =
-      material.family === 'clear'
+      hasGlobalOpacityOverride
+        ? 0.08
+        : material.family === 'clear'
         ? 0.16
         : material.family === 'frosted'
         ? 0.38
@@ -644,14 +718,16 @@ export class LiquidGlassEngine {
         ? 0.24
         : 0.26;
     const rawEffectiveOpacity = theme.transparency
-      ? clamp(config.opacity * theme.materialIntensity, 0.03, 0.92, config.opacity)
+      ? hasGlobalOpacityOverride
+        ? clamp(config.opacity, 0.03, 0.92, config.opacity)
+        : clamp(config.opacity * theme.materialIntensity, 0.03, 0.92, config.opacity)
       : 0.94;
     const effectiveOpacity =
       !canSample && theme.transparency
         ? clamp(
             Math.max(rawEffectiveOpacity, fallbackOpacityFloor),
             0.08,
-            0.68,
+            0.78,
             rawEffectiveOpacity
           )
         : rawEffectiveOpacity;
@@ -659,7 +735,14 @@ export class LiquidGlassEngine {
     const effectiveBlurPx =
       theme.transparency && canSample
         ? Math.round(
-            clamp(config.blur * theme.blurIntensity * q.blurMultiplier, 0, q.maxBlur, config.blur)
+            clamp(
+              hasGlobalBlurOverride
+                ? config.blur * q.blurMultiplier
+                : config.blur * theme.blurIntensity * q.blurMultiplier,
+              0,
+              q.maxBlur,
+              config.blur
+            )
           )
         : 0;
     const effectiveSat = Math.round(
@@ -739,18 +822,25 @@ export class LiquidGlassEngine {
     const baseBg = `rgba(${paintRgb[0]}, ${paintRgb[1]}, ${paintRgb[2]}, ${effectiveOpacity.toFixed(3)})`;
 
     // Layer 2: Background diffusion (only when content behind the surface is actually sampleable).
+    // Even at blur=0, keep saturate/brightness active if clarity or saturation is non-neutral.
     const backdropFilter =
-      effectiveBlurPx > 0
-        ? `blur(${effectiveBlurPx}px) saturate(${effectiveSat}%) brightness(${config.brightness})`
+      theme.transparency && canSample
+        ? effectiveBlurPx > 0
+          ? `blur(${effectiveBlurPx}px) saturate(${effectiveSat}%) brightness(${config.brightness})`
+          : clarityOptics
+          ? `saturate(${effectiveSat}%) brightness(${config.brightness})`
+          : 'none'
         : 'none';
 
-    // Layer 3 & 4: Controlled specular highlight + tint wash scaled by global specularIntensity.
+    // Layer 3 & 4: Controlled specular highlight + frosted surface scatter + tint wash.
     const specMul = clamp(theme.specularIntensity, 0, 1.5, 1);
     const hiEff = clamp(config.highlightIntensity * specMul, 0, 1, config.highlightIntensity);
     const reflEff = clamp(config.reflectionIntensity * specMul, 0, 1, config.reflectionIntensity);
 
     const topSpecAlpha = (isLightSurface ? 0.52 : 0.2) * (0.35 + hiEff * 0.78);
-    const midAlpha = (isLightSurface ? 0.12 : 0.03) * (0.45 + hiEff * 0.5);
+    const midAlpha =
+      (isLightSurface ? 0.12 : 0.03) * (0.45 + hiEff * 0.5) +
+      (clarityOptics ? clarityOptics.cssFrostHazeAlpha * (isLightSurface ? 0.9 : 0.52) : 0);
     const bottomSpecAlpha = (isLightSurface ? 0.26 : 0.08) * (0.35 + reflEff * 0.78);
 
     const specularGradient = `linear-gradient(142deg, rgba(255,255,255,${topSpecAlpha.toFixed(

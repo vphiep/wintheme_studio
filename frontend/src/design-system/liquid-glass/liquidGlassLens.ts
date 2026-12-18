@@ -21,7 +21,7 @@
  *   The constants are adapted to a small desktop island, not copied.
  */
 
-import type { LiquidGlassMaterialConfig } from './LiquidGlassOptics.ts';
+import type { LiquidGlassMaterialConfig, OpticalSurfaceProfile } from './LiquidGlassOptics.ts';
 import {
   hexToRgbTuple,
   isValidHexColor,
@@ -35,6 +35,7 @@ import {
   type ForegroundScheme,
   type ResolvedGlassForegroundBundle,
 } from './foregroundContrast.ts';
+import { clarityAxisToOptics } from './materialQuickAdjust.ts';
 
 export type Rgb = [number, number, number];
 
@@ -265,6 +266,15 @@ export interface LensEnvironment {
    */
   transmission?: number;
   adaptation?: number;
+  /**
+   * Optional Material Mode overrides (`clarity` 0=Frosted..1=Clear, direct independent blur px,
+   * and direct independent veilBase). When omitted/null, legacy discrete family optics apply.
+   */
+  clarity?: number | null;
+  directBlurPx?: number | null;
+  directVeilBase?: number | null;
+  /** Optional specialty optical profile (e.g. Opaline Milk) mapped onto the shared WebGL2 shader. */
+  opticalProfile?: OpticalSurfaceProfile;
 }
 
 const clamp = (n: number, lo: number, hi: number) =>
@@ -354,16 +364,31 @@ export function resolveLensParams(
   // 1 at the family's own clarity; lower values add veil and scatter.
   const opaque = 1 + (1 - clamp01(env.transmission ?? 1));
   const adapt = clamp(env.adaptation ?? 0, 0, 2);
+  const clarityOptics =
+    typeof env.clarity === 'number' && Number.isFinite(env.clarity)
+      ? clarityAxisToOptics(env.clarity)
+      : null;
 
   // Settings modulate around their defaults (blur 18, thickness 0.65, refraction 0.72).
-  const blurPx = clamp(f.blurPx * (clamp(cfg.blur, 0, 40) / 18), 0, f.blurMaxPx);
+  // When Material Mode provides directBlurPx / clarity, blur stays strictly independent of clarity.
+  const op = env.opticalProfile;
+  const rawBlurPx =
+    typeof env.directBlurPx === 'number' && Number.isFinite(env.directBlurPx)
+      ? clamp(env.directBlurPx, 0, 20)
+      : clamp(f.blurPx * (clamp(cfg.blur, 0, 40) / 18), 0, f.blurMaxPx);
+  const blurPx = op ? clamp(Math.max(rawBlurPx, op.webglBlurPx), 0, 20) : rawBlurPx;
   // Never more than a quarter of the short side: a small pill keeps a clear, undistorted middle.
-  const bevelPx = Math.max(3, Math.min(short * f.bevelShare + 2, 4 + cfg.thickness * 14, short * 0.25));
-  const pullFactor = clamp(f.pull * (0.55 + cfg.refraction * 0.62) * (1 + press * 0.05), 0, 0.95);
-  const pullPx = reduced ? 0 : bevelPx * pullFactor;
+  const bevelShare = clarityOptics ? clarityOptics.bevelShare : f.bevelShare;
+  const basePull = clarityOptics ? clarityOptics.pullFactor : f.pull;
+  const bevelPx = Math.max(3, Math.min(short * bevelShare + 2, 4 + cfg.thickness * 14, short * 0.25));
+  const pullFactor = clarityOptics
+    ? clamp(basePull * (1 + press * 0.05), 0, 0.95)
+    : clamp(basePull * (0.55 + cfg.refraction * 0.62) * (1 + press * 0.05), 0, 0.95);
+  const pullPx = reduced ? 0 : bevelPx * pullFactor * (op?.refractionScale ?? 1);
+  const dispClarityScale = clarityOptics ? lerp(0.35, 1.15, clamp01(env.clarity!)) : (family === 'frosted' ? 0.4 : 1);
   const dispersion = reduced
     ? 0
-    : clamp(cfg.dispersion * 0.28 * (family === 'frosted' ? 0.4 : 1) * (env.dispersionBoost ?? 1), 0, 0.45);
+    : clamp(cfg.dispersion * 0.28 * dispClarityScale * (env.dispersionBoost ?? 1), 0, 0.45);
 
   const ambientOk = !!env.ambientHex && isValidHexColor(env.ambientHex);
   const ambient = ambientOk ? (hexToRgbTuple(env.ambientHex!).map((c) => c / 255) as Rgb) : ([0, 0, 0] as Rgb);
@@ -377,45 +402,72 @@ export function resolveLensParams(
     : 0;
 
   // Opacity setting 0.34 by default: it nudges the veil, it is never a fixed coat of paint.
+  // Specialty milky profiles (e.g. Opaline Milk) set a luminous optical veil that thins gracefully
+  // over the curved bevel rim while keeping the center creamy across all wallpapers.
   const opacityK = clamp01(cfg.opacity) / 0.34;
   const veilBase = reduced
     ? 0.92
+    : op
+    ? clamp(op.webglVeilBase + press * 0.02, 0.64, 0.86)
+    : typeof env.directVeilBase === 'number' && Number.isFinite(env.directVeilBase)
+    ? clamp(env.directVeilBase, 0, 0.68)
     : clamp((isLight ? f.veilBaseLight : f.veilBaseDark) * opacityK * opaque, 0, 0.5);
-  const veilMax = reduced ? 0 : clamp(f.veilMax * adapt, 0, 0.6);
-  const scatter = reduced ? 0 : clamp(f.scatter * opaque, 0, 0.7);
+  const veilMax = reduced || op ? 0 : clamp(f.veilMax * adapt, 0, 0.6);
+  const rawScatter = reduced
+    ? 0
+    : clarityOptics
+    ? clamp(clarityOptics.scatter * opaque, 0, 0.7)
+    : clamp(f.scatter * opaque, 0, 0.7);
+  const scatter = reduced ? 0 : op ? clamp(Math.max(rawScatter, op.scatter), 0, 0.7) : rawScatter;
 
   const rimScale = env.edgeAlphaScale ?? 1;
   const specScale = env.specularAlphaScale ?? 1;
   const len = Math.hypot(cfg.lightDirection.x, cfg.lightDirection.y) || 1;
+  const baseSpec = clarityOptics ? clarityOptics.specular : f.specular;
+  const baseShine = clarityOptics ? clarityOptics.shine : f.shine;
+  const baseRim = clarityOptics ? clarityOptics.rim : f.rim;
   const spec = clamp(
-    cfg.specularIntensity * f.specular * specScale * (1 + hover * 0.2 + press * 0.1),
+    (clarityOptics ? baseSpec : cfg.specularIntensity * baseSpec) * specScale * (1 + hover * 0.2 + press * 0.1),
     0,
     1.4
   );
+  const veilRgb: Rgb = op
+    ? [op.baseRgb[0] / 255, op.baseRgb[1] / 255, op.baseRgb[2] / 255]
+    : isLight
+    ? [0.985, 0.985, 0.985]
+    : [0.045, 0.045, 0.048];
 
   return {
-    family,
+    family: clarityOptics ? clarityOptics.family : family,
     blurPx,
     bevelPx,
     pullPx,
     dispersion,
-    saturation: f.saturation,
-    brightness: 1.02 + hover * 0.03 + press * 0.04,
+    saturation: op ? 1.04 : clarityOptics ? clarityOptics.webglSaturation : f.saturation,
+    brightness: op ? 1.07 + hover * 0.02 + press * 0.02 : 1.02 + hover * 0.03 + press * 0.04,
     scatter,
-    envTint: reduced ? 0 : f.envTint,
-    veil: isLight ? [0.985, 0.985, 0.985] : [0.045, 0.045, 0.048],
+    envTint: reduced ? 0 : op ? 0.03 : clarityOptics ? clarityOptics.envTint : f.envTint,
+    veil: veilRgb,
     veilBase,
     veilMax,
     veilMode: isLight ? -1 : 1,
     ambient,
     ambientMix,
     light: [cfg.lightDirection.x / len, cfg.lightDirection.y / len],
-    shine: clamp(f.shine * cfg.edgeLightingIntensity * rimScale * (1 + hover * 0.1), 0, 1),
-    rimIntensity: clamp(f.rim * cfg.edgeLightingIntensity * rimScale, 0, 1),
+    shine: clamp(
+      (clarityOptics ? baseShine : baseShine * cfg.edgeLightingIntensity) * rimScale * (1 + hover * 0.1),
+      0,
+      1
+    ),
+    rimIntensity: clamp(
+      (clarityOptics ? baseRim : baseRim * cfg.edgeLightingIntensity) * rimScale * (op ? 1.12 : 1),
+      0,
+      1
+    ),
     specular: spec,
-    innerShadow: clamp01(cfg.innerShadowIntensity),
-    caustic: clamp(0.3 * spec, 0, 0.5),
-    grain: reduced ? 0 : f.grain,
+    innerShadow: op ? clamp(cfg.innerShadowIntensity * 0.28, 0, 0.14) : clamp01(cfg.innerShadowIntensity),
+    caustic: clamp((op ? 0.24 : 0.3) * spec, 0, 0.5),
+    grain: reduced ? 0 : op ? 0.006 : clarityOptics ? clarityOptics.grain : f.grain,
   };
 }
 
@@ -431,6 +483,9 @@ export interface LensMaterialEnvironment {
   edgeAlphaScale?: number;
   specularAlphaScale?: number;
   dispersionBoost?: number;
+  clarity?: number | null;
+  directBlurPx?: number | null;
+  directVeilBase?: number | null;
 }
 
 /**
@@ -450,21 +505,33 @@ export function resolveLensParamsFromMaterial(
   const press = env.pressed ? 1 : 0;
   const reduced = !!env.reducedTransparency;
   const short = Math.max(8, shortSidePx);
+  const clarityOptics =
+    typeof env.clarity === 'number' && Number.isFinite(env.clarity)
+      ? clarityAxisToOptics(env.clarity)
+      : null;
 
   // Diffusion 0..1 scales blur around the family's optical character without collapsing clear/frosted.
+  // When Material Mode provides directBlurPx, blur stays strictly independent of clarity.
   const diffRatio = m.diffusion / Math.max(0.08, preset.diffusion);
-  const blurPx = clamp(f.blurPx * clamp(diffRatio, 0, 2.2), 0, f.blurMaxPx);
+  const blurPx =
+    typeof env.directBlurPx === 'number' && Number.isFinite(env.directBlurPx)
+      ? clamp(env.directBlurPx, 0, 20)
+      : clamp(f.blurPx * clamp(diffRatio, 0, 2.2), 0, f.blurMaxPx);
 
   // Depth drives bevel thickness (never > 25% of short side so labels stay undistorted).
-  const bevelPx = Math.max(3, Math.min(short * f.bevelShare + 2, 4 + m.depth * 14, short * 0.25));
+  const bevelShare = clarityOptics ? clarityOptics.bevelShare : f.bevelShare;
+  const bevelPx = Math.max(3, Math.min(short * bevelShare + 2, 4 + m.depth * 14, short * 0.25));
   const refRatio = m.refraction / Math.max(0.1, preset.refraction);
-  const pullFactor = clamp(f.pull * clamp(0.45 + refRatio * 0.55, 0, 1.35) * (1 + press * 0.05), 0, 0.95);
+  const pullFactor = clarityOptics
+    ? clamp(clarityOptics.pullFactor * (1 + press * 0.05), 0, 0.95)
+    : clamp(f.pull * clamp(0.45 + refRatio * 0.55, 0, 1.35) * (1 + press * 0.05), 0, 0.95);
   const pullPx = reduced ? 0 : bevelPx * pullFactor;
 
   const baseDisp = env.dispersion ?? 0.48;
+  const dispClarityScale = clarityOptics ? lerp(0.35, 1.15, clamp01(env.clarity!)) : (m.family === 'frosted' ? 0.4 : 1);
   const dispersion = reduced
     ? 0
-    : clamp(baseDisp * 0.28 * (m.family === 'frosted' ? 0.4 : 1) * clamp(m.refraction / 0.72, 0.2, 1.4) * (env.dispersionBoost ?? 1), 0, 0.45);
+    : clamp(baseDisp * 0.28 * dispClarityScale * clamp(m.refraction / 0.72, 0.2, 1.4) * (env.dispersionBoost ?? 1), 0, 0.45);
 
   // Transmission 1 -> clearest glass; lower transmission adds controlled veil & scatter (never solid).
   const densityK = 1 + (1 - clamp01(m.transmission)) * 1.4;
@@ -472,10 +539,14 @@ export function resolveLensParamsFromMaterial(
 
   const veilBase = reduced
     ? 0.92
+    : typeof env.directVeilBase === 'number' && Number.isFinite(env.directVeilBase)
+    ? clamp(env.directVeilBase, 0, 0.68)
     : clamp((isLight ? f.veilBaseLight : f.veilBaseDark) * densityK, 0, 0.42);
   const veilMax = reduced ? 0 : clamp(f.veilMax * adapt, 0, 0.6);
   const scatter = reduced
     ? 0
+    : clarityOptics
+    ? clamp(clarityOptics.scatter, 0, 0.65)
     : clamp((f.scatter + m.diffusion * 0.14) * clamp(1 + (1 - m.transmission) * 0.6, 0.75, 1.65), 0, 0.65);
 
   // Controlled tint contribution: Tinted Glass uses material.tint directly; neutral families use
@@ -505,18 +576,19 @@ export function resolveLensParamsFromMaterial(
   const specScale = env.specularAlphaScale ?? 1;
   const lightDir = env.lightDirection ?? { x: -0.5736, y: -0.8192 };
   const len = Math.hypot(lightDir.x, lightDir.y) || 1;
-  const spec = clamp(m.specular * f.specular * specScale * (1 + hover * 0.2 + press * 0.1), 0, 1.4);
+  const baseSpec = clarityOptics ? clarityOptics.specular : m.specular * f.specular;
+  const spec = clamp(baseSpec * specScale * (1 + hover * 0.2 + press * 0.1), 0, 1.4);
 
   return {
-    family: m.family,
+    family: clarityOptics ? clarityOptics.family : m.family,
     blurPx,
     bevelPx,
     pullPx,
     dispersion,
-    saturation: f.saturation,
+    saturation: clarityOptics ? clarityOptics.webglSaturation : f.saturation,
     brightness: 1.02 + hover * 0.03 + press * 0.04,
     scatter,
-    envTint: reduced ? 0 : f.envTint,
+    envTint: reduced ? 0 : clarityOptics ? clarityOptics.envTint : f.envTint,
     veil: isLight ? [0.985, 0.985, 0.985] : [0.045, 0.045, 0.048],
     veilBase,
     veilMax,
@@ -524,12 +596,20 @@ export function resolveLensParamsFromMaterial(
     ambient,
     ambientMix,
     light: [lightDir.x / len, lightDir.y / len],
-    shine: clamp(f.shine * (0.45 + m.specular * 0.65) * rimScale * (1 + hover * 0.1), 0, 1),
-    rimIntensity: clamp(f.rim * (0.4 + m.specular * 0.7) * rimScale, 0, 1),
+    shine: clamp(
+      (clarityOptics ? clarityOptics.shine : f.shine * (0.45 + m.specular * 0.65)) * rimScale * (1 + hover * 0.1),
+      0,
+      1
+    ),
+    rimIntensity: clamp(
+      (clarityOptics ? clarityOptics.rim : f.rim * (0.4 + m.specular * 0.7)) * rimScale,
+      0,
+      1
+    ),
     specular: spec,
     innerShadow: clamp01(0.14 + m.depth * 0.36),
     caustic: clamp(0.3 * spec, 0, 0.5),
-    grain: reduced ? 0 : clamp(f.grain * (0.6 + m.diffusion * 0.8), 0, 0.022),
+    grain: reduced ? 0 : clarityOptics ? clarityOptics.grain : clamp(f.grain * (0.6 + m.diffusion * 0.8), 0, 0.022),
   };
 }
 
@@ -665,6 +745,7 @@ export function resolveLensForeground(opts: {
   family: GlassFamily;
   isLightSurface: boolean;
   veilAlpha: number;
+  veilColor?: string | null;
   backgroundLuminance: number;
   backgroundColor?: string | null;
   tintColor?: string | null;
@@ -673,22 +754,26 @@ export function resolveLensForeground(opts: {
   active?: boolean;
   previousScheme?: ForegroundScheme;
 }): ResolvedGlassForegroundBundle {
+  const customVeil =
+    opts.veilColor && isValidHexColor(opts.veilColor) ? opts.veilColor : null;
   const surfaceColor =
-    opts.family === 'tinted' && opts.tintColor && isValidHexColor(opts.tintColor)
+    customVeil ??
+    (opts.family === 'tinted' && opts.tintColor && isValidHexColor(opts.tintColor)
       ? opts.tintColor
       : opts.isLightSurface
       ? '#F4F7FC'
-      : '#121826';
+      : '#121826');
   // Match actual WebGL2 optical transmission (veilBase <= 0.11 + diffuse scatter, no opaque slab)
   // so Frosted glass over bright apps flips accurately to dark-content instead of locking white ink.
-  const surfaceAlpha =
-    opts.family === 'clear'
-      ? 0.06
-      : opts.family === 'frosted'
-      ? 0.14
-      : opts.family === 'tinted'
-      ? Math.max(0.1, Math.min(0.24, opts.tintMix ?? 0.16))
-      : 0.12;
+  const surfaceAlpha = customVeil
+    ? Math.max(0.18, Math.min(0.86, opts.veilAlpha))
+    : opts.family === 'clear'
+    ? 0.06
+    : opts.family === 'frosted'
+    ? 0.14
+    : opts.family === 'tinted'
+    ? Math.max(0.1, Math.min(0.24, opts.tintMix ?? 0.16))
+    : 0.12;
   return resolveGlassAppearance({
     material: opts.family,
     explicitSurfaceMode: opts.isLightSurface ? 'light' : 'dark',
@@ -696,7 +781,7 @@ export function resolveLensForeground(opts: {
     backgroundColor: opts.backgroundColor,
     surfaceColor,
     surfaceAlpha,
-    veilColor: opts.isLightSurface ? '#FAFBFC' : '#0A0C10',
+    veilColor: customVeil ?? (opts.isLightSurface ? '#FAFBFC' : '#0A0C10'),
     veilAlpha: opts.veilAlpha,
     hovered: opts.hovered,
     active: opts.active,

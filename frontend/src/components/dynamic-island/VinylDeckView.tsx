@@ -43,7 +43,8 @@ interface VinylDeckViewProps {
 }
 
 // Card geometry (must match resolveIslandCardDimensions 'vinyl_deck').
-export const VINYL_DECK_SIZE = { width: 680, height: 236 } as const;
+import { VINYL_DECK_SIZE } from '../../media/musicViewStorage';
+export { VINYL_DECK_SIZE };
 const W = VINYL_DECK_SIZE.width;
 const H = VINYL_DECK_SIZE.height;
 // Big record whose centre sits near the left edge, so only its right half shows.

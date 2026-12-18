@@ -98,6 +98,7 @@ export function DynamicIslandCompact({
             <UpNextHoverChip
               visible
               compact
+              themeId={state.config.theme_id}
               accentHex={tint}
               onOpenQueue={onOpenQueue}
             />

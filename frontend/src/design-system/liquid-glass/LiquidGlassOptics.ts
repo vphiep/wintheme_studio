@@ -82,6 +82,31 @@ export interface BackdropProbe {
   paletteGrid?: string[];
 }
 
+export interface OpticalSurfaceProfile {
+  /** Primary luminous glass RGB (e.g. [245, 245, 242] = #F5F5F2 for Opaline Milk). */
+  baseRgb: [number, number, number];
+  /** Soft pearlescent highlight & Fresnel rim RGB. */
+  pearlRgb?: [number, number, number];
+  /** Soft shaded depth RGB along the away-from-light edge. */
+  shadeRgb?: [number, number, number];
+  /** Target body translucency on CSS/stage surfaces (0..1). */
+  cssOpacity: number;
+  /** Target milky diffusion veil on the WebGL2 live lens (0..1; thins naturally over bevel rim). */
+  webglVeilBase: number;
+  /** Minimum CSS backdrop diffusion blur (px). */
+  cssBlurPx: number;
+  /** Minimum WebGL2 Gaussian diffusion sigma (px). */
+  webglBlurPx: number;
+  /** Wide-area optical diffuse scatter (0..0.7). */
+  scatter: number;
+  /** Multiplier applied to refraction bend (e.g. 0.56 for low-to-medium liquid refraction). */
+  refractionScale: number;
+  /** Optional layered silhouette shadow for light luminous profiles over bright wallpapers. */
+  outerShadow?: { color: string; alpha: number; blur: number; dx: number; dy: number };
+  /** Subtle inner-clipped contour hairline to preserve silhouette edge over bright white wallpapers. */
+  edgeHairlineColor?: string;
+}
+
 export interface OpticsEnvironment {
   isLightSurface: boolean;
   backdrop?: BackdropProbe | null;
@@ -108,6 +133,8 @@ export interface OpticsEnvironment {
   solidAlpha?: number;
   edgeAlphaScale?: number;
   specularAlphaScale?: number;
+  /** Optional specialty optical profile (e.g. Opaline Milk) resolved within the shared engine. */
+  opticalProfile?: OpticalSurfaceProfile;
   /** Label scheme on screen now: gives the light/dark ink decision hysteresis. */
   previousForegroundScheme?: 'light-content' | 'dark-content';
 }
@@ -376,6 +403,7 @@ export function resolveLiquidGlassOptics(
   const surfaceStyle = env.surfaceStyle ?? 'glass';
   const isMatte = surfaceStyle === 'matte';
   const isFrosted = surfaceStyle === 'frosted';
+  const opticalProfile = env.opticalProfile;
   const edgeScale = env.edgeAlphaScale ?? 1;
   const specScale = env.specularAlphaScale ?? 1;
 
@@ -422,6 +450,12 @@ export function resolveLiquidGlassOptics(
     baseRgb = mixRgb(env.solidColor, envRgb, 0.08 * cfg.ambientTint);
     litRgb = mixRgb(baseRgb, [110, 112, 118], 0.16);
     shadeRgb = mixRgb(baseRgb, [10, 10, 12], 0.22);
+  } else if (opticalProfile) {
+    // Milky / opalescent Liquid Glass: warm luminous alabaster base with whisper-level backdrop tint,
+    // soft pearlescent lit face, and creamy shaded depth (never muddy gray or flat white paint).
+    baseRgb = mixRgb(opticalProfile.baseRgb, envRgb, (canSee ? 0.04 : 0.06) * cfg.ambientTint);
+    litRgb = mixRgb(baseRgb, opticalProfile.pearlRgb ?? [255, 255, 252], 0.78);
+    shadeRgb = mixRgb(baseRgb, opticalProfile.shadeRgb ?? [232, 232, 227], 0.34 + thick * 0.16);
   } else if (isLight) {
     const lightBase: [number, number, number] = canSee ? [248, 248, 250] : [242, 242, 245];
     baseRgb = mixRgb(lightBase, envRgb, (canSee ? 0.06 : 0.09) * cfg.ambientTint);
@@ -443,6 +477,16 @@ export function resolveLiquidGlassOptics(
     bodyAlpha = clamp(env.solidAlpha ?? 1.0, 0.85, 1.0, 1.0);
   } else if (isFrosted) {
     bodyAlpha = clamp((env.solidAlpha ?? 0.86) + press * 0.03, 0.7, 0.96, 0.86);
+  } else if (opticalProfile) {
+    // Milky opaline diffusion stays luminous (78–90%) across dark and bright wallpapers while
+    // letting blurred wallpaper tones and curved-rim refraction gently breathe through.
+    const liveAdjust = live ? -0.05 : 0;
+    bodyAlpha = clamp(
+      opticalProfile.cssOpacity + liveAdjust + press * 0.025 + hover * 0.01,
+      0.74,
+      0.91,
+      opticalProfile.cssOpacity
+    );
   } else {
     if (canSee) {
       bodyAlpha = isLight
@@ -474,18 +518,27 @@ export function resolveLiquidGlassOptics(
   const e = cfg.edgeLightingIntensity * edgeBoost * edgeScale;
   const s = cfg.specularIntensity * (1 + hover * 0.32 - press * 0.18) * specScale;
 
-  // Highlights stay crisp white/silver; they pick up only a whisper of the environment.
-  const highlightRgb = mixRgb([255, 255, 255], envRgb, 0.04 * cfg.ambientTint);
+  // Highlights stay crisp white/silver (or soft pearlescent for opaline profiles); whisper of environment.
+  const highlightBase: [number, number, number] = opticalProfile?.pearlRgb ?? [255, 255, 255];
+  const highlightRgb = mixRgb(highlightBase, envRgb, (opticalProfile ? 0.025 : 0.04) * cfg.ambientTint);
 
   // Live lens: a light frost so shapes and colours of the scene stay recognisable (Apple's
   // "regular" glass), and a luminance-aware dim under dark glass so white text stays legible.
   const blurPx = isMatte
     ? 0
+    : opticalProfile
+    ? Math.round(clamp(Math.max(cfg.blur, opticalProfile.cssBlurPx), 28, 45, opticalProfile.cssBlurPx) * (lowQ ? 0.65 : 1))
     : live
     ? Math.round(clamp(cfg.blur * 0.42, 3, 12, 7) * (lowQ ? 0.6 : 1))
     : Math.round(cfg.blur * (lowQ ? 0.5 : 1));
-  const saturation = live ? Math.round(118 + thick * 20) : Math.round(124 + thick * 24);
-  const brightness = live
+  const saturation = opticalProfile
+    ? Math.round(114 + thick * 14)
+    : live
+    ? Math.round(118 + thick * 20)
+    : Math.round(124 + thick * 24);
+  const brightness = opticalProfile
+    ? Number((1.05 + hover * 0.02).toFixed(2))
+    : live
     ? Number((isLight ? 1.05 + (1 - MATERIAL_REF_LUM) * 0.03 : 0.98 - MATERIAL_REF_LUM * 0.3).toFixed(2))
     : Number((isLight ? 1.07 : 1.02).toFixed(2));
   const backdropEnabled = !isMatte && canSee && blurPx > 0;
@@ -504,9 +557,17 @@ export function resolveLiquidGlassOptics(
     backgroundColor: env.backdrop?.color ?? null,
     surfaceColor: rgb(baseRgb),
     surfaceAlpha: bodyAlpha,
-    veilColor: isLight ? '#FAFAFB' : '#0B0B0D',
+    veilColor: opticalProfile ? rgb(opticalProfile.baseRgb) : isLight ? '#FAFAFB' : '#0B0B0D',
     // The dimming the live path actually applies (constant, see `brightness`).
-    veilAlpha: live ? (isLight ? 0.14 : Number((MATERIAL_REF_LUM * 0.3).toFixed(3))) : 0,
+    veilAlpha: opticalProfile
+      ? live
+        ? opticalProfile.webglVeilBase
+        : 0
+      : live
+      ? isLight
+        ? 0.14
+        : Number((MATERIAL_REF_LUM * 0.3).toFixed(3))
+      : 0,
     hovered: env.hovered,
     active: env.pressed,
     previousScheme: env.previousForegroundScheme,
@@ -546,20 +607,35 @@ export function resolveLiquidGlassOptics(
       // The live lens bends real content, so it gets the full-strength rim refraction.
       scale: isMatte
         ? 0
-        : Math.round(cfg.refraction * (10 + thick * 16) * (live ? 1.7 : 1) * (1 + press * 0.15)),
+        : Math.round(
+            cfg.refraction *
+              (10 + thick * 16) *
+              (live ? 1.7 : 1) *
+              (opticalProfile?.refractionScale ?? 1) *
+              (1 + press * 0.15)
+          ),
     },
     lensRim: {
       enabled: lensRimEnabled,
-      blurPx: Math.max(2, Math.round(blurPx * 0.24)),
+      blurPx: Math.max(2, Math.round(blurPx * (opticalProfile ? 0.28 : 0.24))),
       // Gentle bezel saturation boost keeps refraction lively without neon cyan artifacts.
-      saturation: Math.min(180, saturation + (live ? 12 : 20)),
-      brightness: Number((brightness + (live ? 0.04 : 0.07)).toFixed(2)),
+      saturation: Math.min(180, saturation + (opticalProfile ? 8 : live ? 12 : 20)),
+      brightness: Number((brightness + (opticalProfile ? 0.03 : live ? 0.04 : 0.07)).toFixed(2)),
       widthPx: Number((7 + thick * 7 + cfg.refraction * 4).toFixed(1)),
-      causticAlpha: clamp(cfg.refraction * (0.28 + hover * 0.14), 0, 0.55, 0.22),
+      causticAlpha: clamp(
+        cfg.refraction * (0.28 + hover * 0.14) * (opticalProfile?.refractionScale ?? 1),
+        0,
+        0.55,
+        0.22
+      ),
     },
     innerShadow: {
-      color: isLight ? 'rgb(36, 38, 42)' : 'rgb(8, 8, 10)',
-      alpha: isMatte ? 0 : clamp(cfg.innerShadowIntensity * (isLight ? 0.14 : 0.34), 0, 0.55, 0.16),
+      color: opticalProfile ? 'rgb(64, 66, 72)' : isLight ? 'rgb(36, 38, 42)' : 'rgb(8, 8, 10)',
+      alpha: isMatte
+        ? 0
+        : opticalProfile
+        ? clamp(cfg.innerShadowIntensity * 0.09, 0, 0.14, 0.07)
+        : clamp(cfg.innerShadowIntensity * (isLight ? 0.14 : 0.34), 0, 0.55, 0.16),
       width: 4 + thick * 8,
       blur: lowQ || isMatte ? 0 : 2.5 + thick * 3.5,
     },
@@ -586,13 +662,21 @@ export function resolveLiquidGlassOptics(
       alpha: clamp(cfg.dispersion * e * 0.52, 0, 0.48, 0.16),
       offset: 0.75 + cfg.dispersion * 1.35,
     },
-    outerShadow: {
-      color: isLight ? 'rgb(15, 23, 42)' : 'rgb(0, 0, 0)',
-      alpha: 0,
-      blur: 0,
-      dx: 0,
-      dy: 0,
-    },
+    outerShadow: opticalProfile?.outerShadow
+      ? {
+          color: opticalProfile.outerShadow.color,
+          alpha: clamp(opticalProfile.outerShadow.alpha + hover * 0.02, 0, 0.35, 0.14),
+          blur: opticalProfile.outerShadow.blur,
+          dx: opticalProfile.outerShadow.dx,
+          dy: opticalProfile.outerShadow.dy,
+        }
+      : {
+          color: isLight ? 'rgb(15, 23, 42)' : 'rgb(0, 0, 0)',
+          alpha: 0,
+          blur: 0,
+          dx: 0,
+          dy: 0,
+        },
     textColor: fgBundle.tokens.primary,
     appearanceInfo: fgBundle.appearanceInfo,
     foregroundTokens: fgBundle.tokens,

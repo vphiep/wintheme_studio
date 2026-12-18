@@ -47,6 +47,7 @@ import {
   StudioToggle,
 } from '../components/studio/StudioPrimitives';
 import { MotionTestLabPanel } from '../components/glass-lab/MotionTestLabPanel';
+import { LiquidGlassMaterialQuickAdjust } from '../components/glass';
 import { isTauriRuntime } from '../services/tauriClient';
 
 /**
@@ -731,6 +732,7 @@ export function GlassLabPage() {
   const [hasUnsavedPreview, setHasUnsavedPreview] = useState(false);
 
   const [glOk, setGlOk] = useState(true);
+  const [materialQuickAdjustOpen, setMaterialQuickAdjustOpen] = useState(false);
   const [desktopState, setDesktopState] = useState<'off' | 'live' | 'unavailable'>('off');
   const [stats, setStats] = useState({ drawMs: 0, uploadMs: 0, fps: 0 });
   const statsRef = useRef({ draw: 0, upload: 0, frames: 0, since: performance.now() });
@@ -1125,6 +1127,15 @@ export function GlassLabPage() {
               active={!hasUnsavedPreview}
               label={hasUnsavedPreview ? 'Preview Draft (Unsaved)' : 'Synced with App Theme'}
             />
+            <StudioButton
+              size="sm"
+              variant="ghost"
+              data-testid="glass-lab-material-quick-adjust"
+              onClick={() => setMaterialQuickAdjustOpen(true)}
+            >
+              <Sliders className="h-3.5 w-3.5" />
+              Material Quick Adjust
+            </StudioButton>
             <StudioButton size="sm" variant="ghost" onClick={resetPreviewToDefaults}>
               <RotateCcw className="h-3.5 w-3.5" />
               Reset Preview
@@ -1705,6 +1716,20 @@ export function GlassLabPage() {
 
       {/* Production Dynamic Island Motion & Entrance Lab (Draft-only, A/B comparison) */}
       <MotionTestLabPanel />
+
+      <LiquidGlassMaterialQuickAdjust
+        open={materialQuickAdjustOpen}
+        onClose={() => setMaterialQuickAdjustOpen(false)}
+        onApplied={(_values, committedTheme) => {
+          const nextFamily =
+            committedTheme.materialFamily === 'auto' ? 'regular' : committedTheme.materialFamily;
+          setSelectedFamily(nextFamily);
+          setDraftMaterial(
+            LiquidGlassEngine.resolveDescriptor({ family: nextFamily }, committedTheme)
+          );
+          setHasUnsavedPreview(false);
+        }}
+      />
     </div>
   );
 }

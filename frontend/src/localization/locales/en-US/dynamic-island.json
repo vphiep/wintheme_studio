@@ -635,6 +635,10 @@
       "minimal-ink": {
         "title": "Minimal Ink",
         "description": "Low-glare charcoal matte surface stripped of ambient wash for distraction-free focus."
+      },
+      "opaline-milk": {
+        "title": "Opaline Milk",
+        "description": "Soft luminous milky-white glass with creamy diffusion, subtle refraction and elegant liquid-glass highlights."
       }
     }
   },

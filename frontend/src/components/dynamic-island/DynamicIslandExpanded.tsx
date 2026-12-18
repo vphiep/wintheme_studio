@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import {
@@ -35,23 +35,60 @@ import type {
   DynamicIslandMode,
   DynamicIslandState,
 } from '../../types/liquidGlass';
-import { CalendarPanel } from './notch/CalendarPanel';
-import { QuickControlsPanel } from './notch/QuickControlsPanel';
-import { ScreenTimePanel } from './notch/ScreenTimePanel';
-import { SystemMonitorPanel } from './notch/SystemMonitorPanel';
 import { NOTCH_HUB_PAGES, type NotchHubPage } from './notch/NotchChrome';
-import { NotchAppsView } from './notch/NotchAppsView';
-import { NotchAudioStudioView } from './notch/NotchAudioStudioView';
-import { NotchClipboardView } from './notch/NotchClipboardView';
-import { NotchTodoView } from './notch/NotchTodoView';
-import { NotchUtilitiesView } from './notch/NotchUtilitiesView';
-import { NotchWidgetsView } from './notch/NotchWidgetsView';
 import { AppIcon } from './notch/AppIcon';
-import { NotificationCenterView } from './notch/NotificationCenterView';
-import { ShelfPanel } from './notch/ShelfPanel';
-import { PlaybackQueuePanel } from '../queue/PlaybackQueuePanel';
 import { MarqueeText } from './MarqueeText';
 import { getQuickActiveTone } from './notch/quickColor';
+import { formatNotificationCount } from './islandThemes';
+import { interactionTracer } from './interactionTrace';
+
+function ExpandedContentReadyMarker({ tab }: { tab: string }) {
+  useEffect(() => {
+    interactionTracer.markExpandedContentMounted(tab);
+  }, [tab]);
+  return null;
+}
+
+// Lazy-load each Page Dock module on demand so expanding the Island parses only the active tab.
+const CalendarPanel = lazy(() =>
+  import('./notch/CalendarPanel').then((m) => ({ default: m.CalendarPanel }))
+);
+const QuickControlsPanel = lazy(() =>
+  import('./notch/QuickControlsPanel').then((m) => ({ default: m.QuickControlsPanel }))
+);
+const ScreenTimePanel = lazy(() =>
+  import('./notch/ScreenTimePanel').then((m) => ({ default: m.ScreenTimePanel }))
+);
+const SystemMonitorPanel = lazy(() =>
+  import('./notch/SystemMonitorPanel').then((m) => ({ default: m.SystemMonitorPanel }))
+);
+const NotchAppsView = lazy(() =>
+  import('./notch/NotchAppsView').then((m) => ({ default: m.NotchAppsView }))
+);
+const NotchAudioStudioView = lazy(() =>
+  import('./notch/NotchAudioStudioView').then((m) => ({ default: m.NotchAudioStudioView }))
+);
+const NotchClipboardView = lazy(() =>
+  import('./notch/NotchClipboardView').then((m) => ({ default: m.NotchClipboardView }))
+);
+const NotchTodoView = lazy(() =>
+  import('./notch/NotchTodoView').then((m) => ({ default: m.NotchTodoView }))
+);
+const NotchUtilitiesView = lazy(() =>
+  import('./notch/NotchUtilitiesView').then((m) => ({ default: m.NotchUtilitiesView }))
+);
+const NotchWidgetsView = lazy(() =>
+  import('./notch/NotchWidgetsView').then((m) => ({ default: m.NotchWidgetsView }))
+);
+const NotificationCenterView = lazy(() =>
+  import('./notch/NotificationCenterView').then((m) => ({ default: m.NotificationCenterView }))
+);
+const ShelfPanel = lazy(() =>
+  import('./notch/ShelfPanel').then((m) => ({ default: m.ShelfPanel }))
+);
+const PlaybackQueuePanel = lazy(() =>
+  import('../queue/PlaybackQueuePanel').then((m) => ({ default: m.PlaybackQueuePanel }))
+);
 
 export type HubTab =
   | 'media'
@@ -146,6 +183,9 @@ export function DynamicIslandExpanded({
 }: DynamicIslandExpandedProps) {
   const { t, formatTime } = useI18n();
   const { reducedMotion } = useMotionEngine();
+  useEffect(() => {
+    interactionTracer.markExpandedShellMounted();
+  }, []);
   const [internalHubTab, setInternalHubTab] = useState<HubTab>(
     activeTab ?? requestedTab?.tab ?? (state.media.has_session ? 'media' : 'widgets')
   );
@@ -203,7 +243,10 @@ export function DynamicIslandExpanded({
       }
       className="h-full w-full min-w-0"
     >
-      {node}
+      <Suspense fallback={null}>
+        {node}
+        <ExpandedContentReadyMarker tab={hubTab} />
+      </Suspense>
     </motion.div>
   );
 
@@ -260,8 +303,16 @@ export function DynamicIslandExpanded({
     );
   }
 
+  // Preserve the latest real notification snapshot across exit animations so dismissing a
+  // notification never flashes the static fallback title ("Theme Snapshot Saved / Reminder")
+  // while the card fades out.
+  const lastActiveNotifRef = useRef(state.active_notification);
+  if (state.active_notification) {
+    lastActiveNotifRef.current = state.active_notification;
+  }
+
   if (state.mode === 'notification') {
-    const notif = state.active_notification;
+    const notif = state.active_notification ?? lastActiveNotifRef.current;
     const queueCount = Math.max(
       state.notification_queue?.length ?? 0,
       notificationGroupCount > 1 ? notificationGroupCount - 1 : 0
@@ -309,8 +360,11 @@ export function DynamicIslandExpanded({
               fallback={<Bell className="h-4.5 w-4.5" style={{ color: severityTone }} />}
             />
             {queueCount > 0 && (
-              <span className="absolute -right-1 -top-1 rounded-full border border-glass-border-strong bg-glass-active px-1 text-[9px] font-bold text-fg-primary shadow-sm backdrop-blur-sm">
-                +{queueCount}
+              <span
+                data-island-control-badge
+                className="island-adaptive-badge absolute -right-1 -top-1 rounded-full px-1.5 py-[1px] font-tabular text-[9px] font-bold leading-tight whitespace-nowrap shadow-sm"
+              >
+                {formatNotificationCount(queueCount, { prefixPlus: true })}
               </span>
             )}
           </div>

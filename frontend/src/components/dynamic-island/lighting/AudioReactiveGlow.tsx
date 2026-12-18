@@ -5,7 +5,7 @@ interface AudioReactiveGlowProps {
   lighting: LightingStudioConfig;
   frame?: AudioSpectrumFrame;
   isPlaying: boolean;
-  radius: number;
+  radius: number | 'inherit';
 }
 
 /**

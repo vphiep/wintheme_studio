@@ -12,9 +12,12 @@ import {
   type LensParams,
 } from '../../design-system/liquid-glass/liquidGlassLens.ts';
 import {
+  adjustCapturedRectForViewportResize,
   BACKDROP_SAMPLE_MIN_MS,
+  computeBackdropTexRect,
   LatestFrameQueue,
   shouldPublishBackdropSample,
+  type BackdropRect,
   type PublishedBackdropSample,
 } from './backdropScheduler.ts';
 
@@ -37,6 +40,14 @@ export interface LiquidGlassLensGLOptions {
   onBackdropSample?: (sample: { luminance: number; color: string }) => void;
   /** Respect reduced motion by snapping optical transitions immediately without extra rAF frames. */
   reducedMotion?: boolean;
+  /** Companion lens-margin element used to compute exact UV `texRect` sub-crops during springs. */
+  lensCanvasRef?: RefObject<HTMLCanvasElement | null>;
+  /**
+   * Destination glass surface size (CSS px, excluding lens margin) of the active spring animation.
+   * Used to size up the WebGL2 backing buffer in ONE allocation instead of 3+ incremental ANGLE
+   * drawing-buffer reallocations mid-spring.
+   */
+  targetSize?: { width: number; height: number } | null;
 }
 
 export interface LiquidGlassLensGL {
@@ -49,7 +60,13 @@ export interface LiquidGlassLensGL {
   /** Current WebGL lifecycle status for runtime diagnostics. */
   webglStatus: () => GlassRenderDiagnostics['webglStatus'];
   /** Pass to useLiveBackdropLens: stages the newest frame for rAF-aligned upload + draw. */
-  onFrame: (pixels: Uint8Array, width: number, height: number) => boolean;
+  onFrame: (
+    pixels: Uint8Array,
+    width: number,
+    height: number,
+    capturedRect?: BackdropRect,
+    viewportWidth?: number
+  ) => boolean;
   /** Pass to useLiveBackdropLens: true once after the GPU context was restored (texture gone). */
   wantsFreshFrame: () => boolean;
   /** Perceptual lightness (0..1) of the last captured backdrop, for diagnostics. */
@@ -94,6 +111,10 @@ export function useLiquidGlassLensGL(
   const lastPublishedRef = useRef<PublishedBackdropSample | null>(null);
   const onBackdropSampleRef = useRef(options.onBackdropSample);
   onBackdropSampleRef.current = options.onBackdropSample;
+  const lensCanvasRef = options.lensCanvasRef;
+  const targetSizeRef = useRef(options.targetSize ?? null);
+  targetSizeRef.current = options.targetSize ?? null;
+  const uploadedRectRef = useRef<{ rect: BackdropRect; viewportWidth: number } | null>(null);
   const webglStatusRef = useRef<GlassRenderDiagnostics['webglStatus']>('disabled');
 
   const draw = useCallback(() => {
@@ -125,6 +146,14 @@ export function useLiquidGlassLensGL(
     const pending = pendingQueueRef.current.take();
     if (pending) {
       r.upload(pending.pixels, pending.width, pending.height);
+      if (pending.capturedRect) {
+        uploadedRectRef.current = {
+          rect: pending.capturedRect,
+          viewportWidth: pending.viewportWidth ?? window.innerWidth,
+        };
+      } else {
+        uploadedRectRef.current = null;
+      }
       const now = performance.now();
       if (!sampleRef.current || now - lastSampleScanAtRef.current >= BACKDROP_SAMPLE_MIN_MS) {
         lastSampleScanAtRef.current = now;
@@ -153,18 +182,45 @@ export function useLiquidGlassLensGL(
     const h = g.height.get();
     if (!(w > 1 && h > 1)) return;
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+
+    // READ layout BEFORE mutating `canvas.width/height` or `canvas.style.*` so the browser never
+    // triggers a forced synchronous Layout reflow inside `requestAnimationFrame`!
+    let texRect: { x: number; y: number; w: number; h: number } | undefined;
+    const uploaded = uploadedRectRef.current;
+    const lensEl = lensCanvasRef?.current;
+    if (uploaded && lensEl) {
+      const lr = lensEl.getBoundingClientRect();
+      if (lr.width >= 4 && lr.height >= 4) {
+        const adjusted = adjustCapturedRectForViewportResize(
+          uploaded.rect,
+          uploaded.viewportWidth,
+          window.innerWidth
+        );
+        texRect = computeBackdropTexRect(
+          { x: lr.left, y: lr.top, width: lr.width, height: lr.height },
+          adjusted
+        );
+      }
+    }
+
     const bw = Math.max(1, Math.round(w * dpr));
     const bh = Math.max(1, Math.round(h * dpr));
-    // Quantize the WebGL2 backing buffer in 128px device-pixel buckets so continuous spring
-    // morphing never reallocates the ANGLE/D3D11 drawing buffer on every animation frame.
+    // Jump directly to the spring's destination backing-buffer bucket on growth so ANGLE/D3D11
+    // reallocates the WebGL2 drawing buffer ONCE per expansion instead of 3-4 times mid-spring,
+    // and keep normal expanded buffers (~768x384, ~1.18 MB) warm across hover/collapse cycles.
     const BUCKET = 128;
+    const ts = targetSizeRef.current;
+    const targetBw = ts ? Math.max(bw, Math.round(ts.width * dpr)) : bw;
+    const targetBh = ts ? Math.max(bh, Math.round(ts.height * dpr)) : bh;
     const needsGrow = canvas.width < bw || canvas.height < bh;
     const needsShrink =
-      (canvas.width > 256 && bw * 2 < canvas.width) ||
-      (canvas.height > 128 && bh * 2 < canvas.height);
+      (canvas.width > 1024 && bw * 2 < canvas.width) ||
+      (canvas.height > 640 && bh * 2 < canvas.height);
     if (needsGrow || needsShrink || !canvas.style.width) {
-      const capW = Math.max(BUCKET, Math.ceil(bw / BUCKET) * BUCKET);
-      const capH = Math.max(BUCKET, Math.ceil(bh / BUCKET) * BUCKET);
+      const desiredW = needsGrow ? targetBw : bw;
+      const desiredH = needsGrow ? targetBh : bh;
+      const capW = Math.max(BUCKET, Math.ceil(desiredW / BUCKET) * BUCKET);
+      const capH = Math.max(BUCKET, Math.ceil(desiredH / BUCKET) * BUCKET);
       r.beginFrame(capW, capH);
       canvas.style.width = `${(capW / dpr).toFixed(2)}px`;
       canvas.style.height = `${(capH / dpr).toFixed(2)}px`;
@@ -178,6 +234,7 @@ export function useLiquidGlassLensGL(
       params: p,
       reveal: g.reveal.get(),
       viewport: { x: 0, y: 0 },
+      texRect,
       pointer: {
         x: g.pointerX?.get() ?? 0.5,
         y: g.pointerY?.get() ?? 0.3,
@@ -187,7 +244,7 @@ export function useLiquidGlassLensGL(
     if (!paramsSettledRef.current) {
       rafRef.current = requestAnimationFrame(draw);
     }
-  }, [canvasRef]);
+  }, [canvasRef, lensCanvasRef]);
 
   const requestDraw = useCallback(() => {
     if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
@@ -255,10 +312,16 @@ export function useLiquidGlassLensGL(
   }, [enabled, canvasRef, requestDraw]);
 
   const onFrame = useCallback(
-    (pixels: Uint8Array, width: number, height: number) => {
+    (
+      pixels: Uint8Array,
+      width: number,
+      height: number,
+      capturedRect?: BackdropRect,
+      viewportWidth?: number
+    ) => {
       const r = rendererRef.current;
       if (!r || !r.usable) return false;
-      pendingQueueRef.current.push({ pixels, width, height });
+      pendingQueueRef.current.push({ pixels, width, height, capturedRect, viewportWidth });
       requestDraw();
       return true;
     },

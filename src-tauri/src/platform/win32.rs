@@ -21,6 +21,14 @@ pub enum OverlayNativeEvent {
     PowerResume { hwnd: isize },
 }
 
+#[derive(Debug, Clone)]
+pub enum OverlayDragDropEvent {
+    Enter { paths: Vec<String>, x: f64, y: f64 },
+    Over { x: f64, y: f64 },
+    Drop { paths: Vec<String>, x: f64, y: f64 },
+    Leave,
+}
+
 #[derive(Debug, Clone, Copy, Default, serde::Serialize)]
 pub struct OverlayExStyleInfo {
     pub layered: bool,
@@ -277,6 +285,9 @@ impl Win32Platform {
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                     );
                 }
+                if !pass_through && lparam.0 != 0 {
+                    Self::ensure_overlay_ole_drop_target(hwnd.0 as isize);
+                }
                 return LRESULT(0);
             }
             WM_NCHITTEST => {
@@ -339,6 +350,7 @@ impl Win32Platform {
                 }
             }
             WM_NCDESTROY => {
+                Self::revoke_overlay_ole_drop_targets(hwnd.0 as isize);
                 let old = OLD_OVERLAY_WNDPROC.swap(0, Ordering::SeqCst);
                 OVERLAY_HWND.store(0, Ordering::SeqCst);
                 if old != 0 {
@@ -679,6 +691,18 @@ impl Win32Platform {
     /// Requests a click-through (`WS_EX_TRANSPARENT | WS_EX_LAYERED`) style sync on the HWND UI thread.
     #[cfg(target_os = "windows")]
     pub fn post_overlay_click_through(hwnd_raw: isize, pass_through: bool) {
+        Self::post_overlay_click_through_ex(hwnd_raw, pass_through, false);
+    }
+
+    /// Requests a click-through style sync on the HWND UI thread, optionally ensuring the native
+    /// OLE `IDropTarget` is registered on WebView2's `Chrome_RenderWidgetHostHWND` before the
+    /// next `ole32!DoDragDrop` hit-test tick.
+    #[cfg(target_os = "windows")]
+    pub fn post_overlay_click_through_ex(
+        hwnd_raw: isize,
+        pass_through: bool,
+        ensure_ole_drop_target: bool,
+    ) {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -694,9 +718,33 @@ impl Win32Platform {
                 Some(hwnd),
                 WM_SYNC_OVERLAY_HIT_TEST,
                 WPARAM(usize::from(effective)),
-                LPARAM(0),
+                LPARAM(isize::from(ensure_ole_drop_target)),
             );
         }
+    }
+
+    /// Ensures a native COM `IDropTarget` is registered on the Dynamic Island WebView2's
+    /// `Chrome_RenderWidgetHostHWND` (and `Chrome_WidgetWin_1`) descendants.
+    ///
+    /// Because the Dynamic Island window is created hidden (`.visible(false)`), WebView2 can
+    /// create or asynchronously revoke `Chrome_RenderWidgetHostHWND`'s drop target after `wry`'s
+    /// one-shot `DragDropController::new` finishes `EnumChildWindows`. Without an `IDropTarget`
+    /// on the leaf `Chrome_RenderWidgetHostHWND` owned by `msedgewebview2.exe`, `ole32!DoDragDrop`
+    /// returns `DROPEFFECT_NONE` instead of invoking `Chrome_WidgetWin_0`. Must be called on the
+    /// main STA UI thread.
+    #[cfg(target_os = "windows")]
+    pub fn ensure_overlay_ole_drop_target(top_hwnd_raw: isize) {
+        if top_hwnd_raw == 0 {
+            return;
+        }
+        overlay_ole_drop::ensure_registered(top_hwnd_raw);
+    }
+
+    /// Revokes and drops all native OLE drop targets registered by `ensure_overlay_ole_drop_target`.
+    /// Called on `WM_NCDESTROY` on the main STA UI thread so OLE never retains dangling targets.
+    #[cfg(target_os = "windows")]
+    pub fn revoke_overlay_ole_drop_targets(top_hwnd_raw: isize) {
+        overlay_ole_drop::revoke_all(top_hwnd_raw);
     }
 
     /// Reads current Win32 extended styles on the overlay HWND.
@@ -755,6 +803,83 @@ impl Win32Platform {
         unsafe { (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0 }
     }
 
+    /// Returns the Win32 GUI thread ID owning the window under physical screen point `(x, y)`,
+    /// or `0` if none. Used to identify the originating thread of an external drag-and-drop
+    /// session even when the source window is not the foreground window.
+    #[cfg(target_os = "windows")]
+    pub fn window_thread_id_at_point(x: i32, y: i32) -> u32 {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, WindowFromPoint};
+
+        unsafe {
+            let hwnd = WindowFromPoint(POINT { x, y });
+            if hwnd.0.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(hwnd, None)
+            }
+        }
+    }
+
+    /// Detects whether an external Windows OLE drag-and-drop operation (`ole32!DoDragDrop`,
+    /// e.g. dragging files from Windows Explorer or Desktop) is currently active.
+    ///
+    /// Inspects both the foreground GUI thread (`0`) and the originating drag window's thread
+    /// (`source_thread_id`, if non-zero) so drags started from an unfocused Explorer or tool
+    /// window are detected reliably. Explicitly returns `false` during window move/resize modal
+    /// loops (`GUI_INMOVESIZE`) and ordinary non-OLE mouse captures (text selection, scrollbars)
+    /// so those drags continue to pass through the overlay with zero DWM recomposition churn.
+    #[cfg(target_os = "windows")]
+    pub fn is_external_ole_drag_active(source_thread_id: u32) -> bool {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetClassNameW, GetGUIThreadInfo, IsWindowVisible, GUITHREADINFO,
+            GUI_INMOVESIZE,
+        };
+
+        unsafe fn inspect_thread(tid: u32) -> Option<bool> {
+            let mut gti = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(tid, &mut gti).is_err() {
+                return None;
+            }
+            if (gti.flags.0 & GUI_INMOVESIZE.0) != 0 || !gti.hwndMoveSize.0.is_null() {
+                return Some(false);
+            }
+            if !gti.hwndCapture.0.is_null() {
+                let mut buf = [0u16; 64];
+                let len = GetClassNameW(gti.hwndCapture, &mut buf) as usize;
+                if len > 0 {
+                    let class_name = String::from_utf16_lossy(&buf[..len]);
+                    if class_name.eq_ignore_ascii_case("CLIPBRDWNDCLASS") {
+                        return Some(true);
+                    }
+                }
+            }
+            None
+        }
+
+        unsafe {
+            if let Some(res) = inspect_thread(0) {
+                return res;
+            }
+            if source_thread_id != 0 {
+                if let Some(res) = inspect_thread(source_thread_id) {
+                    return res;
+                }
+            }
+
+            if let Ok(drag_img) = FindWindowW(w!("SysDragImage"), None) {
+                if !drag_img.0.is_null() && IsWindowVisible(drag_img).as_bool() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     #[cfg(target_os = "windows")]
     pub fn is_hwnd_visible(hwnd_raw: isize) -> bool {
         use windows::Win32::Foundation::HWND;
@@ -807,6 +932,20 @@ impl Win32Platform {
     pub fn post_overlay_click_through(_hwnd_raw: isize, _pass_through: bool) {}
 
     #[cfg(not(target_os = "windows"))]
+    pub fn post_overlay_click_through_ex(
+        _hwnd_raw: isize,
+        _pass_through: bool,
+        _ensure_ole_drop_target: bool,
+    ) {
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn ensure_overlay_ole_drop_target(_top_hwnd_raw: isize) {}
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn revoke_overlay_ole_drop_targets(_top_hwnd_raw: isize) {}
+
+    #[cfg(not(target_os = "windows"))]
     pub fn read_overlay_ex_styles(_hwnd_raw: isize) -> OverlayExStyleInfo {
         OverlayExStyleInfo::default()
     }
@@ -823,6 +962,16 @@ impl Win32Platform {
 
     #[cfg(not(target_os = "windows"))]
     pub fn is_left_mouse_button_down() -> bool {
+        false
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn window_thread_id_at_point(_x: i32, _y: i32) -> u32 {
+        0
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn is_external_ole_drag_active(_source_thread_id: u32) -> bool {
         false
     }
 
@@ -1469,6 +1618,345 @@ impl Drop for SingleInstanceGuard {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod overlay_ole_drop {
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::ptr;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    use windows::core::{w, BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface};
+    use windows::Win32::Foundation::{
+        DRAGDROP_E_INVALIDHWND, E_NOINTERFACE, E_POINTER, HWND, LPARAM, POINT, POINTL, S_OK,
+    };
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::System::Com::{
+        CoTaskMemFree, DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL,
+    };
+    use windows::Win32::System::Ole::{
+        CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Vtbl,
+        RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
+    };
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+    use windows::Win32::UI::Shell::{
+        DragQueryFileW, HDROP, IShellItemArray, SHCreateShellItemArrayFromDataObject,
+        SIGDN_FILESYSPATH,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetClassNameW, GetPropW, IsChild,
+    };
+
+    use super::OverlayDragDropEvent;
+
+    thread_local! {
+        static REGISTERED_TARGETS: RefCell<Vec<(isize, IDropTarget)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[repr(C)]
+    struct IslandOleDropTargetCom {
+        vtable: &'static IDropTarget_Vtbl,
+        ref_count: AtomicU32,
+        top_hwnd: HWND,
+        enter_is_valid: AtomicBool,
+        cursor_effect: AtomicU32,
+    }
+
+    static DROP_TARGET_VTBL: IDropTarget_Vtbl = IDropTarget_Vtbl {
+        base__: IUnknown_Vtbl {
+            QueryInterface: query_interface,
+            AddRef: add_ref,
+            Release: release,
+        },
+        DragEnter: drag_enter,
+        DragOver: drag_over,
+        DragLeave: drag_leave,
+        Drop: drop_files,
+    };
+
+    pub(crate) fn new_drop_target(top_hwnd: HWND) -> IDropTarget {
+        let boxed = Box::new(IslandOleDropTargetCom {
+            vtable: &DROP_TARGET_VTBL,
+            ref_count: AtomicU32::new(1),
+            top_hwnd,
+            enter_is_valid: AtomicBool::new(false),
+            cursor_effect: AtomicU32::new(DROPEFFECT_NONE.0),
+        });
+        unsafe { IDropTarget::from_raw(Box::into_raw(boxed) as *mut c_void) }
+    }
+
+    unsafe extern "system" fn query_interface(
+        this: *mut c_void,
+        iid: *const GUID,
+        interface: *mut *mut c_void,
+    ) -> HRESULT {
+        if interface.is_null() {
+            return E_POINTER;
+        }
+        *interface = ptr::null_mut();
+        if iid.is_null() || this.is_null() {
+            return E_NOINTERFACE;
+        }
+        let target_iid = *iid;
+        if target_iid == IUnknown::IID || target_iid == IDropTarget::IID {
+            add_ref(this);
+            *interface = this;
+            S_OK
+        } else {
+            E_NOINTERFACE
+        }
+    }
+
+    unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
+        let obj = &*(this as *const IslandOleDropTargetCom);
+        obj.ref_count.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    unsafe extern "system" fn release(this: *mut c_void) -> u32 {
+        let obj = &*(this as *const IslandOleDropTargetCom);
+        let prev = obj.ref_count.fetch_sub(1, Ordering::Release);
+        if prev == 1 {
+            std::sync::atomic::fence(Ordering::Acquire);
+            drop(Box::from_raw(this as *mut IslandOleDropTargetCom));
+            0
+        } else {
+            prev.saturating_sub(1)
+        }
+    }
+
+    unsafe fn extract_paths_from_data_object(data_obj_raw: *mut c_void) -> Vec<String> {
+        if data_obj_raw.is_null() {
+            return Vec::new();
+        }
+        let data_obj = std::mem::ManuallyDrop::new(IDataObject::from_raw(data_obj_raw));
+        let mut paths = Vec::new();
+
+        let drop_format = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+
+        if let Ok(mut medium) = data_obj.GetData(&drop_format) {
+            let hdrop = HDROP(medium.u.hGlobal.0 as _);
+            let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, None) as usize;
+                if len == 0 {
+                    continue;
+                }
+                let mut buf = vec![0u16; len + 1];
+                let copied = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
+                if copied > 0 {
+                    paths.push(String::from_utf16_lossy(&buf[..copied]));
+                }
+            }
+            ReleaseStgMedium(&mut medium);
+            return paths;
+        }
+
+        // Fallback for paths >= MAX_PATH (260 chars), where Explorer provides IShellItemArray.
+        if let Ok(items) =
+            SHCreateShellItemArrayFromDataObject::<&IDataObject, IShellItemArray>(&*data_obj)
+        {
+            let count = items.GetCount().unwrap_or(0);
+            for i in 0..count {
+                let Ok(item) = items.GetItemAt(i) else {
+                    continue;
+                };
+                let Ok(name) = item.GetDisplayName(SIGDN_FILESYSPATH) else {
+                    continue;
+                };
+                if let Ok(s) = name.to_string() {
+                    if !s.is_empty() {
+                        paths.push(s);
+                    }
+                }
+                CoTaskMemFree(Some(name.0 as *const c_void));
+            }
+        }
+        paths
+    }
+
+    unsafe fn client_pos(top_hwnd: HWND, pt: POINTL) -> (f64, f64) {
+        let mut p = POINT { x: pt.x, y: pt.y };
+        let _ = ScreenToClient(top_hwnd, &mut p);
+        (p.x as f64, p.y as f64)
+    }
+
+    unsafe extern "system" fn drag_enter(
+        this: *mut c_void,
+        p_data_obj: *mut c_void,
+        _grf_key_state: MODIFIERKEYS_FLAGS,
+        pt: POINTL,
+        pdw_effect: *mut DROPEFFECT,
+    ) -> HRESULT {
+        let obj = &*(this as *const IslandOleDropTargetCom);
+        obj.enter_is_valid.store(false, Ordering::SeqCst);
+        obj.cursor_effect
+            .store(DROPEFFECT_NONE.0, Ordering::SeqCst);
+
+        let paths = extract_paths_from_data_object(p_data_obj);
+        if paths.is_empty() {
+            if !pdw_effect.is_null() {
+                *pdw_effect = DROPEFFECT_NONE;
+            }
+            return S_OK;
+        }
+
+        obj.enter_is_valid.store(true, Ordering::SeqCst);
+        obj.cursor_effect
+            .store(DROPEFFECT_COPY.0, Ordering::SeqCst);
+        if !pdw_effect.is_null() {
+            *pdw_effect = DROPEFFECT_COPY;
+        }
+        let (x, y) = client_pos(obj.top_hwnd, pt);
+        crate::windows::dynamic_window_manager::on_native_drag_drop_event(
+            OverlayDragDropEvent::Enter { paths, x, y },
+        );
+        S_OK
+    }
+
+    unsafe extern "system" fn drag_over(
+        this: *mut c_void,
+        _grf_key_state: MODIFIERKEYS_FLAGS,
+        pt: POINTL,
+        pdw_effect: *mut DROPEFFECT,
+    ) -> HRESULT {
+        let obj = &*(this as *const IslandOleDropTargetCom);
+        if obj.enter_is_valid.load(Ordering::SeqCst) {
+            let (x, y) = client_pos(obj.top_hwnd, pt);
+            crate::windows::dynamic_window_manager::on_native_drag_drop_event(
+                OverlayDragDropEvent::Over { x, y },
+            );
+            if !pdw_effect.is_null() {
+                *pdw_effect = DROPEFFECT(obj.cursor_effect.load(Ordering::SeqCst));
+            }
+        } else if !pdw_effect.is_null() {
+            *pdw_effect = DROPEFFECT_NONE;
+        }
+        S_OK
+    }
+
+    unsafe extern "system" fn drag_leave(this: *mut c_void) -> HRESULT {
+        let obj = &*(this as *const IslandOleDropTargetCom);
+        obj.cursor_effect
+            .store(DROPEFFECT_NONE.0, Ordering::SeqCst);
+        if obj.enter_is_valid.swap(false, Ordering::SeqCst) {
+            crate::windows::dynamic_window_manager::on_native_drag_drop_event(
+                OverlayDragDropEvent::Leave,
+            );
+        }
+        S_OK
+    }
+
+    unsafe extern "system" fn drop_files(
+        this: *mut c_void,
+        p_data_obj: *mut c_void,
+        _grf_key_state: MODIFIERKEYS_FLAGS,
+        pt: POINTL,
+        pdw_effect: *mut DROPEFFECT,
+    ) -> HRESULT {
+        let obj = &*(this as *const IslandOleDropTargetCom);
+        obj.cursor_effect
+            .store(DROPEFFECT_NONE.0, Ordering::SeqCst);
+        if obj.enter_is_valid.swap(false, Ordering::SeqCst) {
+            let paths = extract_paths_from_data_object(p_data_obj);
+            if !paths.is_empty() {
+                if !pdw_effect.is_null() {
+                    *pdw_effect = DROPEFFECT_COPY;
+                }
+                let (x, y) = client_pos(obj.top_hwnd, pt);
+                crate::windows::dynamic_window_manager::on_native_drag_drop_event(
+                    OverlayDragDropEvent::Drop { paths, x, y },
+                );
+                return S_OK;
+            }
+            crate::windows::dynamic_window_manager::on_native_drag_drop_event(
+                OverlayDragDropEvent::Leave,
+            );
+        }
+        if !pdw_effect.is_null() {
+            *pdw_effect = DROPEFFECT_NONE;
+        }
+        S_OK
+    }
+
+    unsafe extern "system" fn collect_webview_drop_children(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = &mut *(lparam.0 as *mut Vec<HWND>);
+        let mut buf = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut buf) as usize;
+        if len > 0 {
+            let cls = String::from_utf16_lossy(&buf[..len]);
+            if cls == "Chrome_RenderWidgetHostHWND" || cls == "Chrome_WidgetWin_1" {
+                out.push(hwnd);
+            }
+        }
+        BOOL(1)
+    }
+
+    pub fn ensure_registered(top_hwnd_raw: isize) {
+        let top_hwnd = HWND(top_hwnd_raw as *mut c_void);
+        let mut candidates: Vec<HWND> = Vec::new();
+        unsafe {
+            let _ = EnumChildWindows(
+                Some(top_hwnd),
+                Some(collect_webview_drop_children),
+                LPARAM(&mut candidates as *mut Vec<HWND> as isize),
+            );
+        }
+        if candidates.is_empty() {
+            return;
+        }
+
+        REGISTERED_TARGETS.with(|slot| {
+            let mut list = slot.borrow_mut();
+            list.retain(|(h, _)| unsafe { IsChild(top_hwnd, HWND(*h as *mut c_void)).as_bool() });
+
+            for child in candidates {
+                let child_raw = child.0 as isize;
+                let has_ole_prop = unsafe {
+                    !GetPropW(child, w!("OleDropTargetInterface")).is_invalid()
+                };
+                let already_ours = list.iter().any(|(h, _)| *h == child_raw);
+                if already_ours && has_ole_prop {
+                    continue;
+                }
+                if already_ours {
+                    list.retain(|(h, _)| *h != child_raw);
+                }
+                let revoke_res = unsafe { RevokeDragDrop(child) };
+                if revoke_res == Err(DRAGDROP_E_INVALIDHWND.into()) {
+                    continue;
+                }
+                let target = new_drop_target(top_hwnd);
+                if unsafe { RegisterDragDrop(child, &target) }.is_ok() {
+                    tracing::debug!(
+                        target: "dynamic_window_manager",
+                        child_hwnd = format!("0x{:X}", child_raw),
+                        "registered native IslandOleDropTarget on WebView2 child HWND"
+                    );
+                    list.push((child_raw, target));
+                }
+            }
+        });
+    }
+
+    pub fn revoke_all(top_hwnd_raw: isize) {
+        let top_hwnd = HWND(top_hwnd_raw as *mut c_void);
+        REGISTERED_TARGETS.with(|slot| {
+            let mut list = slot.borrow_mut();
+            for (h, _) in list.drain(..) {
+                let child = HWND(h as *mut c_void);
+                if top_hwnd_raw == 0 || unsafe { IsChild(top_hwnd, child).as_bool() } {
+                    let _ = unsafe { RevokeDragDrop(child) };
+                }
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Win32Platform;
@@ -1545,5 +2033,22 @@ mod tests {
         assert_ne!(sanitized & WS_POPUP.0, 0);
         assert_ne!(sanitized & WS_CLIPSIBLINGS.0, 0);
         assert_ne!(sanitized & WS_VISIBLE.0, 0);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn island_ole_drop_target_com_query_interface_and_refcount_lifecycle() {
+        use windows::core::{IUnknown, Interface};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Ole::IDropTarget;
+
+        let target: IDropTarget = super::overlay_ole_drop::new_drop_target(HWND(std::ptr::null_mut()));
+        let cloned: IDropTarget = target.clone();
+        let unk: IUnknown = target.cast().expect("IDropTarget must QI to IUnknown");
+        let back: IDropTarget = unk.cast().expect("IUnknown must QI back to IDropTarget");
+        drop(back);
+        drop(unk);
+        drop(cloned);
+        drop(target);
     }
 }

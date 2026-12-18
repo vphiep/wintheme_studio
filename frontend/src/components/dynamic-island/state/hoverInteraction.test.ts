@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DEFAULT_AUTO_COLLAPSE_MS,
   DEFAULT_HOVER_ACTIVATION_DELAY_MS,
   IslandController,
   MOUSE_LEAVE_COLLAPSE_DELAY_MS,
@@ -13,6 +14,17 @@ import {
   stepAnalyticalSpring,
   type SpringState,
 } from '../../../animations/spring-physics.ts';
+import {
+  adjustCapturedRectForViewportResize,
+  classifyCaptureRectChange,
+  computeBackdropTexRect,
+  computeCaptureEnvelope,
+} from '../backdropScheduler.ts';
+import {
+  ISLAND_BOUNDARY_SELECTOR,
+  isElementWithinIslandBoundary,
+  resolveOverlayWindowBounds,
+} from '../windowGeometry.ts';
 import type { IslandNotification, MediaSessionInfo } from '../../../types/liquidGlass.ts';
 
 function createManualHarness(startMs = 1_000_000) {
@@ -453,4 +465,271 @@ test('controller.dispose() clears all active hover, collapse, idle, and expirati
   assert.equal(h.pendingTimers(), 0, 'dispose must clear all scheduled timers');
   h.advance(10_000);
   assert.equal(calledAfterDispose, false, 'no listener may fire after dispose');
+});
+
+// =============================================================================
+// Phase 4 Regression Suite — 9 Required Glitch / Race Scenarios
+// =============================================================================
+
+test('Regression #1, #2 & #5: Expanded -> unhover -> auto-collapse, and re-hover before auto-close cancels both leave & idle timers', () => {
+  const h = createManualHarness();
+  const c = new IslandController({ enable_hover_expansion: true }, h.scheduler);
+
+  // 1) Hover expand -> unhover -> re-enter 1ms before 400ms auto-collapse -> MUST cancel collapse
+  c.dispatch({ type: 'POINTER_ENTER' });
+  h.advance(DEFAULT_HOVER_ACTIVATION_DELAY_MS);
+  assert.equal(c.state.presentation, 'EXPANDED');
+
+  c.dispatch({ type: 'POINTER_LEAVE' });
+  assert.equal(c.state.interaction.collapsePending, true);
+  h.advance(MOUSE_LEAVE_COLLAPSE_DELAY_MS - 1);
+  assert.equal(c.state.presentation, 'EXPANDED', 'must not collapse before 400ms deadline');
+
+  c.dispatch({ type: 'POINTER_ENTER' });
+  assert.equal(c.state.interaction.collapsePending, false);
+  h.advance(MOUSE_LEAVE_COLLAPSE_DELAY_MS + 500);
+  assert.equal(c.state.presentation, 'EXPANDED', 'cancelled auto-close timer must never fire late');
+
+  // 2) Unhover -> full 400ms elapses -> clean auto-collapse to MINIMAL
+  c.dispatch({ type: 'POINTER_LEAVE' });
+  h.advance(MOUSE_LEAVE_COLLAPSE_DELAY_MS);
+  assert.equal(c.state.presentation, 'MINIMAL');
+  assert.equal(c.state.interaction.hovered, false);
+  assert.equal(c.state.interaction.collapsePending, false);
+  assert.equal(h.pendingTimers(), 0);
+
+  // 3) Click-expanded idle auto-collapse cancelled by pointer re-entry before DEFAULT_AUTO_COLLAPSE_MS
+  c.dispatch({ type: 'CLICK' });
+  assert.equal(c.state.presentation, 'EXPANDED');
+  h.advance(DEFAULT_AUTO_COLLAPSE_MS - 200);
+  c.dispatch({ type: 'POINTER_ENTER' });
+  h.advance(5000);
+  assert.equal(c.state.presentation, 'EXPANDED', 're-entry cancels idle auto-collapse timer');
+  c.dispose();
+});
+
+test('Regression #3: Collapse -> immediate reopen reverses smoothly without stale collapse or stuck state', () => {
+  const h = createManualHarness();
+  const c = new IslandController({ enable_hover_expansion: true }, h.scheduler);
+
+  // Hover-expand -> unhover -> auto-collapse -> IMMEDIATELY re-hover during collapse spring (25ms later)
+  c.dispatch({ type: 'POINTER_ENTER' });
+  h.advance(DEFAULT_HOVER_ACTIVATION_DELAY_MS);
+  assert.equal(c.state.presentation, 'EXPANDED');
+
+  c.dispatch({ type: 'POINTER_LEAVE' });
+  h.advance(MOUSE_LEAVE_COLLAPSE_DELAY_MS);
+  assert.equal(c.state.presentation, 'MINIMAL');
+  assert.equal(
+    c.state.interaction.suppressHoverUntilMs,
+    0,
+    'auto-collapse on unhover must allow immediate re-hover reopen'
+  );
+
+  // 25ms into collapse spring: user immediately moves pointer back onto pill
+  h.advance(25);
+  c.dispatch({ type: 'POINTER_ENTER' });
+  h.advance(DEFAULT_HOVER_ACTIVATION_DELAY_MS);
+  assert.equal(c.state.presentation, 'EXPANDED', 'immediate re-hover after auto-collapse reopens cleanly');
+
+  // Explicit click-collapse -> immediate click reopen also succeeds with zero stale collapse
+  c.dispatch({ type: 'COLLAPSE' });
+  assert.equal(c.state.presentation, 'MINIMAL');
+  h.advance(20);
+  c.dispatch({ type: 'CLICK' });
+  assert.equal(c.state.presentation, 'EXPANDED');
+  h.advance(500);
+  assert.equal(c.state.presentation, 'EXPANDED');
+  c.dispose();
+});
+
+test('Regression #4: Rapid hover/unhover repeated 10 times settles deterministically with zero stale timers', () => {
+  const h = createManualHarness();
+  const c = new IslandController({ enable_hover_expansion: true }, h.scheduler);
+
+  for (let cycle = 0; cycle < 10; cycle += 1) {
+    c.dispatch({ type: 'POINTER_ENTER' });
+    h.advance(cycle % 2 === 0 ? DEFAULT_HOVER_ACTIVATION_DELAY_MS + 10 : 50);
+    c.dispatch({ type: 'POINTER_LEAVE' });
+    h.advance(cycle % 2 === 0 ? MOUSE_LEAVE_COLLAPSE_DELAY_MS + 10 : 40);
+  }
+
+  h.advance(MOUSE_LEAVE_COLLAPSE_DELAY_MS + DEFAULT_AUTO_COLLAPSE_MS);
+  assert.equal(c.state.presentation, 'MINIMAL');
+  assert.equal(c.state.interaction.hovered, false);
+  assert.equal(c.state.interaction.hoverPending, false);
+  assert.equal(c.state.interaction.collapsePending, false);
+  assert.equal(h.pendingTimers(), 0);
+  c.dispose();
+});
+
+test('Regression #6: Pointer movement between Island child elements & portalled dropdowns never triggers unhover', () => {
+  const bg = { id: 'island-bg' };
+  const artwork = { id: 'media-artwork' };
+  const playBtn = { id: 'play-btn' };
+  const titleText = { id: 'title-text' };
+  const progressBar = { id: 'progress-bar' };
+  const expandedPanel = { id: 'expanded-panel' };
+  const dropdownPortal = {
+    id: 'dropdown-portal',
+    closest: (sel: string) => (sel === ISLAND_BOUNDARY_SELECTOR ? { id: 'portal-root' } : null),
+  };
+  const dropdownItemText = { parentElement: dropdownPortal };
+  const internalNodes = new Set<unknown>([
+    bg,
+    artwork,
+    playBtn,
+    titleText,
+    progressBar,
+    expandedPanel,
+  ]);
+  const root = { contains: (node: unknown) => internalNodes.has(node) };
+
+  for (const child of [
+    bg,
+    artwork,
+    playBtn,
+    titleText,
+    progressBar,
+    expandedPanel,
+    dropdownPortal,
+    dropdownItemText,
+  ]) {
+    assert.equal(
+      isElementWithinIslandBoundary(child, root),
+      true,
+      'moving pointer across internal child or portal must stay within Island boundary'
+    );
+  }
+  assert.equal(
+    isElementWithinIslandBoundary({ id: 'desktop', closest: () => null }, root),
+    false
+  );
+});
+
+test('Regression #7: Collapse while another presentation transition (notification / tab / quick controls / media) is active', () => {
+  const h = createManualHarness();
+  const c = new IslandController({ enable_hover_expansion: true }, h.scheduler);
+  const media = sampleMedia({ is_playing: true });
+
+  // Active media + expanded apps -> notification arrives -> user dismisses notification ->
+  // must settle cleanly to COMPACT media without popping expanded apps back open.
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'compact',
+    media,
+    contentType: 'music',
+  });
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'apps' });
+  assert.equal(c.state.presentation, 'EXPANDED');
+
+  c.dispatch({
+    type: 'PUSH_NOTIFICATION',
+    notification: sampleNotif('n-mid'),
+    ttlMs: 2500,
+  });
+  assert.equal(c.getPrimaryActivity()?.type, 'NOTIFICATION');
+
+  c.dispatch({ type: 'DISMISS_NOTIFICATION', id: 'n-mid' });
+  assert.equal(c.state.presentation, 'COMPACT');
+  assert.equal(c.getPrimaryActivity()?.type, 'MEDIA');
+
+  // Hover-expand -> switch tabs mid-hover -> immediately collapse -> media tick -> stays COMPACT
+  c.dispatch({ type: 'POINTER_ENTER' });
+  h.advance(DEFAULT_HOVER_ACTIVATION_DELAY_MS);
+  c.dispatch({ type: 'SELECT_EXPANDED_VIEW', view: 'utilities' });
+  c.dispatch({ type: 'COLLAPSE' });
+  assert.equal(c.state.presentation, 'COMPACT');
+  c.dispatch({
+    type: 'SYNC_BACKEND_STATE',
+    backendMode: 'compact',
+    media: { ...media, progress_seconds: 50, position_seconds: 50 },
+    contentType: 'music',
+  });
+  assert.equal(c.state.presentation, 'COMPACT');
+  c.dispose();
+});
+
+test('Regression #8: Repeated open/close and post-dispose late scheduler callbacks execute zero stale transitions', () => {
+  const leakedCallbacks: Array<() => void> = [];
+  let now = 5_000_000;
+  let seq = 1;
+  const activeTimers = new Map<number, () => void>();
+  const scheduler: IslandTimerScheduler = {
+    now: () => now,
+    setTimeout: (fn) => {
+      const id = seq++;
+      activeTimers.set(id, fn);
+      leakedCallbacks.push(fn);
+      return id;
+    },
+    clearTimeout: (handle) => {
+      activeTimers.delete(handle as number);
+    },
+  };
+
+  const c = new IslandController({ enable_hover_expansion: true }, scheduler);
+  let listenerCalls = 0;
+  c.subscribe(() => {
+    listenerCalls += 1;
+  });
+
+  for (let i = 0; i < 6; i += 1) {
+    c.dispatch({ type: 'CLICK' });
+    c.dispatch({
+      type: 'PUSH_NOTIFICATION',
+      notification: sampleNotif(`n-${i}`),
+      ttlMs: 1000,
+    });
+    c.dispatch({ type: 'DISMISS_NOTIFICATION', id: `n-${i}` });
+    c.dispatch({ type: 'COLLAPSE', suppressHoverMs: 0 });
+  }
+  const snapBeforeStale = c.state;
+  for (const fn of leakedCallbacks) fn();
+  assert.equal(c.state.presentation, snapBeforeStale.presentation);
+  assert.equal(c.state.epoch, snapBeforeStale.epoch);
+
+  const callsAtDispose = listenerCalls;
+  c.dispose();
+  for (const fn of leakedCallbacks) fn();
+  c.dispatch({ type: 'CLICK' });
+  assert.equal(listenerCalls, callsAtDispose);
+});
+
+test('Regression #9: Backdrop capture during collapse stays inside cached envelope with zero grow IPC and zero UV viewport shift', () => {
+  const stableBoundsExpanded = resolveOverlayWindowBounds({ w: 596, h: 372 }, { w: 640, h: 42 });
+  const stableBoundsCollapsed = resolveOverlayWindowBounds({ w: 264, h: 42 }, stableBoundsExpanded);
+  const vpWExpanded = stableBoundsExpanded.w + 48;
+  const vpWCollapsed = stableBoundsCollapsed.w + 48;
+  assert.equal(vpWCollapsed, vpWExpanded, 'viewport width remains invariant during collapse');
+
+  const expandedLive = { x: (vpWExpanded - 544) / 2, y: 4, width: 544, height: 288 };
+  const envelope = computeCaptureEnvelope(expandedLive, 544, 288);
+
+  for (let step = 1; step <= 8; step += 1) {
+    const t = step / 8;
+    const w = 544 + (288 - 544) * t;
+    const h = 288 + (66 - 288) * t;
+    const live = { x: (vpWCollapsed - w) / 2, y: 4, width: w, height: h };
+    const adjusted = adjustCapturedRectForViewportResize(envelope, vpWExpanded, vpWCollapsed);
+    assert.deepEqual(adjusted, envelope, 'zero viewport resize shift during collapse');
+
+    const action = classifyCaptureRectChange(live, adjusted);
+    assert.notEqual(
+      action,
+      'grow',
+      `collapse step ${step} must NEVER trigger a mid-collapse grow capture IPC`
+    );
+
+    const uv = computeBackdropTexRect(live, adjusted);
+    assert.ok(uv.x >= 0 && uv.y >= 0 && uv.x + uv.w <= 1.0001 && uv.y + uv.h <= 1.0001);
+    assert.ok(
+      Math.abs(uv.w - live.width / adjusted.width) < 0.002,
+      'UV horizontal scale stays 1:1 with zero stretch'
+    );
+    assert.ok(
+      Math.abs(uv.h - live.height / adjusted.height) < 0.002,
+      'UV vertical scale stays 1:1 with zero stretch'
+    );
+  }
 });

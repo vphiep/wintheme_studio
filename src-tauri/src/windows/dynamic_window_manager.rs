@@ -10,7 +10,9 @@ use crate::errors::{AppError, AppResult};
 use crate::models::liquid_glass::{DynamicIslandConfig, DynamicIslandMode, IslandHorizontalAnchor};
 use crate::platform::displays::DisplayPlatform;
 use crate::platform::webview_power;
-use crate::platform::win32::{OverlayExStyleInfo, OverlayNativeEvent, OverlayRegionInfo, Win32Platform};
+use crate::platform::win32::{
+    OverlayDragDropEvent, OverlayExStyleInfo, OverlayNativeEvent, OverlayRegionInfo, Win32Platform,
+};
 
 pub const DYNAMIC_ISLAND_LABEL: &str = "dynamic-island";
 
@@ -138,6 +140,8 @@ pub struct GeometryTransitionEntry {
     pub rect_physical: Option<(i32, i32, i32, i32)>,
     pub scale: f64,
     pub pass_through: bool,
+    pub set_window_pos_us: u32,
+    pub rgn_sync_us: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -183,6 +187,8 @@ struct HitState {
     last_region_boxes: Vec<(i32, i32, i32, i32, i32)>,
     capture_locked_inside: bool,
     external_drag_active: bool,
+    external_drag_thread_id: u32,
+    ole_drop_target_synced: bool,
     mouse_was_down: bool,
 }
 
@@ -200,6 +206,8 @@ impl Default for HitState {
             last_region_boxes: Vec::new(),
             capture_locked_inside: false,
             external_drag_active: false,
+            external_drag_thread_id: 0,
+            ole_drop_target_synced: false,
             mouse_was_down: false,
         }
     }
@@ -388,16 +396,21 @@ pub fn compute_region_boxes_physical(
 }
 
 /// Pure hit-test state machine tracking internal drags (volume/brightness/scrub sliders that
-/// began inside the Island) vs external desktop drags (e.g. dragging another application window
-/// behind the expanded Island).
+/// began inside the Island), external desktop drags (e.g. dragging another application window
+/// behind the expanded Island), and external OLE drag-and-drop sessions (e.g. dragging files
+/// from Windows Explorer onto the Island Shelf).
 ///
-/// While an external drag is active (`lbutton_down` went down OUTSIDE the Island), the overlay
-/// stays unconditionally `PassThrough` (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) so crossing over the
-/// Island never triggers `SetWindowLongPtrW` + `SWP_FRAMECHANGED` DWM recomposition churn or
-/// steals pointer interaction from the dragged window.
+/// While a non-OLE external drag is active (`lbutton_down` went down OUTSIDE the Island and no
+/// OLE `DoDragDrop` session is active), the overlay stays unconditionally `PassThrough`
+/// (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) so crossing over the Island never triggers
+/// `SetWindowLongPtrW` + `SWP_FRAMECHANGED` DWM recomposition churn or steals pointer interaction
+/// from the dragged window. During an active external OLE drag-and-drop, the visible Island hit
+/// region (`inside == true`) becomes interactive so Windows Explorer can deliver native
+/// `IDropTarget` events, while transparent wings (`inside == false`) stay `PassThrough`.
 pub fn resolve_hit_test_pass_through(
     inside: bool,
     lbutton_down: bool,
+    external_ole_drag_active: bool,
     mouse_was_down: &mut bool,
     capture_locked_inside: &mut bool,
     external_drag_active: &mut bool,
@@ -416,7 +429,7 @@ pub fn resolve_hit_test_pass_through(
     }
     *mouse_was_down = lbutton_down;
 
-    if *external_drag_active && lbutton_down {
+    if *external_drag_active && lbutton_down && !external_ole_drag_active {
         return true;
     }
     let interactive = inside || (lbutton_down && *capture_locked_inside);
@@ -486,6 +499,55 @@ fn should_defer_show_for_reveal(awaiting_reveal: bool, window_visible: bool) -> 
 /// animated reveal handshake rather than exposing an invisible ghost HWND.
 fn needs_animated_fullscreen_resume(was_animated_hidden: bool) -> bool {
     was_animated_hidden
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct NativeDragPositionPayload {
+    x: f64,
+    y: f64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct NativeDragDropPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paths: Option<Vec<String>>,
+    position: NativeDragPositionPayload,
+}
+
+/// Forwards native OLE drag-drop events captured on the Dynamic Island WebView2's
+/// `Chrome_RenderWidgetHostHWND` directly into Tauri's standard `tauri://drag-*` webview events
+/// so the existing frontend `getCurrentWebview().onDragDropEvent(...)` listener receives them
+/// without duplicate subscriptions.
+pub fn on_native_drag_drop_event(event: OverlayDragDropEvent) {
+    let Some(app) = APP_HANDLE_SLOT.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+    match event {
+        OverlayDragDropEvent::Enter { paths, x, y } => {
+            let payload = NativeDragDropPayload {
+                paths: Some(paths),
+                position: NativeDragPositionPayload { x, y },
+            };
+            let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, "tauri://drag-enter", payload);
+        }
+        OverlayDragDropEvent::Over { x, y } => {
+            let payload = NativeDragDropPayload {
+                paths: None,
+                position: NativeDragPositionPayload { x, y },
+            };
+            let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, "tauri://drag-over", payload);
+        }
+        OverlayDragDropEvent::Drop { paths, x, y } => {
+            let payload = NativeDragDropPayload {
+                paths: Some(paths),
+                position: NativeDragPositionPayload { x, y },
+            };
+            let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, "tauri://drag-drop", payload);
+        }
+        OverlayDragDropEvent::Leave => {
+            let _ = app.emit_to(DYNAMIC_ISLAND_LABEL, "tauri://drag-leave", ());
+        }
+    }
 }
 
 /// Handles Win32 native display, DPI, and power resume notifications routed from `overlay_wnd_proc`.
@@ -560,6 +622,17 @@ impl DynamicWindowManager {
         scale: f64,
         pass_through: bool,
     ) {
+        Self::record_transition_timed(reason, rect, scale, pass_through, 0, 0);
+    }
+
+    fn record_transition_timed(
+        reason: &str,
+        rect: Option<(i32, i32, i32, i32)>,
+        scale: f64,
+        pass_through: bool,
+        set_window_pos_us: u32,
+        rgn_sync_us: u32,
+    ) {
         let state = Self::current_state();
         let entry = GeometryTransitionEntry {
             timestamp_ms: epoch_ms(),
@@ -568,6 +641,8 @@ impl DynamicWindowManager {
             rect_physical: rect,
             scale,
             pass_through,
+            set_window_pos_us,
+            rgn_sync_us,
         };
         tracing::debug!(
             target: "dynamic_window_manager",
@@ -594,6 +669,8 @@ impl DynamicWindowManager {
             h.last_decision = Some(decision);
             h.capture_locked_inside = false;
             h.external_drag_active = false;
+            h.external_drag_thread_id = 0;
+            h.ole_drop_target_synced = false;
             h.mouse_was_down = false;
             !was
         });
@@ -694,16 +771,31 @@ impl DynamicWindowManager {
             && cy >= py - PROXIMITY_HALO_PX
             && cy <= py + ph + PROXIMITY_HALO_PX;
 
+        let (was_mouse_down, prev_drag_tid) =
+            with_hit_state(|h| (h.mouse_was_down, h.external_drag_thread_id));
+        let drag_tid = if !lbutton_down {
+            0
+        } else if !was_mouse_down {
+            Win32Platform::window_thread_id_at_point(cx, cy)
+        } else {
+            prev_drag_tid
+        };
+
         if !near && (!lbutton_down || with_hit_state(|h| !h.capture_locked_inside)) {
             let changed = with_hit_state(|h| {
                 let was = h.last_pass_through;
                 let _ = resolve_hit_test_pass_through(
                     false,
                     lbutton_down,
+                    false,
                     &mut h.mouse_was_down,
                     &mut h.capture_locked_inside,
                     &mut h.external_drag_active,
                 );
+                h.external_drag_thread_id = if h.external_drag_active { drag_tid } else { 0 };
+                if !lbutton_down {
+                    h.ole_drop_target_synced = false;
+                }
                 h.last_pass_through = true;
                 h.last_decision = Some(HitTestDecision::PassThrough);
                 !was
@@ -743,16 +835,29 @@ impl DynamicWindowManager {
             compute_fallback_hit_rect(dummy_rect, mode, notch)
         });
 
-        let (pass_through, changed, decision) = with_hit_state(|h| {
+        let external_ole_drag_active =
+            lbutton_down && Win32Platform::is_external_ole_drag_active(drag_tid);
+
+        let (pass_through, changed, ensure_ole_target, decision) = with_hit_state(|h| {
             let inside =
                 hit_test_shapes_dip(lx, ly, &h.regions, fallback, HIT_TOLERANCE_DIP);
             let next_pt = resolve_hit_test_pass_through(
                 inside,
                 lbutton_down,
+                external_ole_drag_active,
                 &mut h.mouse_was_down,
                 &mut h.capture_locked_inside,
                 &mut h.external_drag_active,
             );
+            h.external_drag_thread_id = if h.external_drag_active { drag_tid } else { 0 };
+            if !external_ole_drag_active {
+                h.ole_drop_target_synced = false;
+            }
+            let ensure_ole_target =
+                external_ole_drag_active && !next_pt && !h.ole_drop_target_synced;
+            if ensure_ole_target {
+                h.ole_drop_target_synced = true;
+            }
             let decision = if !next_pt {
                 HitTestDecision::Interactive
             } else {
@@ -761,19 +866,21 @@ impl DynamicWindowManager {
             let changed = h.last_pass_through != next_pt || h.last_decision != Some(decision);
             h.last_pass_through = next_pt;
             h.last_decision = Some(decision);
-            (next_pt, changed, decision)
+            (next_pt, changed, ensure_ole_target, decision)
         });
 
-        if changed {
-            Win32Platform::post_overlay_click_through(hwnd, pass_through);
-            tracing::debug!(
-                target: "dynamic_window_manager",
-                lx = format!("{lx:.1}"),
-                ly = format!("{ly:.1}"),
-                decision = ?decision,
-                state = ?state,
-                "hit-test state changed"
-            );
+        if changed || ensure_ole_target {
+            Win32Platform::post_overlay_click_through_ex(hwnd, pass_through, ensure_ole_target);
+            if changed {
+                tracing::debug!(
+                    target: "dynamic_window_manager",
+                    lx = format!("{lx:.1}"),
+                    ly = format!("{ly:.1}"),
+                    decision = ?decision,
+                    state = ?state,
+                    "hit-test state changed"
+                );
+            }
         }
         true
     }
@@ -897,7 +1004,9 @@ impl DynamicWindowManager {
                 let _ = window.show();
                 #[cfg(target_os = "windows")]
                 if let Ok(hwnd) = window.hwnd() {
-                    Win32Platform::ensure_overlay_topmost(hwnd.0 as isize);
+                    let hwnd_raw = hwnd.0 as isize;
+                    Win32Platform::ensure_overlay_topmost(hwnd_raw);
+                    Win32Platform::ensure_overlay_ole_drop_target(hwnd_raw);
                 }
                 wake_hit_monitor();
                 Self::evaluate_cursor_hit_test();
@@ -1554,7 +1663,12 @@ impl DynamicWindowManager {
         QUICK_POPOVER_OPEN.store(false, Ordering::Relaxed);
         POPOVER_MEASURED_H.store(0, Ordering::Relaxed);
         INPUT_ACTIVE.store(false, Ordering::SeqCst);
-        LAYOUT_OVERRIDE_W.store(0, Ordering::Relaxed);
+        // Preserve the stable horizontal strip width (capped to the 640 DIP baseline) across
+        // hidden park/unpark cycles while resetting height to compact, avoiding a redundant
+        // 688 -> 312 -> 688 DIP WebView2 swapchain resize storm and 188 DIP DOM jump on unpark.
+        let prev_w = LAYOUT_OVERRIDE_W.load(Ordering::Relaxed);
+        let parked_w = if prev_w >= 640 { 640 } else { prev_w };
+        LAYOUT_OVERRIDE_W.store(parked_w, Ordering::Relaxed);
         LAYOUT_OVERRIDE_H.store(0, Ordering::Relaxed);
         with_hit_state(|h| {
             h.regions.clear();
@@ -1846,7 +1960,7 @@ impl DynamicWindowManager {
     ) -> AppResult<()> {
         let target = (rect.px, rect.py, rect.pw, rect.ph, rect.scale);
         let prev_rect = LAST_WINDOW_RECT.lock().ok().and_then(|g| *g);
-        let (unchanged, growing) = match prev_rect {
+        let (unchanged, growing, origin_unchanged, size_unchanged) = match prev_rect {
             Some((ox, oy, ow, oh, os)) => {
                 let same = ox == rect.px
                     && oy == rect.py
@@ -1854,9 +1968,9 @@ impl DynamicWindowManager {
                     && oh == rect.ph
                     && (os - rect.scale).abs() < 0.001;
                 let grow = rect.pw > ow || rect.ph > oh;
-                (same, grow)
+                (same, grow, ox == rect.px && oy == rect.py, ow == rect.pw && oh == rect.ph)
             }
-            None => (false, true),
+            None => (false, true, false, false),
         };
         if unchanged {
             return Ok(());
@@ -1865,11 +1979,12 @@ impl DynamicWindowManager {
         let old_logical_w = prev_rect.map(|(_, _, ow, _, os)| ow as f64 / os.max(0.5));
         let new_logical_w = rect.pw as f64 / rect.scale.max(0.5);
 
+        let mut set_window_pos_us: u32 = 0;
         #[cfg(target_os = "windows")]
         let hwnd_for_region: Option<isize> = if let Ok(hwnd) = window.hwnd() {
             use windows::Win32::Foundation::HWND;
             use windows::Win32::UI::WindowsAndMessaging::{
-                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOZORDER,
+                SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
             };
 
             let hwnd_raw = hwnd.0 as isize;
@@ -1883,17 +1998,27 @@ impl DynamicWindowManager {
                 let _ = Win32Platform::apply_overlay_region_boxes(hwnd_raw, &[]);
             }
 
+            let t_swp = Instant::now();
             unsafe {
                 let suppressed_or_hidden = EXIT_PENDING.load(Ordering::SeqCst)
                     || FULLSCREEN_SUPPRESSED.load(Ordering::Relaxed)
                     || PARKED.load(Ordering::SeqCst)
                     || TEMP_HIDDEN.load(Ordering::SeqCst)
                     || AWAITING_REVEAL.load(Ordering::SeqCst);
-                let first_flags = if suppressed_or_hidden {
+                let mut first_flags = if suppressed_or_hidden {
                     SWP_NOACTIVATE | SWP_NOZORDER
                 } else {
                     SWP_NOACTIVATE
                 };
+                // Explicitly preserve HWND origin during height-only resizes (and preserve size
+                // during Smart Island horizontal glides) so DWM never repaints or shifts axes
+                // that did not change.
+                if origin_unchanged {
+                    first_flags |= SWP_NOMOVE;
+                }
+                if size_unchanged {
+                    first_flags |= SWP_NOSIZE;
+                }
                 SetWindowPos(
                     hwnd_win,
                     Some(HWND_TOPMOST),
@@ -1915,6 +2040,11 @@ impl DynamicWindowManager {
                         || (verify_rect.right - verify_rect.left) != rect.pw
                         || (verify_rect.bottom - verify_rect.top) != rect.ph)
                 {
+                    let retry_flags = if suppressed_or_hidden {
+                        SWP_NOACTIVATE | SWP_NOZORDER
+                    } else {
+                        SWP_NOACTIVATE
+                    };
                     let _ = SetWindowPos(
                         hwnd_win,
                         Some(HWND_TOPMOST),
@@ -1922,10 +2052,11 @@ impl DynamicWindowManager {
                         rect.py,
                         rect.pw,
                         rect.ph,
-                        first_flags,
+                        retry_flags,
                     );
                 }
             }
+            set_window_pos_us = t_swp.elapsed().as_micros().min(u32::MAX as u128) as u32;
             Some(hwnd_raw)
         } else {
             None
@@ -1962,16 +2093,21 @@ impl DynamicWindowManager {
             }
             *g = Some(target);
         }
+        let mut rgn_sync_us: u32 = 0;
         #[cfg(target_os = "windows")]
         if let Some(hwnd_raw) = hwnd_for_region {
+            let t_rgn = Instant::now();
             Self::sync_region_for_current_window(hwnd_raw, rect.scale, rect.pw, rect.ph);
+            rgn_sync_us = t_rgn.elapsed().as_micros().min(u32::MAX as u128) as u32;
         }
         let pass_through = with_hit_state(|h| h.last_pass_through);
-        Self::record_transition(
+        Self::record_transition_timed(
             reason,
             Some((rect.px, rect.py, rect.pw, rect.ph)),
             rect.scale,
             pass_through,
+            set_window_pos_us,
+            rgn_sync_us,
         );
         Ok(())
     }
@@ -2318,10 +2454,11 @@ mod tests {
         let mut capture_locked_inside = false;
         let mut external_drag_active = false;
 
-        // 1. User grabs an external window title bar outside the Island.
+        // 1. User grabs an external window title bar outside the Island (non-OLE drag).
         assert!(resolve_hit_test_pass_through(
             false,
             true,
+            false,
             &mut mouse_was_down,
             &mut capture_locked_inside,
             &mut external_drag_active,
@@ -2333,6 +2470,7 @@ mod tests {
         assert!(resolve_hit_test_pass_through(
             true,
             true,
+            false,
             &mut mouse_was_down,
             &mut capture_locked_inside,
             &mut external_drag_active,
@@ -2343,11 +2481,86 @@ mod tests {
         assert!(!resolve_hit_test_pass_through(
             true,
             false,
+            false,
             &mut mouse_was_down,
             &mut capture_locked_inside,
             &mut external_drag_active,
         ));
         assert!(!external_drag_active);
+    }
+
+    #[test]
+    fn external_ole_file_drag_exposes_island_drop_target_only_inside_hit_region() {
+        let mut mouse_was_down = false;
+        let mut capture_locked_inside = false;
+        let mut external_drag_active = false;
+
+        // 1. User starts dragging a file in Windows Explorer (outside the Island).
+        assert!(resolve_hit_test_pass_through(
+            false,
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(external_drag_active);
+        assert!(!capture_locked_inside);
+
+        // 2. Crossing the transparent side wing (`inside = false`) MUST stay pass-through so
+        //    invisible overlay margins never act as an unintended drop target.
+        assert!(resolve_hit_test_pass_through(
+            false,
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+
+        // 3. Entering the visible Island pill (`inside = true`) during OLE drag MUST become
+        //    interactive (`pass_through = false`) so Windows Explorer delivers IDropTarget events.
+        assert!(!resolve_hit_test_pass_through(
+            true,
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(external_drag_active);
+
+        // 4. Leaving the Island pill without dropping returns immediately to pass-through so
+        //    OLE fires DragLeave and underlying windows remain reachable.
+        assert!(resolve_hit_test_pass_through(
+            false,
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+
+        // 5. Re-entering and releasing the mouse button (`lbutton_down = false`) keeps the pill
+        //    interactive for IDropTarget::Drop and clears external_drag_active cleanly.
+        assert!(!resolve_hit_test_pass_through(
+            true,
+            true,
+            true,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(!resolve_hit_test_pass_through(
+            true,
+            false,
+            false,
+            &mut mouse_was_down,
+            &mut capture_locked_inside,
+            &mut external_drag_active,
+        ));
+        assert!(!external_drag_active);
+        assert!(!capture_locked_inside);
     }
 
     #[test]
@@ -2360,6 +2573,7 @@ mod tests {
         assert!(!resolve_hit_test_pass_through(
             true,
             true,
+            false,
             &mut mouse_was_down,
             &mut capture_locked_inside,
             &mut external_drag_active,
@@ -2371,6 +2585,7 @@ mod tests {
         assert!(!resolve_hit_test_pass_through(
             false,
             true,
+            false,
             &mut mouse_was_down,
             &mut capture_locked_inside,
             &mut external_drag_active,
@@ -2378,6 +2593,7 @@ mod tests {
 
         // 3. Mouse up outside returns to pass-through.
         assert!(resolve_hit_test_pass_through(
+            false,
             false,
             false,
             &mut mouse_was_down,
@@ -2409,5 +2625,98 @@ mod tests {
         // reveal event rather than direct ShowWindow of an invisible ghost HWND.
         assert!(needs_animated_fullscreen_resume(true));
         assert!(!needs_animated_fullscreen_resume(false));
+    }
+
+    #[test]
+    fn stable_horizontal_band_keeps_hwnd_origin_and_width_invariant_across_all_transitions_and_dpi() {
+        let stable_content_w = 640.0;
+        let heights = [42.0, 92.0, 186.0, 372.0, 42.0];
+        let anchors = [
+            IslandHorizontalAnchor::Center,
+            IslandHorizontalAnchor::Left,
+            IslandHorizontalAnchor::Right,
+        ];
+        let monitors = [
+            (0, 0, 1920, 1080, 1.0),
+            (0, 0, 1920, 1080, 1.25),
+            (0, 0, 2560, 1440, 1.5),
+            (0, 0, 3840, 2160, 2.0),
+        ];
+
+        for anchor in anchors {
+            let mut cfg = DynamicIslandConfig::default();
+            cfg.anchor = anchor;
+            for monitor in monitors {
+                let first = DynamicWindowManager::compute_physical_rect_for_monitor(
+                    monitor,
+                    &cfg,
+                    stable_content_w,
+                    heights[0],
+                    false,
+                    false,
+                    0.0,
+                    None,
+                    0.0,
+                );
+                for &h in &heights[1..] {
+                    let next = DynamicWindowManager::compute_physical_rect_for_monitor(
+                        monitor,
+                        &cfg,
+                        stable_content_w,
+                        h,
+                        false,
+                        false,
+                        0.0,
+                        None,
+                        0.0,
+                    );
+                    assert_eq!(
+                        next.px, first.px,
+                        "HWND.left must remain strictly invariant across height transitions"
+                    );
+                    assert_eq!(
+                        next.py, first.py,
+                        "HWND.top must remain strictly invariant across height transitions"
+                    );
+                    assert_eq!(
+                        next.pw, first.pw,
+                        "HWND.width must remain strictly invariant across height transitions"
+                    );
+                }
+            }
+        }
+
+        // Transparent side wings of the 688 DIP stable band MUST remain click-through at idle:
+        // Compact 264x42 pill centered in 688 DIP viewport sits at x = 212..476.
+        let idle_pill = vec![RoundedHitRect {
+            x: 212.0,
+            y: 16.0,
+            width: 264.0,
+            height: 42.0,
+            radius: 21.0,
+        }];
+        assert!(hit_test_shapes_dip(344.0, 37.0, &idle_pill, None, 1.5), "pill center interactive");
+        assert!(!hit_test_shapes_dip(40.0, 37.0, &idle_pill, None, 1.5), "left wing pass-through");
+        assert!(!hit_test_shapes_dip(640.0, 37.0, &idle_pill, None, 1.5), "right wing pass-through");
+    }
+
+    #[test]
+    fn native_drag_drop_payload_matches_tauri_webview_schema() {
+        let enter_json = serde_json::to_value(NativeDragDropPayload {
+            paths: Some(vec![r"C:\Users\Alice\doc.pdf".into()]),
+            position: NativeDragPositionPayload { x: 344.0, y: 24.0 },
+        })
+        .expect("serialize enter payload");
+        assert_eq!(enter_json["paths"][0], r"C:\Users\Alice\doc.pdf");
+        assert_eq!(enter_json["position"]["x"], 344.0);
+        assert_eq!(enter_json["position"]["y"], 24.0);
+
+        let over_json = serde_json::to_value(NativeDragDropPayload {
+            paths: None,
+            position: NativeDragPositionPayload { x: 350.0, y: 26.0 },
+        })
+        .expect("serialize over payload");
+        assert!(over_json.get("paths").is_none());
+        assert_eq!(over_json["position"]["x"], 350.0);
     }
 }

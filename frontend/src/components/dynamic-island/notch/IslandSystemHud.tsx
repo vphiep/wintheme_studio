@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   BatteryCharging,
@@ -64,7 +64,8 @@ export function IslandSystemHud({
   const { t } = useI18n();
   const { reducedMotion } = useMotionEngine();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const themeOverride = resolveAccessoryThemeOverrides(themeId);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex });
+  const ctrl = themeOverride.controlTokens;
   const isBrightness = hud?.kind === 'brightness';
   const isNotch = silhouette === 'notch';
   const effectiveRadius = expanded ? Math.min(radius, 18) : radius;
@@ -127,37 +128,35 @@ export function IslandSystemHud({
         >
           <div
             ref={surfaceRef}
+            data-island-theme={ctrl.themeId}
             data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
             data-glass-material={glass.family}
             data-glass-backend={glass.backend}
             className={
               expanded
-                ? 'lg-surface relative flex h-[44px] w-full max-w-[420px] items-center gap-3 overflow-hidden px-4 shadow-md'
-                : 'lg-surface relative flex h-full max-h-[68px] w-full items-center gap-3 overflow-hidden px-4'
+                ? 'lg-surface island-adaptive-control relative flex h-[44px] w-full max-w-[420px] items-center gap-3 overflow-hidden px-4'
+                : 'lg-surface island-adaptive-control relative flex h-full max-h-[68px] w-full items-center gap-3 overflow-hidden px-4'
             }
             style={{
-              ...glass.surfaceStyle,
-              ...themeOverride.style,
-              ...(expanded
-                ? {
-                    background: glass.isLightSurface
-                      ? 'rgba(248, 250, 252, 0.94)'
-                      : 'rgba(15, 23, 42, 0.94)',
-                  }
-                : null),
+              ...(ctrl.cssVars as CSSProperties),
+              ...(expanded ? { ['--island-ctrl-bg' as string]: ctrl.controlBackgroundHover } : null),
               borderRadius: hudBorderRadius,
-              color: themeOverride.style?.color ?? 'var(--foreground-primary)',
             }}
           >
-            {glass.renderSpecularLayer && !themeOverride.isMatte && (
-              <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+            {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+              <div
+                aria-hidden
+                className="lg-specular-layer"
+                style={{ background: ctrl.controlHighlightBackground, borderRadius: hudBorderRadius }}
+              />
             )}
-            {glass.renderEdgeRing && !themeOverride.isMatte && (
+            {glass.renderEdgeRing && !ctrl.isMatte && (
               <div
                 aria-hidden
                 className="lg-edge-ring"
                 style={{
                   ...glass.edgeRingStyle,
+                  borderColor: ctrl.controlBorder,
                   ...(isNotch
                     ? { borderRadius: `0 0 ${Math.max(0, radius - 1)}px ${Math.max(0, radius - 1)}px` }
                     : null),
@@ -165,12 +164,16 @@ export function IslandSystemHud({
               />
             )}
             <div className="relative z-10 flex w-full items-center gap-3">
-              <HudIcon hud={hud} accentHex={accentHex} isLightSurface={glass.isLightSurface} />
-              <span className="shrink-0 text-[11px] font-medium text-fg-secondary">
+              <HudIcon hud={hud} accentHex={ctrl.controlIconAccent} isLightSurface={ctrl.polarity === 'light'} />
+              <span
+                className="shrink-0 text-[11px] font-medium"
+                style={{ color: ctrl.controlMutedText }}
+              >
                 {isBrightness ? t('dynamic-island:notch.brightness') : t('dynamic-island:notch.volume')}
               </span>
               <div
                 className="relative h-2 flex-1 overflow-hidden rounded-full bg-glass-track"
+                style={ctrl.polarity === 'light' ? { backgroundColor: 'rgba(22, 23, 26, 0.12)' } : undefined}
               >
                 <motion.div
                   className="absolute inset-0 origin-left rounded-full"
@@ -185,14 +188,17 @@ export function IslandSystemHud({
                   style={{
                     background: isBrightness
                       ? 'linear-gradient(90deg, #F59E0B 0%, #FDE68A 100%)'
-                      : `linear-gradient(90deg, ${accentHex}B8 0%, ${accentHex} 100%)`,
+                      : `linear-gradient(90deg, ${ctrl.controlIconAccent}B8 0%, ${ctrl.controlIconAccent} 100%)`,
                     boxShadow: isBrightness
-                      ? '0 0 10px rgba(251, 191, 36, 0.55)'
-                      : `0 0 10px ${accentHex}66`,
+                      ? '0 0 10px rgba(251, 191, 36, 0.45)'
+                      : `0 0 10px ${ctrl.controlIconAccent}55`,
                   }}
                 />
               </div>
-              <span className="w-10 text-right text-xs font-semibold tabular-nums text-fg-primary">
+              <span
+                className="w-10 text-right text-xs font-semibold tabular-nums"
+                style={{ color: ctrl.controlText }}
+              >
                 {hud.kind === 'volume' && hud.muted
                   ? t('dynamic-island:notch.muted')
                   : `${hud.value}%`}
@@ -331,8 +337,9 @@ function IslandStatusToast({
 }) {
   const { reducedMotion } = useMotionEngine();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const themeOverride = resolveAccessoryThemeOverrides(themeId);
   const { Icon, tint, title, subtitle, trailing, trailingIcon: TrailingIcon } = useStatusContent(hud, accentHex);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex: tint });
+  const ctrl = themeOverride.controlTokens;
   const isNotch = silhouette === 'notch';
   const effectiveRadius = expanded ? Math.min(radius, 18) : radius;
   const hudBorderRadius = expanded
@@ -373,30 +380,35 @@ function IslandStatusToast({
     >
       <div
         ref={surfaceRef}
+        data-island-theme={ctrl.themeId}
         data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
         data-glass-material={glass.family}
         data-glass-backend={glass.backend}
         className={
           expanded
-            ? 'lg-surface relative flex h-[44px] w-full max-w-[420px] items-center gap-2.5 overflow-hidden px-3.5 shadow-md'
-            : 'lg-surface relative flex h-full max-h-[68px] w-full items-center gap-2.5 overflow-hidden px-3.5'
+            ? 'lg-surface island-adaptive-control relative flex h-[44px] w-full max-w-[420px] items-center gap-2.5 overflow-hidden px-3.5'
+            : 'lg-surface island-adaptive-control relative flex h-full max-h-[68px] w-full items-center gap-2.5 overflow-hidden px-3.5'
         }
         style={{
-          ...glass.surfaceStyle,
-          ...themeOverride.style,
+          ...(ctrl.cssVars as CSSProperties),
+          ...(expanded ? { ['--island-ctrl-bg' as string]: ctrl.controlBackgroundHover } : null),
           borderRadius: hudBorderRadius,
-          color: themeOverride.style?.color ?? 'var(--foreground-primary)',
         }}
       >
-        {glass.renderSpecularLayer && !themeOverride.isMatte && (
-          <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+        {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+          <div
+            aria-hidden
+            className="lg-specular-layer"
+            style={{ background: ctrl.controlHighlightBackground, borderRadius: hudBorderRadius }}
+          />
         )}
-        {glass.renderEdgeRing && !themeOverride.isMatte && (
+        {glass.renderEdgeRing && !ctrl.isMatte && (
           <div
             aria-hidden
             className="lg-edge-ring"
             style={{
               ...glass.edgeRingStyle,
+              borderColor: ctrl.controlBorder,
               ...(isNotch
                 ? { borderRadius: `0 0 ${Math.max(0, radius - 1)}px ${Math.max(0, radius - 1)}px` }
                 : null),
@@ -410,18 +422,27 @@ function IslandStatusToast({
             animate={{ scale: 1, opacity: 1 }}
             transition={{ type: 'spring', stiffness: 520, damping: 26, delay: 0.04 }}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
-            style={{ background: `${tint}26`, boxShadow: `0 0 12px ${tint}40` }}
+            style={{
+              background: `${ctrl.controlIconAccent}22`,
+              boxShadow: `0 0 10px ${ctrl.controlIconAccent}35`,
+            }}
           >
-            <Icon className="h-3.5 w-3.5" style={{ color: tint }} />
+            <Icon className="h-3.5 w-3.5" style={{ color: ctrl.controlIconAccent }} />
           </motion.span>
           <span className="flex min-w-0 flex-1 flex-col justify-center leading-tight">
-            <span className="truncate text-[11.5px] font-semibold text-fg-primary">{title}</span>
-            {subtitle && <span className="truncate text-[10px] text-fg-secondary">{subtitle}</span>}
+            <span className="truncate text-[11.5px] font-semibold" style={{ color: ctrl.controlText }}>
+              {title}
+            </span>
+            {subtitle && (
+              <span className="truncate text-[10px]" style={{ color: ctrl.controlMutedText }}>
+                {subtitle}
+              </span>
+            )}
           </span>
           {trailing && (
             <span
               className="flex shrink-0 items-center gap-1 text-xs font-semibold tabular-nums"
-              style={{ color: tint }}
+              style={{ color: ctrl.controlIconAccent }}
             >
               {TrailingIcon && <TrailingIcon className="h-3.5 w-3.5" />}
               {trailing}

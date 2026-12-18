@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::native_diagnostics::session::EnvironmentContext;
+use crate::native_diagnostics::session::{is_pid_in_wintheme_tree, EnvironmentContext};
 use crate::native_diagnostics::{TestCaseResult, TestStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +21,8 @@ pub struct CdpPortOwner {
     pub process_name: String,
     pub is_webview2: bool,
     pub is_chrome: bool,
+    #[serde(default)]
+    pub belongs_to_wintheme_tree: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +116,7 @@ pub fn find_tcp_listener_owner(port: u16) -> Option<CdpPortOwner> {
                     process_name,
                     is_webview2: lower == "msedgewebview2.exe",
                     is_chrome: lower == "chrome.exe",
+                    belongs_to_wintheme_tree: false,
                 });
             }
         }
@@ -298,7 +301,10 @@ pub fn run_webview2_cdp_suite(
     let mut results = Vec::new();
     let t0 = Instant::now();
 
-    let owner = find_tcp_listener_owner(cdp_port);
+    let mut owner = find_tcp_listener_owner(cdp_port);
+    if let Some(ref mut o) = owner {
+        o.belongs_to_wintheme_tree = is_pid_in_wintheme_tree(o.pid, &env.running_wintheme_pids);
+    }
     let version_res = http_get_local_json(cdp_port, "/json/version");
     let list_res = http_get_local_json(cdp_port, "/json/list");
 
@@ -356,6 +362,10 @@ pub fn run_webview2_cdp_suite(
         .unwrap_or_default();
 
     let is_actual_webview2 = owner.as_ref().map(|o| o.is_webview2).unwrap_or(false);
+    let belongs_to_wintheme = owner
+        .as_ref()
+        .map(|o| o.belongs_to_wintheme_tree)
+        .unwrap_or(false);
     let wintheme_target = targets.iter().find(|t| {
         t.target_type == "page"
             && (t.url.contains("window=dynamic-island")
@@ -364,9 +374,9 @@ pub fn run_webview2_cdp_suite(
                 || t.title.contains("WinTheme"))
     });
 
-    if !is_actual_webview2 {
+    if !is_actual_webview2 || (!env.running_wintheme_pids.is_empty() && !belongs_to_wintheme) {
         logs.push(format!(
-            "[webview2] CDP port {cdp_port} is owned by {:?} (browser='{browser}'), NOT msedgewebview2.exe — refusing to count standalone Chrome as WebView2 proof",
+            "[webview2] CDP port {cdp_port} is owned by {:?} (browser='{browser}', wintheme_tree={belongs_to_wintheme}), NOT a WinTheme-owned msedgewebview2.exe — refusing false PASS",
             owner
         ));
         results.push(TestCaseResult {
@@ -376,14 +386,20 @@ pub fn run_webview2_cdp_suite(
             status: TestStatus::Partial,
             duration_ms: t0.elapsed().as_millis() as u64,
             summary: format!(
-                "Port {cdp_port} answered (Browser='{browser}'), but owning process is NOT msedgewebview2.exe ({owner:?})"
+                "Port {cdp_port} answered (Browser='{browser}'), but owner is not WinTheme Studio's WebView2 process tree ({owner:?})"
             ),
-            reason: Some(
+            reason: Some(if !is_actual_webview2 {
                 "Connected CDP endpoint belongs to a standalone browser rather than WinTheme Studio's Tauri WebView2 process."
-                    .into(),
-            ),
+                    .into()
+            } else {
+                format!(
+                    "Connected msedgewebview2.exe PID {:?} is NOT a descendant of running wintheme-studio.exe PIDs {:?}.",
+                    owner.as_ref().map(|o| o.pid),
+                    env.running_wintheme_pids
+                )
+            }),
             needed_to_complete: Some(format!(
-                "Close standalone Chrome/Edge on port {cdp_port} or launch WinTheme Studio with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` including `--remote-debugging-port={cdp_port}`."
+                "Close other CDP listeners on port {cdp_port} and launch WinTheme Studio with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` including `--remote-debugging-port={cdp_port}`."
             )),
             artifacts: vec![],
             details: serde_json::json!({
@@ -403,23 +419,40 @@ pub fn run_webview2_cdp_suite(
             let mut sock = LocalCdpSocket::connect(ws_url)?;
             let _ = sock.call("Runtime.enable", serde_json::json!({}), &mut events);
             let _ = sock.call("Log.enable", serde_json::json!({}), &mut events);
+            let _ = sock.call("Network.enable", serde_json::json!({}), &mut events);
             let _ = sock.call("Performance.enable", serde_json::json!({}), &mut events);
             let probe_js = r#"(() => {
                 const c = document.createElement('canvas');
                 const gl2 = !!c.getContext('webgl2');
-                const island = document.querySelector('[data-dynamic-island], [data-island-glass]');
+                const island = document.querySelector(
+                    '[data-island-anchor], [data-island-glass-lens], [data-island-content-host], [data-island-hit]'
+                );
                 const rect = island ? island.getBoundingClientRect() : null;
+                const root = document.getElementById('root') || document.body;
+                const rootRect = root ? root.getBoundingClientRect() : null;
+                const glassDiag = typeof window.__winthemeGlassDiagnostics === 'function'
+                    ? window.__winthemeGlassDiagnostics()
+                    : null;
                 const mem = performance.memory ? {
                     usedJSHeapSize: performance.memory.usedJSHeapSize,
                     totalJSHeapSize: performance.memory.totalJSHeapSize
                 } : null;
+                const failedResources = performance
+                    .getEntriesByType('resource')
+                    .filter((e) => typeof e.responseStatus === 'number' && e.responseStatus >= 400)
+                    .map((e) => ({ name: e.name, status: e.responseStatus }));
                 return {
                     href: location.href,
                     readyState: document.readyState,
+                    isTauriRuntime: Boolean(window.__TAURI_INTERNALS__),
                     webgl2Available: gl2,
                     dpr: window.devicePixelRatio,
                     islandDomPresent: !!island,
                     islandRect: rect ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null,
+                    rootRect: rootRect ? { w: rootRect.width, h: rootRect.height } : null,
+                    horizontalOverflowPx: Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)),
+                    glassDiagnostics: glassDiag,
+                    failedResources,
                     memory: mem
                 };
             })()"#;
@@ -429,10 +462,40 @@ pub fn run_webview2_cdp_suite(
                 &mut events,
             )?;
             let perf = sock.call("Performance.getMetrics", serde_json::json!({}), &mut events)?;
+
+            let mut console_errors = 0usize;
+            let mut runtime_exceptions = 0usize;
+            let mut network_failures = 0usize;
+            for ev in &events {
+                match ev.get("method").and_then(|v| v.as_str()).unwrap_or("") {
+                    "Runtime.exceptionThrown" => runtime_exceptions += 1,
+                    "Log.entryAdded" => {
+                        if ev.pointer("/params/entry/level").and_then(|v| v.as_str()) == Some("error") {
+                            console_errors += 1;
+                        }
+                    }
+                    "Runtime.consoleAPICalled" => {
+                        if ev.pointer("/params/type").and_then(|v| v.as_str()) == Some("error") {
+                            console_errors += 1;
+                        }
+                    }
+                    "Network.loadingFailed" => network_failures += 1,
+                    _ => {}
+                }
+            }
+            let resource_errors = eval
+                .pointer("/result/result/value/failedResources")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+
             Ok(serde_json::json!({
                 "runtimeProbe": eval.pointer("/result/result/value").cloned().unwrap_or(serde_json::Value::Null),
                 "performanceMetrics": perf.pointer("/result/metrics").cloned().unwrap_or(serde_json::Value::Null),
                 "consoleOrLogEvents": events.len(),
+                "consoleErrors": console_errors,
+                "runtimeExceptions": runtime_exceptions,
+                "networkFailures": network_failures + resource_errors,
             }))
         });
 
@@ -442,8 +505,16 @@ pub fn run_webview2_cdp_suite(
                 .pointer("/runtimeProbe/webgl2Available")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let island_dom = diag
+                .pointer("/runtimeProbe/islandDomPresent")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let console_errs = diag.get("consoleErrors").and_then(|v| v.as_u64()).unwrap_or(0);
+            let runtime_ex = diag.get("runtimeExceptions").and_then(|v| v.as_u64()).unwrap_or(0);
+            let net_fails = diag.get("networkFailures").and_then(|v| v.as_u64()).unwrap_or(0);
+            let ok_all = webgl2 && console_errs == 0 && runtime_ex == 0 && net_fails == 0;
             logs.push(format!(
-                "[webview2] verified msedgewebview2.exe PID {:?}, webgl2={webgl2}, targets={}",
+                "[webview2] verified msedgewebview2.exe PID {:?}, webgl2={webgl2}, island_dom={island_dom}, console_errs={console_errs}, runtime_ex={runtime_ex}, net_fails={net_fails}, targets={}",
                 owner.as_ref().map(|o| o.pid),
                 targets.len()
             ));
@@ -451,14 +522,15 @@ pub fn run_webview2_cdp_suite(
                 id: "webview2.cdp_endpoint_and_runtime".into(),
                 suite: "webview2".into(),
                 name: "WebView2 CDP Process Verification, WebGL2 & Runtime Diagnostics".into(),
-                status: if webgl2 { TestStatus::Pass } else { TestStatus::Fail },
+                status: if ok_all { TestStatus::Pass } else { TestStatus::Fail },
                 duration_ms: t0.elapsed().as_millis() as u64,
                 summary: format!(
-                    "Verified msedgewebview2.exe (PID {:?}), Browser='{browser}', WebGL2={webgl2}, target='{}'",
+                    "Verified msedgewebview2.exe (PID {:?}), Browser='{browser}', WebGL2={webgl2}, islandDom={island_dom}, consoleErrors={console_errs}, runtimeExceptions={runtime_ex}, networkFailures={net_fails}",
                     owner.as_ref().map(|o| o.pid),
-                    wintheme_target.map(|t| t.url.as_str()).unwrap_or("")
                 ),
-                reason: (!webgl2).then(|| "WebGL2 context unavailable inside WebView2 renderer".into()),
+                reason: (!ok_all).then(|| format!(
+                    "webgl2={webgl2}, consoleErrors={console_errs}, runtimeExceptions={runtime_ex}, networkFailures={net_fails}"
+                )),
                 needed_to_complete: None,
                 artifacts: vec![],
                 details: serde_json::json!({

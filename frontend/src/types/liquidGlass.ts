@@ -15,7 +15,8 @@ export type IslandThemeId =
   | 'frosted-slate'
   | 'arctic-frost'
   | 'aurora-prism'
-  | 'minimal-ink';
+  | 'minimal-ink'
+  | 'opaline-milk';
 
 export type DynamicIslandMode =
   | 'compact'

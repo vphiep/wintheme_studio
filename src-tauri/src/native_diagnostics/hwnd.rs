@@ -202,16 +202,28 @@ pub fn inspect_single_hwnd(_hwnd_raw: isize, _z_order_index: usize) -> Option<Hw
     None
 }
 
-/// Enumerates all WinTheme Studio top-level HWNDs (matching running PIDs or known window titles),
-/// ordered top-to-bottom in live Win32 Z-order.
+/// Pure PID filter: strictly requires the HWND's owning PID to belong to the discovered
+/// WinTheme Studio PID set and never be the test harness's own PID.
+pub fn should_include_wintheme_hwnd_pid(pid: u32, wintheme_pids: &[u32], harness_pid: u32) -> bool {
+    pid != 0 && pid != harness_pid && wintheme_pids.contains(&pid)
+}
+
+/// Enumerates all WinTheme Studio top-level HWNDs strictly matching running `wintheme-studio.exe`
+/// PIDs (never matching harness windows or unrelated windows by title alone), ordered top-to-bottom
+/// in live Win32 Z-order.
 #[cfg(target_os = "windows")]
 pub fn enumerate_wintheme_windows(wintheme_pids: &[u32]) -> Vec<HwndSnapshot> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
 
+    if wintheme_pids.is_empty() {
+        return Vec::new();
+    }
+
     struct Ctx<'a> {
         pids: &'a [u32],
+        harness_pid: u32,
         z_counter: usize,
         matched: Vec<HwndSnapshot>,
     }
@@ -223,11 +235,7 @@ pub fn enumerate_wintheme_windows(wintheme_pids: &[u32]) -> Vec<HwndSnapshot> {
 
         let mut pid: u32 = 0;
         let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let title = read_hwnd_title(hwnd);
-        let matches = ctx.pids.contains(&pid)
-            || title.contains("WinTheme Dynamic Island")
-            || title == "WinTheme Studio";
-        if matches {
+        if should_include_wintheme_hwnd_pid(pid, ctx.pids, ctx.harness_pid) {
             if let Some(snap) = inspect_single_hwnd(hwnd.0 as isize, z) {
                 ctx.matched.push(snap);
             }
@@ -237,6 +245,7 @@ pub fn enumerate_wintheme_windows(wintheme_pids: &[u32]) -> Vec<HwndSnapshot> {
 
     let mut ctx = Ctx {
         pids: wintheme_pids,
+        harness_pid: std::process::id(),
         z_counter: 0,
         matched: Vec::new(),
     };
@@ -341,6 +350,8 @@ pub fn run_hwnd_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<T
                 "mainWindowFound": main_win.is_some(),
                 "webview2ChildCount": wv2_children.len(),
                 "geometryChanges200ms": jitter_changes,
+                "strictPidMatch": true,
+                "harnessPidExcluded": true,
                 "allWindows": windows,
             }),
         });
@@ -366,10 +377,27 @@ pub fn run_hwnd_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<T
             details: serde_json::json!({
                 "desktopName": env.desktop_name,
                 "runningWinthemePids": env.running_wintheme_pids,
+                "strictPidMatch": true,
+                "harnessPidExcluded": true,
                 "matchedWindows": windows,
             }),
         });
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_pid_filter_excludes_harness_and_unrelated_windows() {
+        let wintheme_pids = [4242u32];
+        assert!(should_include_wintheme_hwnd_pid(4242, &wintheme_pids, 9999));
+        assert!(!should_include_wintheme_hwnd_pid(9999, &wintheme_pids, 9999));
+        assert!(!should_include_wintheme_hwnd_pid(9999, &[9999, 4242], 9999));
+        assert!(!should_include_wintheme_hwnd_pid(1234, &wintheme_pids, 9999));
+        assert!(!should_include_wintheme_hwnd_pid(0, &wintheme_pids, 9999));
+    }
 }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { Palette, ChevronsUp } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import { useMotionEngine } from '../../../animations/motion-provider';
@@ -116,7 +116,11 @@ export const IslandPageDock = memo(function IslandPageDock({
 
   const itemIdsKey = useMemo(() => items.map((it) => it.id).join(','), [items]);
 
-  const theme = useMemo(() => resolveAccessoryThemeOverrides(themeId), [themeId]);
+  const theme = useMemo(
+    () => resolveAccessoryThemeOverrides(themeId, { tone }),
+    [themeId, tone]
+  );
+  const ctrl = theme.controlTokens;
   const previewGlass = useGlassSurface({
     role: 'dock',
     preset: variant,
@@ -220,23 +224,32 @@ export const IslandPageDock = memo(function IslandPageDock({
       style={
         placement === 'preview'
           ? {
-              ...previewGlass.containerStyle,
-              ...theme?.style,
+              ...(ctrl.cssVars as CSSProperties),
+              borderRadius: previewGlass.containerStyle.borderRadius ?? 16,
             }
           : undefined
       }
+      data-island-theme={ctrl.themeId}
       data-glass-material={placement === 'preview' ? previewGlass.family : undefined}
       className={
         placement === 'preview'
-          ? 'lg-surface relative flex w-full max-w-full items-center justify-center overflow-hidden px-3 py-1.5'
+          ? 'lg-surface island-adaptive-control relative flex w-full max-w-full items-center justify-center overflow-hidden px-3 py-1.5'
           : 'flex h-[36px] w-full shrink-0 items-center justify-center px-3 pt-2 pb-1'
       }
     >
-      {placement === 'preview' && previewGlass.renderSpecularLayer && !theme?.isMatte && (
-        <div aria-hidden className="lg-specular-layer" style={previewGlass.specularStyle} />
+      {placement === 'preview' && !ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+        <div
+          aria-hidden
+          className="lg-specular-layer"
+          style={{ background: ctrl.controlHighlightBackground, borderRadius: 'inherit' }}
+        />
       )}
-      {placement === 'preview' && previewGlass.renderEdgeRing && !theme?.isMatte && (
-        <div aria-hidden className="lg-edge-ring" style={previewGlass.edgeRingStyle} />
+      {placement === 'preview' && previewGlass.renderEdgeRing && !ctrl.isMatte && (
+        <div
+          aria-hidden
+          className="lg-edge-ring"
+          style={{ ...previewGlass.edgeRingStyle, borderColor: ctrl.controlBorder }}
+        />
       )}
       <div className="no-scrollbar relative z-10 flex max-w-full items-center overflow-x-auto overflow-y-visible">
         <div

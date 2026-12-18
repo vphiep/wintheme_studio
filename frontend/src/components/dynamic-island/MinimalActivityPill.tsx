@@ -12,13 +12,16 @@ import {
 } from 'lucide-react';
 import { IslandTimerPillLabel } from './activity/IslandTimerCompact';
 import { useRef } from 'react';
-import { motion } from 'framer-motion';
+import { motion, type MotionStyle } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { accessibleSpring } from '../../animations/reduced-motion';
 import { useForegroundTransition, useGlassSurface } from '../../design-system/liquid-glass';
 import type { GlassMaterialVariant, IslandThemeId } from '../../types/liquidGlass';
 import type { SecondaryActivityItem } from './IslandStateMachine';
-import { resolveAccessoryThemeOverrides } from './islandThemes';
+import {
+  formatNotificationCount,
+  resolveAccessoryThemeOverrides,
+} from './islandThemes';
 
 interface MinimalActivityPillProps {
   item: SecondaryActivityItem;
@@ -30,13 +33,29 @@ interface MinimalActivityPillProps {
   isDesktopOverlay?: boolean;
   /** Completion hold for the live timer capsule. */
   timerHoldMs?: number;
+  disabled?: boolean;
   onActivate: (item: SecondaryActivityItem) => void;
+}
+
+function resolveBadgeText(item: SecondaryActivityItem): string {
+  if (typeof item.count === 'number') {
+    const prefixPlus = item.kind === 'notification' && item.label.trim().startsWith('+');
+    return formatNotificationCount(item.count, { prefixPlus });
+  }
+  const trimmed = item.label.trim();
+  const match = /^(\+?)(\d+)$/.exec(trimmed);
+  if (match) {
+    const num = Number.parseInt(match[2], 10);
+    return formatNotificationCount(num, { prefixPlus: match[1] === '+' });
+  }
+  return trimmed;
 }
 
 /**
  * Secondary Minimal activity capsule shown next to the primary Dynamic Island
  * when multiple concurrent activities are running (multi-session music, queued notifications,
- * pinned shelf items, or live lighting studio). Shares the exact LiquidGlassMaterial Engine.
+ * pinned shelf items, or live lighting studio). Shares the exact LiquidGlassMaterial Engine
+ * and derives its control surface & badge tokens from the active Island Surface Profile.
  */
 export function MinimalActivityPill({
   item,
@@ -47,11 +66,13 @@ export function MinimalActivityPill({
   height = 40,
   isDesktopOverlay = false,
   timerHoldMs = 10_000,
+  disabled = false,
   onActivate,
 }: MinimalActivityPillProps) {
   const { getSpring, reducedMotion } = useMotionEngine();
   const spring = accessibleSpring(getSpring('bouncy'), reducedMotion);
-  const themeOverride = resolveAccessoryThemeOverrides(themeId);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex });
+  const ctrl = themeOverride.controlTokens;
   const surfaceRef = useRef<HTMLButtonElement | null>(null);
 
   const glass = useGlassSurface({
@@ -83,64 +104,90 @@ export function MinimalActivityPill({
       ? Layers
       : Disc3;
 
+  const isCountBadgeKind = item.kind === 'notification' || item.kind === 'shelf';
+  const badgeText = isCountBadgeKind ? resolveBadgeText(item) : null;
+
   return (
     <motion.button
       ref={surfaceRef}
       type="button"
+      disabled={disabled}
+      aria-disabled={disabled || undefined}
+      data-activity-pill={item.kind}
+      data-island-theme={ctrl.themeId}
       data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
       data-glass-material={glass.family}
       data-glass-backend={glass.backend}
       initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, x: -8 }}
       animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1, x: 0 }}
       exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82, x: -8 }}
-      whileHover={reducedMotion ? undefined : { scale: 1.07 }}
-      whileTap={reducedMotion ? undefined : { scale: 0.92 }}
+      whileHover={reducedMotion || disabled ? undefined : { scale: 1.07 }}
+      whileTap={reducedMotion || disabled ? undefined : { scale: 0.92 }}
       transition={spring}
       onClick={(e) => {
         e.stopPropagation();
-        onActivate(item);
+        if (!disabled) onActivate(item);
       }}
       onPointerDown={(e) => e.stopPropagation()}
       title={item.sublabel ? `${item.label} — ${item.sublabel}` : item.label}
       aria-label={item.label}
       style={{
-        ...glass.surfaceStyle,
-        ...themeOverride.style,
+        ...(ctrl.cssVars as MotionStyle),
+        borderRadius: glass.surfaceStyle.borderRadius ?? 999,
         height,
         minWidth: height,
-        color: themeOverride.style?.color ?? 'var(--foreground-primary)',
       }}
-      className="lg-surface pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
+      className="lg-surface island-adaptive-control pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
-      {glass.renderSpecularLayer && !themeOverride.isMatte && (
-        <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+      {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+        <div
+          aria-hidden
+          className="lg-specular-layer"
+          style={{ background: ctrl.controlHighlightBackground, borderRadius: 'inherit' }}
+        />
       )}
-      {glass.renderEdgeRing && !themeOverride.isMatte && (
-        <div aria-hidden className="lg-edge-ring" style={glass.edgeRingStyle} />
+      {glass.renderEdgeRing && !ctrl.isMatte && (
+        <div
+          aria-hidden
+          className="lg-edge-ring"
+          style={{
+            ...glass.edgeRingStyle,
+            borderColor: ctrl.controlBorder,
+          }}
+        />
       )}
       <Icon
-        className={`relative z-10 h-3.5 w-3.5 ${
+        className={`relative z-10 h-3.5 w-3.5 shrink-0 ${
           item.kind === 'media' && item.active ? 'animate-spin' : ''
         }`}
         style={{
-          color: item.active ? accentHex : undefined,
+          color: item.active ? ctrl.controlIconAccent : ctrl.controlIcon,
           animationDuration: '8s',
         }}
       />
       {item.kind === 'timer' && <IslandTimerPillLabel completionHoldMs={timerHoldMs} />}
       {item.pinned && (
-        <span className="absolute right-1 top-1 z-10 flex h-3 w-3 items-center justify-center rounded-full bg-glass-active text-fg-primary ring-1 ring-glass-border-strong">
+        <span className="island-adaptive-badge absolute right-1 top-1 z-10 flex h-3 w-3 items-center justify-center rounded-full">
           <Pin className="h-2 w-2 fill-current" />
         </span>
       )}
-      {(item.kind === 'notification' ||
-        item.kind === 'shelf' ||
-        item.kind === 'lighting' ||
+      {isCountBadgeKind && badgeText && (
+        <span
+          data-island-control-badge
+          className="island-adaptive-badge relative z-10 inline-flex min-w-[18px] max-w-[44px] items-center justify-center truncate rounded-full px-1.5 py-[1px] font-tabular text-[9.5px] font-bold leading-tight whitespace-nowrap"
+        >
+          {badgeText}
+        </span>
+      )}
+      {(item.kind === 'lighting' ||
         item.kind === 'download' ||
         item.kind === 'clipboard' ||
         item.kind === 'system_task' ||
         item.kind === 'custom') && (
-        <span className="relative z-10 font-tabular text-[10px] font-semibold">
+        <span
+          className="relative z-10 max-w-[68px] truncate font-tabular text-[10px] font-semibold"
+          style={{ color: ctrl.controlText }}
+        >
           {item.kind === 'download' && typeof item.progressPercent === 'number'
             ? `${Math.max(0, Math.min(100, Math.round(item.progressPercent)))}%`
             : item.label}

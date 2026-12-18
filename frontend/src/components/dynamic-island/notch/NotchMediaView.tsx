@@ -396,6 +396,7 @@ export function NotchMediaView({
                 <UpNextHoverChip
                   visible={hovered}
                   compact
+                  themeId={state.config.theme_id}
                   accentHex={activeColor}
                   tone={tone}
                   onOpenQueue={onOpenQueue}

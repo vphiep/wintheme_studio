@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { ChevronsUp, EyeOff, Hourglass, Palette, Pin, RotateCcw } from 'lucide-react';
 import { NAV_ITEMS } from './notch/NotchIconNavBar';
 import { NOTCH_HUB_PAGES, type NotchHubPage } from './notch/NotchChrome';
@@ -71,7 +71,11 @@ export function IslandInteractionPanel({
       setPreviewActivePage(dock.items[0] as NotchHubPage);
     }
   }, [dock.items, previewActivePage]);
-  const themeOverride = resolveAccessoryThemeOverrides(config.theme_id);
+  const themeOverride = resolveAccessoryThemeOverrides(config.theme_id, {
+    tone: 'dark',
+    accentHex: '#38BDF8',
+  });
+  const ctrl = themeOverride.controlTokens;
   const noop = () => undefined;
   const setDock = (patch: Partial<IslandPageDockSettings>) =>
     onChange({ ...config, page_dock: { ...dock, ...patch } });
@@ -162,10 +166,11 @@ export function IslandInteractionPanel({
                   type="button"
                   onClick={() => setSimDismissed(true)}
                   title={k('hideTemporarily', { seconds: Math.round(d.duration_ms / 1000) })}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/75 text-white/85 transition hover:scale-105 hover:text-white"
-                  style={themeOverride.style}
+                  data-island-theme={ctrl.themeId}
+                  className="island-adaptive-control inline-flex h-7 w-7 items-center justify-center rounded-full transition hover:scale-105"
+                  style={ctrl.cssVars as CSSProperties}
                 >
-                  <EyeOff className="h-3.5 w-3.5" />
+                  <EyeOff className="h-3.5 w-3.5" style={{ color: ctrl.controlIcon }} />
                 </button>
               )}
               <DynamicIslandGlass

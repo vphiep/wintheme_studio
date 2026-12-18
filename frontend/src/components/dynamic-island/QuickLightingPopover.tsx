@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -168,7 +168,11 @@ export function QuickLightingPopover({
     }
   };
 
-  const themeOverride = resolveAccessoryThemeOverrides(themeId);
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, {
+    tone: darkMode ? 'dark' : 'light',
+    accentHex: ambient.palette.primary,
+  });
+  const ctrl = themeOverride.controlTokens;
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const glass = useGlassSurface({
     role: 'control-center',
@@ -381,6 +385,7 @@ export function QuickLightingPopover({
           {/* Inner rounded surface isolates backdrop-filter & clip-path cleanly on all 4 corners */}
           <div
             ref={surfaceRef}
+            data-island-theme={ctrl.themeId}
             data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
             data-glass-material={glass.family}
             data-glass-backend={glass.backend}
@@ -388,6 +393,7 @@ export function QuickLightingPopover({
             style={{
               ...surfacePaintStyles,
               ...themeOverride.style,
+              ...(ctrl.cssVars as CSSProperties),
               backdropFilter: themeOverride.style?.backdropFilter ?? innerBackdrop,
               WebkitBackdropFilter: themeOverride.style?.WebkitBackdropFilter ?? innerWebkitBackdrop,
               color: themeOverride.style?.color ?? 'var(--foreground-primary)',
@@ -426,7 +432,7 @@ export function QuickLightingPopover({
               {/* HEADER */}
               <div className="flex items-center justify-between gap-2 border-b border-glass-border pb-1.5">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="h-3.5 w-3.5" style={{ color: ambient.palette.primary }} />
+                  <Sparkles className="h-3.5 w-3.5" style={{ color: ctrl.controlIconAccent }} />
                   <span className="text-xs font-semibold text-fg-primary">
                     {t('common:desktop.controlCenter')}
                   </span>
@@ -442,9 +448,10 @@ export function QuickLightingPopover({
                         onSmartRecenter();
                       }}
                       title={t('dynamic-island:smart.recenterHint')}
-                      className="inline-flex items-center gap-1 rounded-full border border-glass-border bg-glass-subtle px-2 py-0.5 text-[10px] font-semibold text-fg-info hover:bg-glass-hover"
+                      style={{ color: ctrl.controlIconAccent }}
+                      className="inline-flex items-center gap-1 rounded-full border border-glass-border bg-glass-subtle px-2 py-0.5 text-[10px] font-semibold transition hover:bg-glass-hover"
                     >
-                      <LocateFixed className="h-2.5 w-2.5 text-fg-info" />
+                      <LocateFixed className="h-2.5 w-2.5" style={{ color: ctrl.controlIconAccent }} />
                       {t('dynamic-island:smart.recenter')}
                     </button>
                   )}
@@ -458,7 +465,7 @@ export function QuickLightingPopover({
                       }}
                       className="inline-flex items-center gap-1 rounded-full bg-glass-subtle px-2 py-0.5 text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
                     >
-                      <Sparkles className="h-2.5 w-2.5" style={{ color: ambient.palette.primary }} />
+                      <Sparkles className="h-2.5 w-2.5" style={{ color: ctrl.controlIconAccent }} />
                       {t('lighting:quickSettings.title')}
                     </button>
                   )}
@@ -735,13 +742,19 @@ export function QuickLightingPopover({
                     </span>
                     <input
                       type="range"
-                      min={0.5}
-                      max={1.6}
+                      min={0.15}
+                      max={2.5}
                       step={0.05}
                       value={glassTheme.materialIntensity}
                       onChange={(e) => {
                         onActivity?.();
-                        setGlassTheme({ materialIntensity: Number(e.target.value) });
+                        const nextIntensity = Number(e.target.value);
+                        const nextOverrides = { ...glassTheme.globalOverrides };
+                        delete nextOverrides.opacity;
+                        setGlassTheme({
+                          materialIntensity: nextIntensity,
+                          globalOverrides: nextOverrides,
+                        });
                       }}
                       className="h-1.5 flex-1 accent-cyan-400"
                     />

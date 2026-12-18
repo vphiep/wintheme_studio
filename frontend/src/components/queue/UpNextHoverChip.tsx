@@ -1,14 +1,20 @@
 import { useRef } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, type MotionStyle } from 'framer-motion';
 import { Disc3, ListMusic } from 'lucide-react';
 import { useMotionEngine } from '../../animations/motion-provider';
 import { useForegroundTransition, useGlassSurface } from '../../design-system/liquid-glass';
 import { useI18n } from '../../localization';
 import { useNextUpTrack, useQueueArtwork } from '../../stores/useQueueStore';
+import type { IslandThemeId } from '../../types/liquidGlass';
+import {
+  formatNotificationCount,
+  resolveAccessoryThemeOverrides,
+} from '../dynamic-island/islandThemes';
 
 interface UpNextHoverChipProps {
   visible: boolean;
   accentHex?: string;
+  themeId?: IslandThemeId;
   tone?: 'dark' | 'light' | 'adaptive';
   compact?: boolean;
   isDesktopOverlay?: boolean;
@@ -18,11 +24,13 @@ interface UpNextHoverChipProps {
 
 /**
  * Displays the next upcoming track (artwork thumbnail + title) while hovering the Dynamic Island
- * and provides 1-click access to the full Playback Queue Panel. Uses the shared LiquidGlassEngine.
+ * and provides 1-click access to the full Playback Queue Panel. Uses the shared LiquidGlassEngine
+ * and adapts its surface, borders, highlight, and count badge to the active Surface Profile.
  */
 export function UpNextHoverChip({
   visible,
   accentHex = '#38BDF8',
+  themeId,
   tone,
   compact = false,
   isDesktopOverlay = false,
@@ -34,9 +42,12 @@ export function UpNextHoverChip({
   const surfaceRef = useRef<HTMLButtonElement | null>(null);
   const { nextTrack, totalUpcoming } = useNextUpTrack();
   const artwork = useQueueArtwork(nextTrack, visible && Boolean(nextTrack?.artwork_key));
+  const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex });
+  const ctrl = themeOverride.controlTokens;
   const glass = useGlassSurface({
     role: 'floating-pill',
-    appearance: tone && tone !== 'adaptive' ? tone : undefined,
+    appearance:
+      themeOverride.toneOverride ?? (tone && tone !== 'adaptive' ? tone : undefined),
     borderRadius: 999,
     tint: accentHex,
     isDesktopOverlay,
@@ -57,6 +68,7 @@ export function UpNextHoverChip({
           key="up-next-hover-chip"
           type="button"
           data-up-next-chip
+          data-island-theme={ctrl.themeId}
           data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
           data-glass-material={glass.family}
           data-glass-backend={glass.backend}
@@ -72,45 +84,71 @@ export function UpNextHoverChip({
           onPointerDown={(e) => e.stopPropagation()}
           title={`${t('media:queue.upNext')}: ${nextTrack.title} — ${nextTrack.artist}`}
           style={{
-            ...glass.surfaceStyle,
-            color: 'var(--foreground-primary)',
+            ...(ctrl.cssVars as MotionStyle),
+            borderRadius: glass.surfaceStyle.borderRadius ?? 999,
           }}
-          className={`lg-surface group relative flex min-w-0 items-center gap-2 overflow-hidden text-left text-fg-primary transition ${
+          className={`lg-surface island-adaptive-control group relative flex min-w-0 items-center gap-2 overflow-hidden text-left transition ${
             compact ? 'px-2 py-0.5' : 'px-2.5 py-1'
           }`}
         >
-          {glass.renderSpecularLayer && (
-            <div aria-hidden className="lg-specular-layer" style={glass.specularStyle} />
+          {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+            <div
+              aria-hidden
+              className="lg-specular-layer"
+              style={{ background: ctrl.controlHighlightBackground, borderRadius: 'inherit' }}
+            />
           )}
-          {glass.renderEdgeRing && (
-            <div aria-hidden className="lg-edge-ring" style={glass.edgeRingStyle} />
+          {glass.renderEdgeRing && !ctrl.isMatte && (
+            <div
+              aria-hidden
+              className="lg-edge-ring"
+              style={{
+                ...glass.edgeRingStyle,
+                borderColor: ctrl.controlBorder,
+              }}
+            />
           )}
           <div className="relative z-10 h-4 w-4 shrink-0 overflow-hidden rounded-md bg-glass-subtle ring-1 ring-glass-border">
             {artwork ? (
               <img src={artwork} alt={nextTrack.title} className="h-full w-full object-cover" />
             ) : (
               <div className="flex h-full w-full items-center justify-center">
-                <Disc3 className="h-2.5 w-2.5 opacity-80" style={{ color: accentHex }} />
+                <Disc3 className="h-2.5 w-2.5 opacity-90" style={{ color: ctrl.controlIconAccent }} />
               </div>
             )}
           </div>
-          <span className="relative z-10 shrink-0 text-[9px] font-semibold uppercase tracking-wider text-fg-muted">
+          <span
+            className="relative z-10 shrink-0 text-[9px] font-semibold uppercase tracking-wider"
+            style={{ color: ctrl.controlMutedText }}
+          >
             {t('media:queue.upNext')}
           </span>
-          <span className="relative z-10 min-w-0 truncate text-[10px] font-semibold text-fg-primary">
+          <span
+            className="relative z-10 min-w-0 truncate text-[10px] font-semibold"
+            style={{ color: ctrl.controlText }}
+          >
             {nextTrack.title}
           </span>
           {!compact && nextTrack.artist && (
-            <span className="relative z-10 hidden truncate text-[9.5px] text-fg-secondary sm:inline">
+            <span
+              className="relative z-10 hidden truncate text-[9.5px] sm:inline"
+              style={{ color: ctrl.controlMutedText }}
+            >
               · {nextTrack.artist}
             </span>
           )}
           {totalUpcoming > 1 && (
-            <span className="relative z-10 shrink-0 rounded-full bg-glass-subtle px-1.5 py-0 font-tabular text-[9px] text-fg-secondary">
-              +{totalUpcoming - 1}
+            <span
+              data-island-control-badge
+              className="island-adaptive-badge relative z-10 shrink-0 rounded-full px-1.5 py-[1px] font-tabular text-[9px] font-bold leading-tight whitespace-nowrap"
+            >
+              {formatNotificationCount(totalUpcoming - 1, { prefixPlus: true })}
             </span>
           )}
-          <ListMusic className="relative z-10 h-3 w-3 shrink-0 text-fg-icon transition group-hover:text-fg-primary" />
+          <ListMusic
+            className="relative z-10 h-3 w-3 shrink-0 transition"
+            style={{ color: ctrl.controlIcon }}
+          />
         </motion.button>
       )}
     </AnimatePresence>

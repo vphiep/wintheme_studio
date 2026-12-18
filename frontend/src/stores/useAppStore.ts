@@ -5,6 +5,11 @@ import {
   normalizeLiquidGlassTheme,
   type LiquidGlassThemeConfig,
 } from '../design-system/liquid-glass/LiquidGlassEngine';
+import {
+  createLiquidGlassSyncWatermark,
+  shouldAcceptRemoteThemeSync,
+  type LiquidGlassSyncMessage,
+} from '../design-system/liquid-glass/materialQuickAdjust';
 import { acceptNewestIslandState } from '../media/playbackTimelineStore';
 import { isTauriRuntime, tauriClient } from '../services/tauriClient';
 import { createPatchReconciler } from './patchReconciler';
@@ -64,10 +69,124 @@ interface AppStoreState {
   setSystemMute: (muted: boolean) => Promise<void>;
   setSystemBrightness: (percent: number) => Promise<void>;
   setLiquidGlassTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
+  /** Live in-memory preview update across WebViews via BroadcastChannel (zero localStorage/IPC writes). */
+  previewLiquidGlassTheme: (patch: Partial<LiquidGlassThemeConfig>) => void;
+  /** Applies an incoming remote theme sync without re-broadcasting or rewriting storage. */
+  applyRemoteLiquidGlassTheme: (next: LiquidGlassThemeConfig) => void;
   resetLiquidGlassTheme: () => void;
 }
 
 const LG_THEME_STORAGE_KEY = 'wintheme.liquidGlassTheme.v1';
+const LG_THEME_META_STORAGE_KEY = 'wintheme.liquidGlassTheme.meta.v1';
+const LG_THEME_CHANNEL_NAME = 'wintheme.liquidGlassTheme.v1';
+const LG_WINDOW_SENDER_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `win-${Math.random().toString(36).slice(2)}`;
+
+let sharedThemeChannel: BroadcastChannel | null = null;
+let localThemeSeq = 0;
+
+function loadStoredThemeMeta(): { commitVersion: number; lastCommitAtMs: number } {
+  if (typeof window === 'undefined') return { commitVersion: 0, lastCommitAtMs: 0 };
+  try {
+    const raw = window.localStorage.getItem(LG_THEME_META_STORAGE_KEY);
+    if (!raw) return { commitVersion: 0, lastCommitAtMs: 0 };
+    const parsed = JSON.parse(raw) as { commitVersion?: number; lastCommitAtMs?: number };
+    return {
+      commitVersion:
+        typeof parsed.commitVersion === 'number' && Number.isFinite(parsed.commitVersion)
+          ? Math.max(0, Math.floor(parsed.commitVersion))
+          : 0,
+      lastCommitAtMs:
+        typeof parsed.lastCommitAtMs === 'number' && Number.isFinite(parsed.lastCommitAtMs)
+          ? Math.max(0, parsed.lastCommitAtMs)
+          : 0,
+    };
+  } catch {
+    return { commitVersion: 0, lastCommitAtMs: 0 };
+  }
+}
+
+function persistThemeMeta(commitVersion: number, lastCommitAtMs: number) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      LG_THEME_META_STORAGE_KEY,
+      JSON.stringify({ commitVersion, lastCommitAtMs })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+const initialMeta = loadStoredThemeMeta();
+const localSyncWatermark = createLiquidGlassSyncWatermark(
+  initialMeta.commitVersion,
+  initialMeta.lastCommitAtMs
+);
+
+function broadcastLiquidGlassTheme(kind: 'preview' | 'commit', theme: LiquidGlassThemeConfig) {
+  const sentAtMs = Date.now();
+  localThemeSeq += 1;
+  if (kind === 'commit') {
+    const storedMeta = loadStoredThemeMeta();
+    const nextVersion = Math.max(localSyncWatermark.commitVersion, storedMeta.commitVersion) + 1;
+    localSyncWatermark.commitVersion = nextVersion;
+    localSyncWatermark.lastCommitAtMs = sentAtMs;
+    localSyncWatermark.lastPreviewSeqBySender = {};
+    persistThemeMeta(nextVersion, sentAtMs);
+  }
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    if (!sharedThemeChannel) {
+      sharedThemeChannel = new BroadcastChannel(LG_THEME_CHANNEL_NAME);
+    }
+    const payload: LiquidGlassSyncMessage = {
+      sender: LG_WINDOW_SENDER_ID,
+      kind,
+      commitVersion: localSyncWatermark.commitVersion,
+      seq: localThemeSeq,
+      sentAtMs,
+      theme,
+    };
+    sharedThemeChannel.postMessage(payload);
+  } catch {
+    // Ignore channel errors in restricted contexts
+  }
+}
+
+export function acceptIncomingLiquidGlassBroadcast(
+  msg: Partial<LiquidGlassSyncMessage> | null | undefined
+): LiquidGlassThemeConfig | null {
+  if (!shouldAcceptRemoteThemeSync(msg, localSyncWatermark, LG_WINDOW_SENDER_ID)) {
+    return null;
+  }
+  return normalizeLiquidGlassTheme(msg!.theme);
+}
+
+export function acceptIncomingLiquidGlassStorage(
+  rawJson: string
+): LiquidGlassThemeConfig | null {
+  try {
+    const parsed = JSON.parse(rawJson) as Partial<LiquidGlassThemeConfig>;
+    const meta = loadStoredThemeMeta();
+    const nextVersion = Math.max(localSyncWatermark.commitVersion, meta.commitVersion);
+    localSyncWatermark.commitVersion = nextVersion;
+    localSyncWatermark.lastCommitAtMs = Math.max(
+      localSyncWatermark.lastCommitAtMs,
+      meta.lastCommitAtMs || Date.now()
+    );
+    localSyncWatermark.lastPreviewSeqBySender = {};
+    return normalizeLiquidGlassTheme(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function getLiquidGlassSenderId(): string {
+  return LG_WINDOW_SENDER_ID;
+}
 
 function loadStoredLiquidGlassTheme(): LiquidGlassThemeConfig {
   if (typeof window === 'undefined') return DEFAULT_LIQUID_GLASS_THEME;
@@ -342,11 +461,35 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           : cur.globalOverrides,
     });
     persistLiquidGlassTheme(next);
+    broadcastLiquidGlassTheme('commit', next);
     set({ liquidGlassTheme: next });
+  },
+
+  previewLiquidGlassTheme: (patch) => {
+    const cur = get().liquidGlassTheme;
+    const next = normalizeLiquidGlassTheme({
+      ...cur,
+      ...patch,
+      environmentAdaptation:
+        patch.environmentAdaptation !== undefined
+          ? { ...cur.environmentAdaptation, ...patch.environmentAdaptation }
+          : cur.environmentAdaptation,
+      globalOverrides:
+        patch.globalOverrides !== undefined
+          ? patch.globalOverrides
+          : cur.globalOverrides,
+    });
+    broadcastLiquidGlassTheme('preview', next);
+    set({ liquidGlassTheme: next });
+  },
+
+  applyRemoteLiquidGlassTheme: (next) => {
+    set({ liquidGlassTheme: normalizeLiquidGlassTheme(next) });
   },
 
   resetLiquidGlassTheme: () => {
     persistLiquidGlassTheme(DEFAULT_LIQUID_GLASS_THEME);
+    broadcastLiquidGlassTheme('commit', DEFAULT_LIQUID_GLASS_THEME);
     set({ liquidGlassTheme: DEFAULT_LIQUID_GLASS_THEME });
   },
 }));

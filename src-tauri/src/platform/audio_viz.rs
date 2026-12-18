@@ -632,6 +632,33 @@ fn capture_wasapi_session(
 
                 let frame_sleep_ms =
                     1000 / fps.load(Ordering::Relaxed).clamp(15, MAX_EMIT_FPS);
+
+                // When no visible window currently subscribes to `audio:spectrum` (e.g. idle
+                // Dynamic Island with no media playing), drain queued WASAPI packets cleanly
+                // without float downmixing or 2048-point FFT computation.
+                if !crate::events::has_active_audio_consumers(app) {
+                    let mut pkt = capture.GetNextPacketSize().unwrap_or(0);
+                    while pkt > 0 {
+                        let mut data_ptr: *mut u8 = std::ptr::null_mut();
+                        let mut frames_read = 0u32;
+                        let mut flags = 0u32;
+                        if capture
+                            .GetBuffer(&mut data_ptr, &mut frames_read, &mut flags, None, None)
+                            .is_err()
+                        {
+                            break;
+                        }
+                        let _ = capture.ReleaseBuffer(frames_read);
+                        pkt = capture.GetNextPacketSize().unwrap_or(0);
+                    }
+                    ring.clear();
+                    if smoothed.amplitude > 0.005 {
+                        *smoothed = AudioSpectrumFrame::default();
+                    }
+                    std::thread::sleep(Duration::from_millis(120));
+                    continue;
+                }
+
                 let mut packet_len = match capture.GetNextPacketSize() {
                     Ok(n) => n,
                     Err(e) => break 'capture Err(format!("GetNextPacketSize: {e}")),
@@ -687,14 +714,6 @@ fn capture_wasapi_session(
                 if ring.len() > FFT_SIZE {
                     let drop_n = ring.len() - FFT_SIZE;
                     ring.drain(..drop_n);
-                }
-
-                if !crate::events::has_active_audio_consumers(app) {
-                    if smoothed.amplitude > 0.005 {
-                        *smoothed = AudioSpectrumFrame::default();
-                    }
-                    std::thread::sleep(Duration::from_millis(120));
-                    continue;
                 }
 
                 if ring.len() == FFT_SIZE && pushed_any {

@@ -6,6 +6,7 @@ export * from './foregroundContrast';
 export * from './foregroundTransition';
 export * from './useForegroundTransition';
 export * from './LiquidGlassProvider';
+export * from './materialQuickAdjust';
 export * from './liquid-glass.tokens';
 export * from './glass-presets';
 export * from './glass-environment';

@@ -12,3 +12,7 @@ export { GlassWindow, type GlassWindowProps } from './GlassWindow';
 export { GlassSlider, type GlassSliderProps } from './GlassSlider';
 export { GlassToggle, type GlassToggleProps } from './GlassToggle';
 export { LiquidGlassMaterial } from './LiquidGlassMaterial';
+export {
+  LiquidGlassMaterialQuickAdjust,
+  type LiquidGlassMaterialQuickAdjustProps,
+} from './LiquidGlassMaterialQuickAdjust';

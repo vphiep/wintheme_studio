@@ -20,7 +20,9 @@ import type {
   MediaSessionInfo,
 } from '../../types/liquidGlass';
 import type { CurrentAppearanceSnapshot } from '../../types/settings';
+import { interactionTracer } from '../dynamic-island/interactionTrace';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
+import { resolveOverlayWindowBounds } from '../dynamic-island/windowGeometry';
 import { NotchServices } from '../dynamic-island/notch/NotchServices';
 import { onTimerCompleted, setTimerCompletionPrefs } from '../dynamic-island/notch/notchStores';
 import { normalizeTimerActivity } from '../dynamic-island/activity/islandActivityCoordinator';
@@ -197,22 +199,69 @@ export function DynamicIslandOverlay() {
   const committedBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const targetBoundsRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const shrinkBoundsTimerRef = useRef<number | null>(null);
+  const boundsDrainPromiseRef = useRef<Promise<void> | null>(null);
+  const pendingBoundsCommitRef = useRef<{ w: number; h: number } | null>(null);
   const lastPopoverRef = useRef<boolean | null>(null);
   const revealedRef = useRef(false);
+
+  // Single-slot latest-wins serialized bounds IPC: guarantees at most ONE `setIslandLayoutBounds`
+  // request is in flight at a time so an older delayed shrink can never overtake a newer expand,
+  // and awaiting `enqueueBoundsCommit` always waits until the latest queued bounds have landed.
+  const enqueueBoundsCommit = useCallback((w: number, h: number): Promise<void> => {
+    if (w <= 0 || h <= 0) return boundsDrainPromiseRef.current ?? Promise.resolve();
+    if (
+      committedBoundsRef.current.w === w &&
+      committedBoundsRef.current.h === h &&
+      !boundsDrainPromiseRef.current
+    ) {
+      return Promise.resolve();
+    }
+    pendingBoundsCommitRef.current = { w, h };
+    if (boundsDrainPromiseRef.current) {
+      return boundsDrainPromiseRef.current;
+    }
+    const drain = (async () => {
+      try {
+        while (pendingBoundsCommitRef.current) {
+          const next = pendingBoundsCommitRef.current;
+          pendingBoundsCommitRef.current = null;
+          if (
+            committedBoundsRef.current.w === next.w &&
+            committedBoundsRef.current.h === next.h
+          ) {
+            continue;
+          }
+          committedBoundsRef.current = { w: next.w, h: next.h };
+          const done = interactionTracer.markBoundsIpcStart();
+          try {
+            await tauriClient.setIslandLayoutBounds(next.w, next.h);
+          } catch {
+            // Best-effort native sync; next bounds update will reconcile.
+          } finally {
+            done();
+          }
+        }
+      } finally {
+        boundsDrainPromiseRef.current = null;
+      }
+    })();
+    boundsDrainPromiseRef.current = drain;
+    return drain;
+  }, []);
 
   const resyncBoundsBeforeReveal = useCallback(async () => {
     if (shrinkBoundsTimerRef.current !== null) {
       window.clearTimeout(shrinkBoundsTimerRef.current);
       shrinkBoundsTimerRef.current = null;
     }
-    const target = targetBoundsRef.current;
-    if (target.w > 0 && target.h > 0) {
-      committedBoundsRef.current = { w: target.w, h: target.h };
-      await tauriClient.setIslandLayoutBounds(target.w, target.h).catch(() => undefined);
-    } else {
-      committedBoundsRef.current = { w: 0, h: 0 };
+    // Reset horizontal high-water mark ONLY while the overlay is hidden prior to reveal.
+    committedBoundsRef.current = { w: 0, h: 0 };
+    const rawTarget = targetBoundsRef.current;
+    if (rawTarget.w > 0 && rawTarget.h > 0) {
+      const resolved = resolveOverlayWindowBounds(rawTarget, { w: 0, h: 0 });
+      await enqueueBoundsCommit(resolved.w, resolved.h);
     }
-  }, []);
+  }, [enqueueBoundsCommit]);
 
   // Reveal the overlay window only after React has mounted, layout bounds are synced to Rust,
   // and DynamicIslandGlass has synchronously primed its entrance pose (zero unprimed flash).
@@ -259,54 +308,61 @@ export function DynamicIslandOverlay() {
     };
   }, []);
 
-  const handleLayoutBoundsChange = useCallback((width: number, height: number) => {
-    const rw = Math.round(width);
-    const rh = Math.round(height);
-    if (targetBoundsRef.current.w === rw && targetBoundsRef.current.h === rh) return;
-    targetBoundsRef.current = { w: rw, h: rh };
+  const handleLayoutBoundsChange = useCallback(
+    (width: number, height: number) => {
+      const rw = Math.round(width);
+      const rh = Math.round(height);
+      if (targetBoundsRef.current.w === rw && targetBoundsRef.current.h === rh) return;
+      targetBoundsRef.current = { w: rw, h: rh };
 
-    const cur = committedBoundsRef.current;
-    const commit = (w: number, h: number) => {
-      if (committedBoundsRef.current.w === w && committedBoundsRef.current.h === h) return;
-      committedBoundsRef.current = { w, h };
-      void tauriClient.setIslandLayoutBounds(w, h);
-    };
+      const cur = committedBoundsRef.current;
+      // Enforce horizontal stability across visible states: HWND width never shrinks while
+      // visible (eliminating the Win32 SetWindowPos horizontal shift vs out-of-process WebView2
+      // DirectComposition lag); only height grows immediately and shrinks after spring settle.
+      const desired = resolveOverlayWindowBounds({ w: rw, h: rh }, cur);
+      if (desired.w <= 0 || desired.h <= 0) return;
 
-    if (cur.w === 0 && cur.h === 0) {
-      commit(rw, rh);
-      return;
-    }
+      if (cur.w === 0 && cur.h === 0) {
+        void enqueueBoundsCommit(desired.w, desired.h);
+        return;
+      }
 
-    const growsW = rw > cur.w;
-    const growsH = rh > cur.h;
-    const shrinksW = rw < cur.w;
-    const shrinksH = rh < cur.h;
+      const growsW = desired.w > cur.w;
+      const growsH = desired.h > cur.h;
+      const shrinksH = desired.h < cur.h;
 
-    if (growsW || growsH) {
-      if (shrinkBoundsTimerRef.current !== null) {
+      if (growsW || growsH) {
+        if (shrinkBoundsTimerRef.current !== null) {
+          window.clearTimeout(shrinkBoundsTimerRef.current);
+          shrinkBoundsTimerRef.current = null;
+        }
+        void enqueueBoundsCommit(Math.max(desired.w, cur.w), Math.max(desired.h, cur.h));
+      }
+
+      // Delay shrinking OS window height until the calibrated shell spring finishes settling
+      // (~420 ms), trimming only transparent pixels below the top-aligned pill (Δx = 0, Δy = 0).
+      if (shrinksH) {
+        if (shrinkBoundsTimerRef.current !== null) {
+          window.clearTimeout(shrinkBoundsTimerRef.current);
+        }
+        shrinkBoundsTimerRef.current = window.setTimeout(() => {
+          shrinkBoundsTimerRef.current = null;
+          const settled = resolveOverlayWindowBounds(
+            targetBoundsRef.current,
+            committedBoundsRef.current
+          );
+          if (settled.w > 0 && settled.h > 0) {
+            void enqueueBoundsCommit(settled.w, settled.h);
+          }
+        }, 420);
+      } else if (shrinkBoundsTimerRef.current !== null) {
+        // Target returned to current committed height (e.g. re-hover mid-collapse): drop stale shrink timer.
         window.clearTimeout(shrinkBoundsTimerRef.current);
         shrinkBoundsTimerRef.current = null;
       }
-      commit(Math.max(rw, cur.w), Math.max(rh, cur.h));
-    }
-
-    // Delay shrinking the OS window until the calibrated shell spring finishes settling (~420 ms),
-    // preventing mid-animation swapchain reallocations or clipping during rapid Page Dock switches.
-    if (shrinksW || shrinksH) {
-      if (shrinkBoundsTimerRef.current !== null) {
-        window.clearTimeout(shrinkBoundsTimerRef.current);
-      }
-      shrinkBoundsTimerRef.current = window.setTimeout(() => {
-        shrinkBoundsTimerRef.current = null;
-        const target = targetBoundsRef.current;
-        commit(target.w, target.h);
-      }, 420);
-    } else if (shrinkBoundsTimerRef.current !== null) {
-      // Target returned to current committed bounds (e.g. re-hover mid-collapse): drop stale shrink timer.
-      window.clearTimeout(shrinkBoundsTimerRef.current);
-      shrinkBoundsTimerRef.current = null;
-    }
-  }, []);
+    },
+    [enqueueBoundsCommit]
+  );
 
   // Lighting patches sent from this window whose responses have not arrived yet; they stay
   // applied on top of backend echoes so sliders never jump back mid-drag.
@@ -517,7 +573,19 @@ export function DynamicIslandOverlay() {
       committedBoundsRef.current = { w: 0, h: 0 };
       setExitRequest(null);
       const reason = event.payload?.reason === 'manual' ? 'manual' : 'timeout';
-      visibilityRef.current?.restore(reason, { fromNative: true });
+      const restored = visibilityRef.current?.restore(reason, { fromNative: true });
+      // If the native side hid & restored directly (e.g. external IPC / rapid race while
+      // visibility was already VISIBLE), still run the primed reveal handshake immediately so
+      // the window never waits 900ms for Rust's reveal fallback timer.
+      if (!restored) {
+        setEntranceReplay((prev) => ({
+          nonce: prev.nonce + 1,
+          preset: restorePreset(),
+          surface: null,
+          reveal: true,
+          force: true,
+        }));
+      }
     }).then((fn) => {
       unlistenTempRestore = fn;
     });
@@ -647,7 +715,13 @@ export function DynamicIslandOverlay() {
                 ? { duration: 0.08, ease: 'linear' }
                 : resolveIslandShellSpring('balanced', islandState.config.animation_speed ?? 1, 1)
             }
-            className="pointer-events-none flex h-screen w-screen items-start justify-center bg-transparent px-[24px] pb-[26px]"
+            className={`pointer-events-none flex h-screen w-screen items-start ${
+              smartPosition === 'default' && islandState.config.anchor === 'left'
+                ? 'justify-start'
+                : smartPosition === 'default' && islandState.config.anchor === 'right'
+                ? 'justify-end'
+                : 'justify-center'
+            } bg-transparent px-[24px] pb-[26px]`}
           >
             <motion.div className="pointer-events-none" animate={smartMotion} initial={false}>
               <DynamicIsland

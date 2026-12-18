@@ -336,6 +336,8 @@ pub fn run() {
             commands::island::finish_fullscreen_hide,
             commands::island::capture_island_backdrop,
             commands::island::get_island_backdrop_metrics,
+            commands::island::get_island_backdrop_stage_trace,
+            commands::island::set_audio_spectrum_subscribed,
             commands::island::release_island_backdrop,
             commands::island::capture_lab_backdrop,
             commands::island::release_lab_backdrop,

@@ -619,7 +619,7 @@ export const tauriClient = {
 
   getIslandBackdropMetrics: () =>
     call<{
-      backend: 'idle' | 'dxgi' | 'gdi_fallback';
+      backend: 'idle' | 'dxgi' | 'gdi_seed' | 'gdi_fallback';
       active: boolean;
       overlayVisible: boolean;
       framesCaptured: number;
@@ -631,12 +631,24 @@ export const tauriClient = {
       queueDepth: number;
       lastCaptureUs: number;
       avgCaptureUs: number;
+      dxgiFramesCaptured: number;
+      dxgiCachedCrops: number;
+      gdiSeedFrames: number;
+      gdiFallbackFrames: number;
+      lastDxgiCaptureUs: number;
+      avgDxgiCaptureUs: number;
+      lastGdiCaptureUs: number;
+      avgGdiCaptureUs: number;
+      lastAcquireWaitUs: number;
       lastSeq: number;
       targetWidth: number;
       targetHeight: number;
       outWidth: number;
       outHeight: number;
     } | null>('get_island_backdrop_metrics', undefined, () => null),
+
+  setAudioSpectrumSubscribed: (subscribed: boolean) =>
+    call<void>('set_audio_spectrum_subscribed', { subscribed }, () => undefined),
 
   getIslandCursorPos: () =>
     call<[number, number] | null>('get_island_cursor_pos', undefined, () => null),
