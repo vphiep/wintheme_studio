@@ -3,7 +3,9 @@ import { motion } from 'framer-motion';
 import type { AnimationQuality, LightingStudioConfig } from '../../types/liquidGlass';
 import { toHex, type FullscreenView, type Rgb } from './fullscreenViews';
 import type { LightingStage } from './fullscreenLayout';
+import { luminousPalette, type ArtworkPalette } from './artworkPalette';
 import type { FullscreenVisualizerMode } from './fullscreenVisualizerPresets';
+import { NEUTRAL_GAINS, studioFeed } from './studioFeed';
 
 // three.js only loads once the lighting layer is actually shown.
 const AudioVisualizerCanvas = lazy(() =>
@@ -31,8 +33,12 @@ interface FullscreenLightingProps {
   /** The user's Lighting Studio settings (same mode / colours / reactivity as the island). */
   lighting: LightingStudioConfig;
   accent: Rgb;
+  /** Colours of the cover; null without one. */
+  palette: ArtworkPalette | null;
   hasArtwork: boolean;
   view: FullscreenView;
+  /** Lyrics column open beside the player. */
+  split: boolean;
   /** Where the canvas goes and how it is masked (`lightingStage` in fullscreenLayout.ts). */
   stage: LightingStage;
   level: LightingLevel;
@@ -43,8 +49,10 @@ interface FullscreenLightingProps {
 export function FullscreenLighting({
   lighting,
   accent,
+  palette,
   hasArtwork,
   view,
+  split,
   stage,
   level,
   vizMode,
@@ -78,10 +86,24 @@ export function FullscreenLighting({
     };
   }, [lighting, accent, hasArtwork]);
 
+  const studioConfig = useMemo<LightingStudioConfig>(() => ({ ...config, ...NEUTRAL_GAINS }), [config]);
+  const feed = useMemo(() => studioFeed(lighting.audio_sensitivity), [lighting.audio_sensitivity]);
+
+  const { color_mode, primary_color, secondary_color, accent_color } = lighting;
+  const light = useMemo<ArtworkPalette>(() => {
+    if (palette && color_mode !== 'custom') return luminousPalette(palette);
+    const rgb = (hex: string): Rgb => {
+      const n = Number.parseInt(hex.replace('#', ''), 16);
+      return Number.isFinite(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : accent;
+    };
+    return [rgb(primary_color), rgb(secondary_color), rgb(accent_color), rgb(primary_color)];
+  }, [palette, accent, color_mode, primary_color, secondary_color, accent_color]);
+
   if (level === 'off') return null;
 
   const isStudioSync = vizMode === 'studio_sync';
-  const baseStrength = level === 'vivid' ? 0.96 : 0.64;
+  // The hole is a picture of its own rather than light over the backdrop: thinned out it turns grey.
+  const baseStrength = level === 'vivid' ? 0.96 : vizMode === 'hole' ? 0.84 : 0.64;
   const targetOpacity = (isPlaying ? baseStrength : baseStrength * 0.38) * (isStudioSync ? stage.opacityScale : 1);
 
   return (
@@ -104,9 +126,10 @@ export function FullscreenLighting({
     >
       <div className="absolute inset-0" style={isStudioSync && stage.mirror ? { transform: 'scaleX(-1)' } : undefined}>
         <Suspense fallback={null}>
-          {isStudioSync ? (
+          {vizMode === 'studio_sync' ? (
             <AudioVisualizerCanvas
-              config={config}
+              config={studioConfig}
+              transform={feed}
               frame={undefined}
               isPlaying={isPlaying}
               paused={frozen}
@@ -116,6 +139,8 @@ export function FullscreenLighting({
           ) : (
             <FullscreenVisualizerCanvas
               mode={vizMode}
+              palette={light}
+              layoutKey={`${view}-${split}-${vizMode === 'hole'}`}
               config={config}
               isPlaying={isPlaying}
               paused={frozen}

@@ -18,6 +18,10 @@ import {
   errorAction,
   firstMeaningfulText,
   formatDurationMs,
+  isTrackList,
+  looksSpotifyMade,
+  MAX_LISTED_TRACKS,
+  pastedImportText,
   PROVIDER_NAME,
   progressRatio,
   totalKnownDurationMs,
@@ -31,7 +35,8 @@ import { QrScannerDialog } from './QrScannerDialog';
 
 const DETECT_DEBOUNCE_MS = 300;
 
-function TrackRow({ track, index }: { track: ImportedTrack; index: number }) {
+/** `titleOnly`: from a pasted song list, where no song comes with its artist. */
+function TrackRow({ track, index, titleOnly }: { track: ImportedTrack; index: number; titleOnly: boolean }) {
   const { t } = useI18n();
   const dim = track.availability !== 'available' && track.availability !== 'preview';
   return (
@@ -44,10 +49,12 @@ function TrackRow({ track, index }: { track: ImportedTrack; index: number }) {
         <p className="truncate font-medium text-[var(--text-primary)]">
           {track.title || t(`library:availability.${track.availability}`)}
         </p>
-        <p className="truncate text-[11px] text-[var(--text-secondary)]">
-          {track.artist || t('library:detail.unknownArtist')}
-          {track.album ? ` · ${track.album}` : ''}
-        </p>
+        {(track.artist || !titleOnly) && (
+          <p className="truncate text-[11px] text-[var(--text-secondary)]">
+            {track.artist || t('library:detail.unknownArtist')}
+            {track.album ? ` · ${track.album}` : ''}
+          </p>
+        )}
       </div>
       {track.title && <AvailabilityTag availability={track.availability} />}
       <span className="w-10 shrink-0 text-right font-tabular text-[10.5px] text-[var(--text-muted)]">
@@ -58,7 +65,7 @@ function TrackRow({ track, index }: { track: ImportedTrack; index: number }) {
 }
 
 export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => void }) {
-  const { t } = useI18n();
+  const { t, formatDate } = useI18n();
   const countLabel = useCountLabel();
   const flow = useMusicLibraryStore((s) => s.flow);
   const spotifyConnecting = useMusicLibraryStore((s) => s.spotifyConnecting);
@@ -73,6 +80,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
   const [dropActive, setDropActive] = useState(false);
   const debounceRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [listName, setListName] = useState('');
 
   const busy = flow.status === 'loading' || flow.status === 'saving';
   const detected = flow.detected;
@@ -119,7 +127,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
 
   const pasteFromClipboard = async () => {
     try {
-      const text = firstMeaningfulText(await navigator.clipboard.readText());
+      const text = pastedImportText(await navigator.clipboard.readText());
       if (text) applyInput(text, true);
     } catch {
       inputRef.current?.focus();
@@ -130,6 +138,17 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
   const preview = flow.preview;
   const error = flow.error;
   const action = error ? errorAction(error) : 'none';
+  const list = preview !== null && isTrackList(preview.playlist);
+  const defaultListName = t('library:import.listDefaultName', {
+    date: formatDate(new Date(), { day: 'numeric', month: 'numeric', year: 'numeric' }),
+  });
+
+  // A list already in the library keeps its name; a new one starts empty (the default shows).
+  useEffect(() => {
+    setListName(preview?.existing_playlist_id && isTrackList(preview.playlist) ? preview.playlist.title : '');
+  }, [preview]);
+
+  const save = () => void confirmImport(list ? listName.trim() || defaultListName : undefined);
 
   const detectionLine = () => {
     if (flow.status === 'detecting') {
@@ -142,9 +161,20 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
     }
     if (!detected || flow.status === 'error') return null;
     const provider = PROVIDER_NAME[detected.provider];
-    const label = detected.importable
-      ? t('library:import.detected', { provider })
-      : t(`library:import.detectedKind.${detected.kind}`, { provider });
+    if (looksSpotifyMade(detected)) {
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          <ProviderBadge provider={detected.provider} label={t('library:import.detected', { provider })} />
+          <span className="text-[11px] text-[var(--text-secondary)]">{t('library:import.spotifyMadeHint')}</span>
+        </div>
+      );
+    }
+    const label =
+      detected.kind === 'track_list'
+        ? t('library:import.detectedList', { provider, count: detected.track_count ?? 0 })
+        : detected.importable
+          ? t('library:import.detected', { provider })
+          : t(`library:import.detectedKind.${detected.kind}`, { provider });
     return (
       <div className="flex flex-wrap items-center gap-2">
         <ProviderBadge provider={detected.provider} label={label} />
@@ -202,7 +232,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
           onDrop={(e) => {
             e.preventDefault();
             setDropActive(false);
-            const text = firstMeaningfulText(
+            const text = pastedImportText(
               e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'),
             );
             if (text && !busy) applyInput(text, true);
@@ -221,7 +251,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
             aria-label={t('library:import.placeholder')}
             onChange={(e) => applyInput(e.target.value, false)}
             onPaste={(e) => {
-              const text = firstMeaningfulText(e.clipboardData.getData('text'));
+              const text = pastedImportText(e.clipboardData.getData('text'));
               if (text) {
                 e.preventDefault();
                 applyInput(text, true);
@@ -368,9 +398,25 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
                 <Artwork url={preview.playlist.artwork_url} size="lg" />
                 <div className="min-w-0 flex-1 space-y-1">
                   <ProviderBadge provider={preview.playlist.provider} />
-                  <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                    {preview.playlist.title || t('library:detail.untitled')}
-                  </h3>
+                  {list ? (
+                    <input
+                      type="text"
+                      value={listName}
+                      maxLength={300}
+                      disabled={flow.status === 'saving'}
+                      placeholder={defaultListName}
+                      aria-label={t('library:import.listName')}
+                      onChange={(e) => setListName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && flow.status === 'preview') save();
+                      }}
+                      className="block h-8 w-full max-w-sm rounded-md border border-[var(--border-default)] bg-[var(--surface-2)] px-2 text-sm font-semibold text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-white/50"
+                    />
+                  ) : (
+                    <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                      {preview.playlist.title || t('library:detail.untitled')}
+                    </h3>
+                  )}
                   {preview.playlist.owner && (
                     <p className="truncate text-[11px] text-[var(--text-secondary)]">
                       {t('library:library.by', {
@@ -388,6 +434,9 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
                         duration: formatDurationMs(totalKnownDurationMs(preview.tracks_sample)),
                       })}`}
                   </p>
+                  {list && (
+                    <p className="text-[11px] text-[var(--text-muted)]">{t('library:import.listNote')}</p>
+                  )}
                   {preview.existing_playlist_id && (
                     <p className="text-[11px] text-[var(--text-muted)]">
                       {t('library:import.alreadyInLibrary')}
@@ -407,7 +456,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
                     size="sm"
                     variant="primary"
                     disabled={flow.status === 'saving'}
-                    onClick={() => void confirmImport()}
+                    onClick={save}
                   >
                     {flow.status === 'saving' ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -430,7 +479,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
                       <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-300/80" />
                       {t(`library:import.warnings.${w}`, {
                         count: preview.stats.duplicates_skipped,
-                        max: 10000,
+                        max: list ? MAX_LISTED_TRACKS : 10000,
                       })}
                     </li>
                   ))}
@@ -439,7 +488,7 @@ export function ImportPanel({ onOpenCredentials }: { onOpenCredentials: () => vo
 
               <div className="max-h-72 overflow-y-auto border-t border-[var(--border-subtle)] px-3 py-1">
                 {preview.tracks_sample.map((track, i) => (
-                  <TrackRow key={track.id} track={track} index={i} />
+                  <TrackRow key={track.id} track={track} index={i} titleOnly={list} />
                 ))}
               </div>
               {preview.tracks_sample.length < preview.playlist.total_tracks && (

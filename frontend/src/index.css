@@ -228,8 +228,47 @@
   animation: island-vinyl-spin 6s linear infinite;
   will-change: transform;
 }
+/* Endless decorations advance in steps: a smooth 200 Hz loop redraws the whole glass each refresh. */
+@keyframes island-eq {
+  0%,
+  100% {
+    transform: scaleY(0.36);
+  }
+  25% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.45);
+  }
+  75% {
+    transform: scaleY(0.82);
+  }
+}
+.island-eq-bar {
+  transform: scaleY(0.36);
+  transform-origin: bottom;
+}
+.island-eq-bar--playing {
+  /* 32 ticks of the 30 Hz motion grid (framePacing.ts), 8 per keyframe, one step per 2 ticks. */
+  animation: island-eq 1066.667ms steps(4) infinite;
+}
+@keyframes island-recenter-ping {
+  from {
+    transform: scale(0.9);
+    opacity: 0.6;
+  }
+  to {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+.island-recenter-ping {
+  animation: island-recenter-ping 2s steps(30) infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .island-vinyl {
+  .island-vinyl,
+  .island-eq-bar--playing,
+  .island-recenter-ping {
     animation: none;
   }
 }

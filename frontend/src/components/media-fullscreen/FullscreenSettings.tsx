@@ -142,6 +142,7 @@ function Sheet({
             onChange={onBackdrop}
             options={[
               { value: 'ambient', label: k('backdropAmbient') },
+              { value: 'fluid', label: k('backdropFluid') },
               { value: 'artwork', label: k('backdropArtwork') },
             ]}
           />

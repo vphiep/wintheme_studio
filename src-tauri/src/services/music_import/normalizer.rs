@@ -11,7 +11,7 @@ use super::model::{
 };
 use super::url::is_allowed_cdn;
 
-const MAX_TITLE: usize = 300;
+pub const MAX_TITLE: usize = 300;
 const MAX_DESCRIPTION: usize = 4_000;
 
 pub struct NormalizedImport {

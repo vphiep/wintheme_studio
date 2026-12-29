@@ -38,6 +38,14 @@ pub const EVENT_BACKDROP_READY: &str = "island:backdrop-ready";
 /// Capture ceiling (~120 Hz): prevents over-capturing on 200 Hz+ displays while keeping motion
 /// tightly synchronized with high-refresh desktop dragging.
 const MIN_CAPTURE_INTERVAL: Duration = Duration::from_millis(8);
+/// Ceiling (~60 Hz) once the desktop behind the Island has been moving for a while. A drag or a
+/// scroll is over within `MOTION_BURST` and keeps the full rate; what goes on longer is a video, a
+/// game or an animated page, where every extra frame costs a readback, an IPC round trip and a
+/// glass redraw that nobody can tell apart.
+const SUSTAINED_CAPTURE_INTERVAL: Duration = Duration::from_millis(16);
+const MOTION_BURST: Duration = Duration::from_millis(1500);
+/// A pause this long between two frames ends a motion burst.
+const MOTION_GAP: Duration = Duration::from_millis(250);
 /// GDI fallback active/idle cadence when DXGI Desktop Duplication is unavailable.
 const GDI_ACTIVE_INTERVAL: Duration = Duration::from_millis(16);
 const GDI_IDLE_MAX_INTERVAL: Duration = Duration::from_millis(200);
@@ -1630,6 +1638,34 @@ fn epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Tracks how long the desktop has been changing without a pause, to pace the capture.
+#[derive(Default)]
+struct MotionPacer {
+    burst_start: Option<Instant>,
+    last_frame: Option<Instant>,
+}
+
+impl MotionPacer {
+    fn on_frame(&mut self, now: Instant) {
+        let paused = self
+            .last_frame
+            .map_or(true, |last| now.saturating_duration_since(last) > MOTION_GAP);
+        if paused {
+            self.burst_start = Some(now);
+        }
+        self.last_frame = Some(now);
+    }
+
+    fn min_interval(&self) -> Duration {
+        match (self.burst_start, self.last_frame) {
+            (Some(start), Some(last)) if last.saturating_duration_since(start) > MOTION_BURST => {
+                SUSTAINED_CAPTURE_INTERVAL
+            }
+            _ => MIN_CAPTURE_INTERVAL,
+        }
+    }
+}
+
 fn capture_worker_loop() {
     let svc = service();
 
@@ -1643,6 +1679,7 @@ fn capture_worker_loop() {
     let mut gdi_interval = GDI_ACTIVE_INTERVAL;
     let mut last_publish_at = Instant::now() - MIN_CAPTURE_INTERVAL;
     let mut last_seen_target = CaptureTarget::default();
+    let mut pacer = MotionPacer::default();
 
     loop {
         // 1. Check active / visible / inactivity state; park with 0% CPU when idle/hidden.
@@ -1682,12 +1719,13 @@ fn capture_worker_loop() {
             .map(|s| s.needs_fresh())
             .unwrap_or(false);
 
-        // Enforce minimum inter-frame spacing (~120 Hz cap) unless target resized or fresh frame
+        // Enforce minimum inter-frame spacing (~120 Hz, ~60 Hz under sustained motion) unless target resized or fresh frame
         // was explicitly demanded.
         if !target_changed && !force_fresh {
             let elapsed = last_publish_at.elapsed();
-            if elapsed < MIN_CAPTURE_INTERVAL {
-                std::thread::sleep(MIN_CAPTURE_INTERVAL - elapsed);
+            let min_interval = pacer.min_interval();
+            if elapsed < min_interval {
+                std::thread::sleep(min_interval - elapsed);
             }
         }
 
@@ -1730,6 +1768,7 @@ fn capture_worker_loop() {
                     dxgi::DxgiAcquireOutcome::Captured { capture_us, stages } => {
                         last_seen_target = target;
                         last_publish_at = Instant::now();
+                        pacer.on_frame(last_publish_at);
                         let (published, should_notify, seq) = {
                             let mut s = svc.slot.lock().unwrap_or_else(|e| e.into_inner());
                             s.record_acquire_wait(stages.dxgi_acquire_wait_us);
@@ -1912,6 +1951,26 @@ mod tests {
         buf[0..4].copy_from_slice(&w.to_le_bytes());
         buf[4..8].copy_from_slice(&h.to_le_bytes());
         buf
+    }
+
+    #[test]
+    fn capture_pace_drops_only_under_sustained_motion() {
+        let t0 = Instant::now();
+        let mut pacer = MotionPacer::default();
+        assert_eq!(pacer.min_interval(), MIN_CAPTURE_INTERVAL);
+        // A one second drag keeps the full rate.
+        for ms in (0..1000).step_by(8) {
+            pacer.on_frame(t0 + Duration::from_millis(ms));
+            assert_eq!(pacer.min_interval(), MIN_CAPTURE_INTERVAL);
+        }
+        // Motion that goes on and on is captured at the lower rate...
+        for ms in (1000..3000).step_by(16) {
+            pacer.on_frame(t0 + Duration::from_millis(ms));
+        }
+        assert_eq!(pacer.min_interval(), SUSTAINED_CAPTURE_INTERVAL);
+        // ...until the desktop rests: the next movement starts at the full rate again.
+        pacer.on_frame(t0 + Duration::from_millis(3400));
+        assert_eq!(pacer.min_interval(), MIN_CAPTURE_INTERVAL);
     }
 
     #[test]

@@ -11,8 +11,13 @@ import type {
   MediaSessionInfo,
   SystemTelemetry,
 } from '../../types/liquidGlass';
+import { useHeld } from '../../hooks/useHeld';
 import { useSyncedLyrics } from '../../media/lyrics/useSyncedLyrics';
 import { acceptNewestIslandState } from '../../media/playbackTimelineStore';
+import { paletteFromPixels, type ArtworkPalette } from './artworkPalette';
+import { AmbientWash } from './AmbientWash';
+import { FluidBackdrop } from './FluidBackdrop';
+import { useSharpMedia } from '../../media/sharpArtwork';
 import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { MUSIC_VIEW_STORAGE_KEY } from '../../media/musicViewStorage';
 import { MEDIA_PROVIDER_LABEL, detectMediaProvider } from '../dynamic-island/activity/islandActivityCoordinator';
@@ -20,10 +25,11 @@ import { FullscreenLighting, LIGHTING_LEVELS, type LightingLevel } from './Fulls
 import {
   FULLSCREEN_VISUALIZER_MODES,
   FULLSCREEN_VIZ_KEY,
+  backdropDim,
   readFullscreenVizMode,
   type FullscreenVisualizerMode,
 } from './fullscreenVisualizerPresets';
-import { SHOWCASE, lightingStage, showcaseGridTemplate, showcaseLayout } from './fullscreenLayout';
+import { HOLE_COVER_SCALE, SHOWCASE, lightingStage, showcaseGridTemplate, showcaseLayout } from './fullscreenLayout';
 import {
   FULL_BLEED_VIEWS,
   FULLSCREEN_VIEWS,
@@ -48,6 +54,7 @@ import {
   FULLSCREEN_BACKDROP_BLUR_KEY,
   FULLSCREEN_BACKDROP_KEY,
   backdropLook,
+  backdropShade,
   clampBackdropBlur,
   parseBackdrop,
   parseBackdropBlur,
@@ -65,8 +72,11 @@ export function MediaFullscreenRoot() {
 }
 
 const FALLBACK_ACCENT: Rgb = [244, 114, 182];
+const NO_ARTWORK_COLORS = { accent: FALLBACK_ACCENT, palette: null };
 const LIGHTING_LEVEL_KEY = 'wintheme.fullscreenPlayer.lighting.v1';
 const IDLE_HIDE_MS = 3200;
+/** How long the last song (or its cover) stays while the next one is still arriving. */
+const SONG_GAP_MS = 2500;
 const EMPTY_MEDIA: MediaSessionInfo = {
   has_session: false,
   is_playing: false,
@@ -77,12 +87,13 @@ const EMPTY_MEDIA: MediaSessionInfo = {
   duration_seconds: 0,
 };
 
-/** Average colour of the artwork, lifted so it reads as an accent on a dark backdrop. */
-function useArtworkAccent(src: string | undefined): Rgb {
-  const [accent, setAccent] = useState<Rgb>(FALLBACK_ACCENT);
+/** Average colour of the artwork, lifted so it reads as an accent on a dark backdrop, and the
+ *  four colours the cover is made of (null without a cover). */
+function useArtworkColors(src: string | undefined): { accent: Rgb; palette: ArtworkPalette | null } {
+  const [colors, setColors] = useState<{ accent: Rgb; palette: ArtworkPalette | null }>(NO_ARTWORK_COLORS);
   useEffect(() => {
     if (!src) {
-      setAccent(FALLBACK_ACCENT);
+      setColors(NO_ARTWORK_COLORS);
       return;
     }
     let cancelled = false;
@@ -110,14 +121,17 @@ function useArtworkAccent(src: string | undefined): Rgb {
         w += weight;
       }
       const lift = (v: number) => Math.round(Math.min(255, 70 + (v / w) * 0.85));
-      setAccent([lift(r), lift(g), lift(b)]);
+      c.width = c.height = 40;
+      ctx.drawImage(img, 0, 0, 40, 40);
+      const palette = paletteFromPixels(ctx.getImageData(0, 0, 40, 40).data);
+      setColors({ accent: [lift(r), lift(g), lift(b)], palette });
     };
     img.src = src;
     return () => {
       cancelled = true;
     };
   }, [src]);
-  return accent;
+  return colors;
 }
 
 /** Opens in the view the island is showing right now (its last music view, else the default). */
@@ -181,6 +195,7 @@ function MediaFullscreen() {
   const [backdrop, setBackdrop] = useState<FullscreenBackdrop>(() =>
     parseBackdrop(window.localStorage.getItem(FULLSCREEN_BACKDROP_KEY))
   );
+  const [fluidFailed, setFluidFailed] = useState(false);
   const [backdropBlur, setBackdropBlur] = useState<number>(() =>
     parseBackdropBlur(window.localStorage.getItem(FULLSCREEN_BACKDROP_BLUR_KEY))
   );
@@ -192,12 +207,16 @@ function MediaFullscreen() {
   const idleTimer = useRef<number | null>(null);
   const volumeTimer = useRef<number | null>(null);
 
-  const rawMedia: MediaSessionInfo | null = island?.media ?? null;
+  const heldMedia = useHeld(island?.media.has_session ? island.media : null, SONG_GAP_MS);
+  const rawMedia = useSharpMedia(heldMedia ?? island?.media ?? null, island?.config.hires_artwork_enabled !== false);
   const effectiveMediaArt = resolveEffectiveMediaArtwork(rawMedia);
   const media: MediaSessionInfo | null = rawMedia
     ? { ...rawMedia, artwork_data_url: effectiveMediaArt.primaryUrl }
     : null;
-  const accent = useArtworkAccent(media?.artwork_data_url);
+  // The scene and backdrop keep the last cover's colours until the next cover is there.
+  const heldArt = useHeld(media?.artwork_data_url, SONG_GAP_MS);
+  const backdropArt = media?.has_session ? heldArt : null;
+  const { accent, palette } = useArtworkColors(backdropArt ?? undefined);
   const activeView: FullscreenView = view ?? 'artwork_hero';
   const showsLyrics = activeView === 'lyrics_card' || lyricsOpen;
   const lyrics = useSyncedLyrics(media ?? EMPTY_MEDIA, showsLyrics && Boolean(media?.has_session));
@@ -366,6 +385,7 @@ function MediaFullscreen() {
   // only `studio_sync` places the Island's 3D stage beside the card.
   const showcase = showcaseLayout(activeView, split, hasVisibleLighting && vizMode === 'studio_sync');
   const stage = lightingStage(activeView, split, showcase);
+  const fluid = backdrop === 'fluid' && !fluidFailed;
   const look = backdropLook(backdrop, backdropBlur, activeView === 'lyrics_card');
   const chrome: FullscreenChrome = {
     glass: theme === 'liquid_glass',
@@ -389,6 +409,7 @@ function MediaFullscreen() {
     <motion.div
       data-media-fullscreen
       data-fs-view={view ?? ''}
+      data-fs-scene={hasVisibleLighting ? vizMode : undefined}
       onPointerMove={wake}
       onPointerDown={wake}
       initial={{ opacity: 0 }}
@@ -397,14 +418,49 @@ function MediaFullscreen() {
       className="fixed inset-0 overflow-hidden bg-[#07070a] text-white select-none"
       style={{ cursor: chromeIdle ? 'none' : 'default' }}
     >
-      <style>{'@keyframes fs-spin { to { transform: rotate(360deg); } }'}</style>
+      <style>{`@keyframes fs-spin { to { transform: rotate(360deg); } }
+        [data-fs-cover] { transition: scale 900ms cubic-bezier(0.22, 1, 0.36, 1); }
+        [data-fs-scene='hole'] [data-fs-cover] { scale: ${HOLE_COVER_SCALE}; }`}</style>
 
       {/* Backdrop: the artwork, blown up and blurred, under a vignette. */}
       <AnimatePresence>
-        {media?.artwork_data_url && (
+        {backdropArt && fluid && (
+          <motion.div
+            key="fluid"
+            data-fs-backdrop="fluid"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1.2 }}
+            className="pointer-events-none absolute inset-0"
+          >
+            <FluidBackdrop
+              src={backdropArt}
+              isPlaying={Boolean(media?.is_playing)}
+              suspended={suspended}
+              reducedMotion={reducedMotion}
+              onUnavailable={() => setFluidFailed(true)}
+            />
+          </motion.div>
+        )}
+        {backdropArt && !fluid && backdrop !== 'artwork' && (
+          <motion.div
+            key={`wash-${backdropArt.slice(-48)}`}
+            data-fs-backdrop={backdrop}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: look.opacity }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1.2 }}
+            className="pointer-events-none absolute inset-0"
+            style={{ transform: `scale(${look.scale})` }}
+          >
+            <AmbientWash src={backdropArt} />
+          </motion.div>
+        )}
+        {backdropArt && backdrop === 'artwork' && (
           <motion.img
-            key={media.artwork_data_url.slice(-48)}
-            src={media.artwork_data_url}
+            key={backdropArt.slice(-48)}
+            src={backdropArt}
             alt=""
             aria-hidden
             initial={{ opacity: 0 }}
@@ -413,8 +469,8 @@ function MediaFullscreen() {
             exit={{ opacity: 0 }}
             transition={{ duration: 1.2 }}
             className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-            // Ambient: the original colour wash. Artwork: the cover itself, blurred as set in the
-            // settings sheet. The scale only hides the soft rim a blur leaves at the edges.
+            // The cover itself, blurred as set in the settings sheet. The scale only hides the
+            // soft rim a blur leaves at the edges.
             style={{ filter: look.filter, transform: `scale(${look.scale})` }}
           />
         )}
@@ -423,17 +479,28 @@ function MediaFullscreen() {
         aria-hidden
         className="pointer-events-none absolute inset-0"
         style={{
-          background: backdrop === 'artwork'
-            ? `radial-gradient(130% 100% at 50% 45%, rgba(5,5,10,0.12) 0%, rgba(5,5,10,0.42) 60%, rgba(5,5,10,0.78) 100%), radial-gradient(60% 50% at 75% 70%, ${rgba(accent, 0.12)}, transparent 70%)`
-            : `radial-gradient(120% 90% at 30% 40%, transparent 0%, rgba(5,5,8,0.55) 55%, rgba(5,5,8,0.92) 100%), radial-gradient(60% 50% at 75% 70%, ${rgba(accent, 0.14)}, transparent 70%)`,
+          background: fluid
+            ? backdropShade('fluid')
+            : `${backdropShade(backdrop === 'fluid' ? 'ambient' : backdrop)}, radial-gradient(60% 50% at 75% 70%, ${rgba(accent, 0.13)}, transparent 70%)`,
         }}
+      />
+
+      {/* The 3D scenes are light on dark: lower the backdrop a little so their colours stay pure. */}
+      <motion.div
+        aria-hidden
+        initial={false}
+        animate={{ opacity: hasVisibleLighting && (media?.is_playing || vizMode === 'hole') ? backdropDim(vizMode, fluid) : 0 }}
+        transition={{ duration: 0.9 }}
+        className="pointer-events-none absolute inset-0 bg-[#050509]"
       />
 
       {lighting && controls && !suspended && (
         <FullscreenLighting
           lighting={lighting}
           accent={accent}
-          hasArtwork={Boolean(media?.artwork_data_url)}
+          palette={palette}
+          split={split}
+          hasArtwork={Boolean(backdropArt)}
           view={activeView}
           stage={stage}
           level={lightingLevel}

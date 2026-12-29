@@ -73,51 +73,81 @@ fn process_name_for_pid(pid: u32) -> String {
     }
 }
 
-/// Resolves the exact Windows PID and process image name listening on TCP `port` (IPv4).
+/// Resolves the exact Windows PID and process image name listening on TCP `port` (IPv4, with IPv6 fallback).
 #[cfg(target_os = "windows")]
 pub fn find_tcp_listener_owner(port: u16) -> Option<CdpPortOwner> {
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
-        TCP_TABLE_OWNER_PID_LISTENER,
+        GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
+        MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
     };
 
     const AF_INET: u32 = 2;
-    let mut size: u32 = 0;
+    const AF_INET6: u32 = 23;
+    let build_owner = |pid: u32| -> CdpPortOwner {
+        let process_name = process_name_for_pid(pid);
+        let lower = process_name.to_ascii_lowercase();
+        CdpPortOwner {
+            port,
+            pid,
+            process_name,
+            is_webview2: lower == "msedgewebview2.exe",
+            is_chrome: lower == "chrome.exe",
+            belongs_to_wintheme_tree: false,
+        }
+    };
+
     unsafe {
+        // 1. IPv4 TCP listener table
+        let mut size: u32 = 0;
         let _ = GetExtendedTcpTable(None, &mut size, false, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
-        if size == 0 {
-            return None;
+        if size > 0 {
+            let mut buf = vec![0u8; size as usize + 64];
+            let ret = GetExtendedTcpTable(
+                Some(buf.as_mut_ptr() as *mut _),
+                &mut size,
+                false,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+            if ret == 0 {
+                let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
+                let count = table.dwNumEntries as usize;
+                let rows_ptr = table.table.as_ptr();
+                for i in 0..count {
+                    let row: &MIB_TCPROW_OWNER_PID = &*rows_ptr.add(i);
+                    let local_port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
+                    if local_port == port {
+                        return Some(build_owner(row.dwOwningPid));
+                    }
+                }
+            }
         }
-        let mut buf = vec![0u8; size as usize + 64];
-        let ret = GetExtendedTcpTable(
-            Some(buf.as_mut_ptr() as *mut _),
-            &mut size,
-            false,
-            AF_INET,
-            TCP_TABLE_OWNER_PID_LISTENER,
-            0,
-        );
-        if ret != 0 {
-            return None;
-        }
-        let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
-        let count = table.dwNumEntries as usize;
-        let rows_ptr = table.table.as_ptr();
-        for i in 0..count {
-            let row: &MIB_TCPROW_OWNER_PID = &*rows_ptr.add(i);
-            let local_port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
-            if local_port == port {
-                let pid = row.dwOwningPid;
-                let process_name = process_name_for_pid(pid);
-                let lower = process_name.to_ascii_lowercase();
-                return Some(CdpPortOwner {
-                    port,
-                    pid,
-                    process_name,
-                    is_webview2: lower == "msedgewebview2.exe",
-                    is_chrome: lower == "chrome.exe",
-                    belongs_to_wintheme_tree: false,
-                });
+
+        // 2. IPv6 TCP listener table fallback (`[::1]:port`)
+        let mut size6: u32 = 0;
+        let _ = GetExtendedTcpTable(None, &mut size6, false, AF_INET6, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if size6 > 0 {
+            let mut buf6 = vec![0u8; size6 as usize + 64];
+            let ret6 = GetExtendedTcpTable(
+                Some(buf6.as_mut_ptr() as *mut _),
+                &mut size6,
+                false,
+                AF_INET6,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+            if ret6 == 0 {
+                let table6 = &*(buf6.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
+                let count6 = table6.dwNumEntries as usize;
+                let rows_ptr6 = table6.table.as_ptr();
+                for i in 0..count6 {
+                    let row: &MIB_TCP6ROW_OWNER_PID = &*rows_ptr6.add(i);
+                    let local_port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
+                    if local_port == port {
+                        return Some(build_owner(row.dwOwningPid));
+                    }
+                }
             }
         }
     }
@@ -421,9 +451,13 @@ pub fn run_webview2_cdp_suite(
             let _ = sock.call("Log.enable", serde_json::json!({}), &mut events);
             let _ = sock.call("Network.enable", serde_json::json!({}), &mut events);
             let _ = sock.call("Performance.enable", serde_json::json!({}), &mut events);
-            let probe_js = r#"(() => {
+            let probe_js = r#"(async () => {
                 const c = document.createElement('canvas');
-                const gl2 = !!c.getContext('webgl2');
+                const gl = c.getContext('webgl2');
+                const dbg = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+                const webglRenderer = gl
+                    ? (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
+                    : null;
                 const island = document.querySelector(
                     '[data-island-anchor], [data-island-glass-lens], [data-island-content-host], [data-island-hit]'
                 );
@@ -441,27 +475,73 @@ pub fn run_webview2_cdp_suite(
                     .getEntriesByType('resource')
                     .filter((e) => typeof e.responseStatus === 'number' && e.responseStatus >= 400)
                     .map((e) => ({ name: e.name, status: e.responseStatus }));
+                const rafDeltas = await new Promise((resolve) => {
+                    const out = [];
+                    let prev = performance.now();
+                    const step = (now) => {
+                        out.push(now - prev);
+                        prev = now;
+                        if (out.length >= 16) resolve(out.slice(1));
+                        else requestAnimationFrame(step);
+                    };
+                    requestAnimationFrame(step);
+                    setTimeout(() => resolve(out.slice(1)), 450);
+                });
+                const sorted = rafDeltas.slice().sort((a, b) => a - b);
+                const rafP50Ms = sorted.length ? Number(sorted[Math.floor(sorted.length / 2)].toFixed(2)) : null;
+                const rafMaxMs = sorted.length ? Number(sorted[sorted.length - 1].toFixed(2)) : null;
                 return {
                     href: location.href,
                     readyState: document.readyState,
                     isTauriRuntime: Boolean(window.__TAURI_INTERNALS__),
-                    webgl2Available: gl2,
+                    webgl2Available: !!gl,
+                    webglRenderer,
                     dpr: window.devicePixelRatio,
                     islandDomPresent: !!island,
                     islandRect: rect ? { x: rect.x, y: rect.y, w: rect.width, h: rect.height } : null,
                     rootRect: rootRect ? { w: rootRect.width, h: rootRect.height } : null,
                     horizontalOverflowPx: Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth)),
+                    rafSampleCount: sorted.length,
+                    rafP50Ms,
+                    rafMaxMs,
                     glassDiagnostics: glassDiag,
                     failedResources,
                     memory: mem
                 };
             })()"#;
+            let perf_before = sock.call("Performance.getMetrics", serde_json::json!({}), &mut events)?;
             let eval = sock.call(
                 "Runtime.evaluate",
-                serde_json::json!({ "expression": probe_js, "returnByValue": true }),
+                serde_json::json!({ "expression": probe_js, "awaitPromise": true, "returnByValue": true }),
                 &mut events,
             )?;
-            let perf = sock.call("Performance.getMetrics", serde_json::json!({}), &mut events)?;
+            let perf_after = sock.call("Performance.getMetrics", serde_json::json!({}), &mut events)?;
+
+            let metric_map = |resp: &serde_json::Value| -> std::collections::BTreeMap<String, f64> {
+                resp.pointer("/result/metrics")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| {
+                                Some((
+                                    m.get("name")?.as_str()?.to_string(),
+                                    m.get("value")?.as_f64()?,
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let mb = metric_map(&perf_before);
+            let ma = metric_map(&perf_after);
+            let delta = |k: &str| -> Option<f64> { Some(ma.get(k)? - mb.get(k)?) };
+            let perf_delta = serde_json::json!({
+                "layoutCountDelta": delta("LayoutCount"),
+                "recalcStyleCountDelta": delta("RecalcStyleCount"),
+                "scriptDurationDeltaSec": delta("ScriptDuration"),
+                "taskDurationDeltaSec": delta("TaskDuration"),
+                "jsHeapUsedBytesAfter": ma.get("JSHeapUsedSize").copied(),
+            });
 
             let mut console_errors = 0usize;
             let mut runtime_exceptions = 0usize;
@@ -491,7 +571,8 @@ pub fn run_webview2_cdp_suite(
 
             Ok(serde_json::json!({
                 "runtimeProbe": eval.pointer("/result/result/value").cloned().unwrap_or(serde_json::Value::Null),
-                "performanceMetrics": perf.pointer("/result/metrics").cloned().unwrap_or(serde_json::Value::Null),
+                "performanceMetrics": perf_after.pointer("/result/metrics").cloned().unwrap_or(serde_json::Value::Null),
+                "performanceMetricsDelta": perf_delta,
                 "consoleOrLogEvents": events.len(),
                 "consoleErrors": console_errors,
                 "runtimeExceptions": runtime_exceptions,

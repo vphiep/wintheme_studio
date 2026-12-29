@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import type { MediaSessionInfo } from '../../types/liquidGlass';
 import type { SyncedLyricsState } from '../../media/lyrics/useSyncedLyrics';
+import { FramePacer, spinTiming } from '../../animations/framePacing';
 import { getLatestSpectrum, subscribeSpectrum } from '../../media/spectrumBus';
 import { I18nEngine, useI18n } from '../../localization';
 import { useLikedTrack } from '../../media/useLikedTrack';
@@ -336,11 +337,14 @@ export function LyricsColumn({
   );
 }
 
+/** Rough size of the spinning covers: large enough for the finest steps (60 per second). */
+const SPIN_DISC_PX = 480;
+
 /** Spinning slowly while playing; frozen in place (not reset) while paused. */
 function spin(seconds: number, playing: boolean, reducedMotion: boolean): CSSProperties {
   if (reducedMotion) return {};
   return {
-    animation: `fs-spin ${seconds}s linear infinite`,
+    animation: `fs-spin ${seconds}s ${spinTiming(SPIN_DISC_PX, seconds)} infinite`,
     animationPlayState: playing ? 'running' : 'paused',
   };
 }
@@ -370,6 +374,8 @@ function ArtworkHeroView({ c, split, reducedMotion, chrome }: ViewProps) {
   const panel = useGlassSkin('panel', chrome.glass);
   const art = (
     <motion.div
+      // The `hole` scene draws the cover smaller, to fit inside the black hole's shadow.
+      data-fs-cover={panel ? undefined : ''}
       initial={reducedMotion ? false : { scale: 0.86, y: 24, opacity: 0 }}
       animate={{ scale: c.media.is_playing ? 1 : 0.95, y: 0, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 240, damping: 28 }}
@@ -509,7 +515,7 @@ function RadialStudioView({ c, split, reducedMotion, chrome }: ViewProps) {
     let frame = getLatestSpectrum();
     const unsubscribe = subscribeSpectrum((f) => (frame = f));
     const smooth = new Float32Array(120);
-    let raf = 0;
+    const pacer = new FramePacer();
     const draw = (now: number) => {
       const dpr = window.devicePixelRatio || 1;
       const size = canvas.clientWidth;
@@ -544,11 +550,11 @@ function RadialStudioView({ c, split, reducedMotion, chrome }: ViewProps) {
         ctx.lineTo(cx + cos * (r0 + len), cx + sin * (r0 + len));
         ctx.stroke();
       }
-      raf = requestAnimationFrame(draw);
+      pacer.requestTick(draw, now, 1000 / 60);
     };
-    raf = requestAnimationFrame(draw);
+    pacer.request(draw);
     return () => {
-      cancelAnimationFrame(raf);
+      pacer.cancel();
       unsubscribe();
     };
   }, []);

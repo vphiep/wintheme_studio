@@ -34,6 +34,7 @@ struct CliArgs {
     baseline: Option<PathBuf>,
     cdp_port: u16,
     wpr_seconds: Option<u64>,
+    presentmon_seconds: Option<u64>,
     show_help: bool,
 }
 
@@ -43,13 +44,14 @@ fn print_usage() {
          USAGE:\n\
            native-test-harness [OPTIONS]\n\n\
          OPTIONS:\n\
-           --all                  Run all native test suites (default if no --suite is passed)\n\
-           --suite <NAME>         Run specific suite (repeatable): hwnd, dwm, dxgi, gdi, hittest, geometry, backdrop, webview2, perf\n\
-           --cdp-port <PORT>      WebView2 CDP debugging port to probe (default: 9222)\n\
-           --out-dir <DIR>        Output directory for report.json, report.md, diagnostics.log, artifacts/\n\
-           --baseline <PATH>      Compare current run against a prior report.json for regression diffing\n\
-           --wpr-seconds <SECS>   Record an optional WPR ETW GPU+CPU trace for N seconds (requires elevation)\n\
-           -h, --help             Print this help message"
+           --all                       Run all native test suites (default if no --suite is passed)\n\
+           --suite <NAME>              Run specific suite (repeatable): hwnd, dwm, dxgi, gdi, hittest, geometry, backdrop, webview2, perf\n\
+           --cdp-port <PORT>           WebView2 CDP debugging port to probe (default: 9222)\n\
+           --out-dir <DIR>             Output directory for report.json, report.md, diagnostics.log, artifacts/\n\
+           --baseline <PATH>           Compare current run against a prior report.json for regression diffing\n\
+           --wpr-seconds <SECS>        Record an optional WPR ETW GPU+CPU trace for N seconds (requires elevation)\n\
+           --presentmon-seconds <SECS> Record an optional PresentMon CSV frame-pacing trace for N seconds\n\
+           -h, --help                  Print this help message"
     );
 }
 
@@ -60,6 +62,7 @@ fn parse_args() -> Result<CliArgs, String> {
     let mut baseline: Option<PathBuf> = None;
     let mut cdp_port: u16 = 9222;
     let mut wpr_seconds: Option<u64> = None;
+    let mut presentmon_seconds: Option<u64> = None;
     let mut run_all = false;
     let mut show_help = false;
 
@@ -109,6 +112,15 @@ fn parse_args() -> Result<CliArgs, String> {
                         .map_err(|_| format!("Invalid --wpr-seconds value '{s}'"))?,
                 );
             }
+            "--presentmon-seconds" => {
+                let s = args
+                    .next()
+                    .ok_or_else(|| "--presentmon-seconds requires an integer".to_string())?;
+                presentmon_seconds = Some(
+                    s.parse::<u64>()
+                        .map_err(|_| format!("Invalid --presentmon-seconds value '{s}'"))?,
+                );
+            }
             other => return Err(format!("Unknown argument: {other}")),
         }
     }
@@ -132,6 +144,7 @@ fn parse_args() -> Result<CliArgs, String> {
         baseline,
         cdp_port,
         wpr_seconds,
+        presentmon_seconds,
         show_help,
     })
 }
@@ -218,6 +231,7 @@ fn main() -> ExitCode {
             &env,
             &artifact_dir,
             cli.wpr_seconds,
+            cli.presentmon_seconds,
             &mut logs,
         ));
     }

@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ISLAND_THEME_IDS,
   ISLAND_THEMES,
   formatNotificationCount,
   getIslandTheme,
+  getProfileMaterialCapabilities,
   normalizeIslandThemeId,
   resolveAccessoryThemeOverrides,
   resolveIslandControlTokens,
 } from './islandThemes.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC_ROOT = join(HERE, '..', '..');
 import {
   materialConfigFromSettings,
   resolveLiquidGlassOptics,
@@ -47,9 +54,11 @@ test('normalizes legacy or missing theme ids to liquid-glass', () => {
   assert.equal(normalizeIslandThemeId('opaline-milk'), 'opaline-milk');
 });
 
-test('all 7 listed theme ids have full definitions and preview backdrops', () => {
-  assert.equal(ISLAND_THEME_IDS.length, 7);
+test('all 9 listed theme ids have full definitions and preview backdrops', () => {
+  assert.equal(ISLAND_THEME_IDS.length, 9);
   assert.ok(ISLAND_THEME_IDS.includes('opaline-milk'));
+  assert.ok(ISLAND_THEME_IDS.includes('cosmic-fluid'));
+  assert.ok(ISLAND_THEME_IDS.includes('starry-night-3d'));
   for (const id of ISLAND_THEME_IDS) {
     const def = getIslandTheme(id);
     assert.equal(def.id, id);
@@ -93,15 +102,22 @@ test('obsidian-matte produces pure solid #000000 notch optics with zero lensing 
   assert.equal(accessory.style?.backdropFilter, 'none');
 });
 
-test('opaline-milk registers as Liquid Glass light optical profile with milky diffusion and deep ink across all wallpapers', () => {
+test('opaline-milk registers as translucent Liquid Glass light optical profile with milky diffusion and deep ink across all wallpapers', () => {
   const theme = getIslandTheme('opaline-milk');
   assert.equal(theme.surfaceStyle, 'glass');
   assert.equal(theme.polarity, 'light');
   assert.equal(theme.usesLiveLens, true);
   assert.ok(theme.opticalProfile, 'opaline-milk must define opticalProfile');
-  assert.deepEqual(theme.opticalProfile.baseRgb, [245, 245, 242]);
-  assert.ok(theme.opticalProfile.cssOpacity >= 0.78 && theme.opticalProfile.cssOpacity <= 0.9);
-  assert.ok(theme.opticalProfile.cssBlurPx >= 30 && theme.opticalProfile.cssBlurPx <= 45);
+  assert.deepEqual(theme.opticalProfile.baseRgb, [246, 244, 239]);
+  assert.ok(
+    theme.opticalProfile.cssOpacity >= 0.44 && theme.opticalProfile.cssOpacity <= 0.58,
+    `opaline cssOpacity=${theme.opticalProfile.cssOpacity} must stay genuinely translucent (not opaque white frost)`
+  );
+  assert.ok(theme.opticalProfile.cssBlurPx >= 14 && theme.opticalProfile.cssBlurPx <= 24);
+  assert.ok(theme.opticalProfile.refractionScale >= 0.85, 'must reveal optical refraction depth');
+  assert.ok(theme.edgeAlphaScale >= 1.3 && theme.specularAlphaScale >= 1.25);
+  assert.ok(theme.ambientTintBoost >= 0.3 && theme.ambientTintBoost <= 0.5);
+  assert.ok(theme.dispersionBoost > 0.15 && theme.dispersionBoost <= 0.35, 'subtle dispersion without rainbow');
   assert.ok(theme.opticalProfile.outerShadow.alpha > 0);
 
   const wallpapers = [
@@ -127,12 +143,15 @@ test('opaline-milk registers as Liquid Glass light optical profile with milky di
 
     const baseRgb = parseColorRgb(optics.body.baseColor);
     assert.ok(
-      baseRgb[0] >= 240 && baseRgb[1] >= 240 && baseRgb[2] >= 238,
-      `${wp.name}: expected luminous milky white near #F5F5F2, got ${optics.body.baseColor}`
+      baseRgb[0] >= 238 && baseRgb[1] >= 238 && baseRgb[2] >= 235,
+      `${wp.name}: expected luminous warm-white opaline glass near #F6F4EF, got ${optics.body.baseColor}`
     );
-    assert.ok(optics.body.alpha >= 0.78 && optics.body.alpha <= 0.92, `${wp.name}: milky opacity`);
-    assert.ok(optics.backdrop.blurPx >= 30 && optics.backdrop.blurPx <= 45, `${wp.name}: creamy blur`);
-    assert.equal(optics.refraction.enabled, true, `${wp.name}: retains subtle optical refraction`);
+    assert.ok(
+      optics.body.alpha >= 0.42 && optics.body.alpha <= 0.66,
+      `${wp.name}: translucent milky opacity (${optics.body.alpha})`
+    );
+    assert.ok(optics.backdrop.blurPx >= 12 && optics.backdrop.blurPx <= 28, `${wp.name}: moderate diffusion blur`);
+    assert.equal(optics.refraction.enabled, true, `${wp.name}: retains optical refraction`);
     assert.ok(optics.outerShadow.alpha > 0, `${wp.name}: soft layered outer shadow`);
     assert.equal(
       optics.appearanceInfo.foregroundScheme,
@@ -140,10 +159,10 @@ test('opaline-milk registers as Liquid Glass light optical profile with milky di
       `${wp.name}: must resolve deep dark ink foreground`
     );
 
-    const effectiveBg = compositeOver(`rgba(245, 245, 242, ${optics.body.alpha})`, parseColorRgb(wp.color));
+    const effectiveBg = compositeOver(`rgba(246, 244, 239, ${optics.body.alpha})`, parseColorRgb(wp.color));
     const fgRgb = compositeOver(optics.textColor, effectiveBg);
     const ratio = contrastRatio(fgRgb, effectiveBg);
-    assert.ok(ratio >= 7.0, `${wp.name}: expected AAA-grade dark ink contrast, got ${ratio.toFixed(2)}`);
+    assert.ok(ratio >= 4.5, `${wp.name}: expected WCAG AA+ dark ink contrast, got ${ratio.toFixed(2)}`);
   }
 });
 
@@ -164,27 +183,28 @@ test('opaline-milk integrates with shared WebGL2 lens params and foreground cont
     64
   );
 
-  // Milky-white veil (#F5F5F2) with zero adaptive darkening veilMax.
-  assert.ok(opalineLens.veil[0] > 0.94 && opalineLens.veil[1] > 0.94 && opalineLens.veil[2] > 0.93);
+  // Translucent milky-white veil (#F6F4EF) with zero adaptive darkening veilMax.
+  assert.ok(opalineLens.veil[0] > 0.94 && opalineLens.veil[1] > 0.93 && opalineLens.veil[2] > 0.91);
   assert.equal(opalineLens.veilMax, 0);
-  assert.ok(opalineLens.veilBase >= 0.7 && opalineLens.veilBase <= 0.85);
-  assert.ok(opalineLens.blurPx >= 12);
-  assert.ok(opalineLens.scatter >= 0.45);
-  assert.ok(opalineLens.pullPx > 0 && opalineLens.pullPx < regularLens.pullPx);
+  assert.ok(opalineLens.veilBase >= 0.38 && opalineLens.veilBase <= 0.56, `veilBase=${opalineLens.veilBase}`);
+  assert.ok(opalineLens.blurPx >= 5 && opalineLens.blurPx <= 12, `blurPx=${opalineLens.blurPx}`);
+  assert.ok(opalineLens.scatter >= 0.14 && opalineLens.scatter <= 0.38, `scatter=${opalineLens.scatter}`);
+  assert.ok(opalineLens.pullPx > 0 && opalineLens.pullPx <= regularLens.pullPx);
+  assert.ok(opalineLens.rimIntensity > regularLens.rimIntensity, 'stronger Fresnel rim on Opaline Milk');
 
-  // Foreground stays dark-content with strong contrast over both dark and bright desktop backdrops.
+  // Foreground stays dark-content with WCAG AA+ contrast over both dark and bright desktop backdrops.
   for (const bgLum of [0.05, 0.35, 0.7, 0.96]) {
     const fg = resolveLensForeground({
       family: 'regular',
       isLightSurface: true,
       veilAlpha: opalineLens.veilBase,
-      veilColor: '#F5F5F2',
+      veilColor: '#F6F4EF',
       backgroundLuminance: bgLum,
       backgroundColor: bgLum > 0.5 ? '#FFFFFF' : '#111827',
     });
     assert.equal(fg.appearanceInfo.foregroundScheme, 'dark-content', `bgLum=${bgLum}`);
     assert.ok(
-      fg.appearanceInfo.primaryContrast >= 7.0,
+      fg.appearanceInfo.primaryContrast >= 4.5,
       `bgLum=${bgLum}: primaryContrast ${fg.appearanceInfo.primaryContrast}`
     );
   }
@@ -195,6 +215,9 @@ test('resolveIslandControlTokens derives distinct, contrast-safe tokens and CSS 
     '--island-ctrl-bg',
     '--island-ctrl-bg-hover',
     '--island-ctrl-bg-active',
+    '--island-ctrl-bg-secondary',
+    '--island-ctrl-bg-secondary-hover',
+    '--island-ctrl-bg-secondary-active',
     '--island-ctrl-border',
     '--island-ctrl-highlight',
     '--island-ctrl-highlight-bg',
@@ -203,6 +226,11 @@ test('resolveIslandControlTokens derives distinct, contrast-safe tokens and CSS 
     '--island-ctrl-text',
     '--island-ctrl-icon',
     '--island-ctrl-accent',
+    '--island-ctrl-brightness-accent',
+    '--island-ctrl-slider-track',
+    '--island-ctrl-slider-thumb-bg',
+    '--island-ctrl-slider-thumb-border',
+    '--island-ctrl-danger',
     '--island-ctrl-muted',
     '--island-ctrl-badge-bg',
     '--island-ctrl-badge-border',
@@ -260,14 +288,43 @@ test('resolveIslandControlTokens derives distinct, contrast-safe tokens and CSS 
   }
 
   // Every Surface Profile must produce a visually distinct control surface identity.
-  assert.equal(seenBackgrounds.size, 7);
+  assert.equal(seenBackgrounds.size, ISLAND_THEME_IDS.length);
 
-  // Opaline Milk specifically uses a restrained dark-ink badge on its milky-white glass.
+  // Opaline Milk specifically uses translucent milky-white glass controls (44% primary, 34% secondary)
+  // with restrained deep neutral ink (no neon cyan clash) and an integrated dark-ink badge.
   const opalineCtrl = resolveIslandControlTokens('opaline-milk', { accentHex: '#38BDF8' });
+  const opalineCtrlAlpha = parseAlpha(opalineCtrl.controlBackground);
+  const opalineSecondaryAlpha = parseAlpha(opalineCtrl.controlSecondaryBackground);
+  assert.ok(opalineCtrlAlpha >= 0.38 && opalineCtrlAlpha <= 0.54, `opaline ctrl alpha=${opalineCtrlAlpha}`);
+  assert.ok(
+    opalineSecondaryAlpha < opalineCtrlAlpha,
+    `secondary controls (${opalineSecondaryAlpha}) must be lighter/more subtle than primary (${opalineCtrlAlpha})`
+  );
+  assert.equal(opalineCtrl.polarity, 'light');
+  assert.equal(opalineCtrl.controlIconAccent, opalineCtrl.controlIcon);
   const opalineBadgeRgb = parseColorRgb(opalineCtrl.controlBadgeBackground);
   const opalineBadgeTextRgb = parseColorRgb(opalineCtrl.controlBadgeText);
   assert.ok(opalineBadgeRgb[0] < 48 && opalineBadgeRgb[1] < 48 && opalineBadgeRgb[2] < 48);
   assert.ok(opalineBadgeTextRgb[0] > 235 && opalineBadgeTextRgb[1] > 235 && opalineBadgeTextRgb[2] > 235);
+
+  // Every glass profile differentiates primary vs secondary control intensity.
+  for (const id of ISLAND_THEME_IDS) {
+    const ctrl = resolveIslandControlTokens(id, { tone: 'dark', accentHex: '#38BDF8' });
+    assert.ok(
+      parseAlpha(ctrl.controlSecondaryBackground) < parseAlpha(ctrl.controlBackground),
+      `${id}: secondary control surface must be more subtle than primary`
+    );
+    const backingRgb: RgbTuple = ctrl.polarity === 'light' ? [230, 232, 236] : [14, 16, 22];
+    const effectiveControlBg = compositeOver(ctrl.controlBackground, backingRgb);
+    const brightAccentRgb = parseColorRgb(ctrl.controlBrightnessAccent);
+    assert.ok(
+      contrastRatio(brightAccentRgb, effectiveControlBg) >= 4.5,
+      `${id}: controlBrightnessAccent (${ctrl.controlBrightnessAccent}) contrast too low (${contrastRatio(
+        brightAccentRgb,
+        effectiveControlBg
+      ).toFixed(2)})`
+    );
+  }
 
   // Minimal Ink keeps accents monochrome (no color wash).
   const minimalCtrl = resolveIslandControlTokens('minimal-ink', { accentHex: '#38BDF8' });
@@ -305,5 +362,105 @@ test('switching from dark profile to opaline-milk over dark colorful wallpaper r
     dispersionBoost: theme.dispersionBoost,
   });
   assert.equal(optics.appearanceInfo.foregroundScheme, 'dark-content');
-  assert.ok(optics.appearanceInfo.primaryContrast >= 7.0);
+  assert.ok(optics.appearanceInfo.primaryContrast >= 4.5);
+});
+
+test('getProfileMaterialCapabilities filters meaningful parameters per Surface Profile', () => {
+  for (const id of ISLAND_THEME_IDS) {
+    const caps = getProfileMaterialCapabilities(id);
+    assert.equal(caps.themeId, id);
+    assert.ok(caps.simpleKeys.length >= 3);
+  }
+
+  // Solid Matte profiles must not expose meaningless refraction, blur, or dispersion sliders.
+  for (const matteId of ['obsidian-matte', 'minimal-ink'] as const) {
+    const caps = getProfileMaterialCapabilities(matteId);
+    assert.equal(caps.supportsRefraction, false);
+    assert.equal(caps.supportsBlur, false);
+    assert.equal(caps.supportsDispersion, false);
+    const allKeys = [...caps.simpleKeys, ...caps.advancedKeys];
+    assert.ok(!allKeys.includes('refraction'));
+    assert.ok(!allKeys.includes('blur'));
+    assert.ok(!allKeys.includes('dispersion'));
+  }
+
+  // Opaline Milk exposes transmission/opacity, diffusion/blur, refraction, specular, and edge highlight in simple view.
+  const opalineCaps = getProfileMaterialCapabilities('opaline-milk');
+  assert.equal(opalineCaps.supportsRefraction, true);
+  assert.equal(opalineCaps.supportsDispersion, false);
+  assert.ok(opalineCaps.simpleKeys.includes('opacity'));
+  assert.ok(opalineCaps.simpleKeys.includes('blur'));
+  assert.ok(opalineCaps.simpleKeys.includes('refraction'));
+  assert.ok(opalineCaps.simpleKeys.includes('specular_intensity'));
+  assert.ok(opalineCaps.simpleKeys.includes('edge_lighting_intensity'));
+
+  // Aurora Prism exposes chromatic dispersion and ambient tint in simple view.
+  const auroraCaps = getProfileMaterialCapabilities('aurora-prism');
+  assert.equal(auroraCaps.supportsDispersion, true);
+  assert.ok(auroraCaps.simpleKeys.includes('dispersion'));
+  assert.ok(auroraCaps.simpleKeys.includes('ambient_tint'));
+});
+
+test('authoritative appearance propagation reaches overlay, volume/brightness controls, portals, and quick adjust', () => {
+  // 1. Native desktop overlay GlassEnvironmentProvider must derive polarity from active Surface Profile (not just config.material).
+  const overlaySrc = readFileSync(join(SRC_ROOT, 'components', 'island', 'DynamicIslandOverlay.tsx'), 'utf8');
+  assert.match(overlaySrc, /getIslandTheme\(islandState\.config\.theme_id\)/);
+  assert.match(overlaySrc, /profile\.polarity !== 'auto'/);
+
+  // 2. DynamicIsland provides a single IslandAppearanceContext wrapping all controls & portals.
+  const islandSrc = readFileSync(join(SRC_ROOT, 'components', 'dynamic-island', 'DynamicIsland.tsx'), 'utf8');
+  assert.match(islandSrc, /IslandAppearanceContext\.Provider/);
+  assert.match(islandSrc, /kind="brightness"/);
+  assert.match(islandSrc, /kind="volume"/);
+
+  // 3. Volume & Brightness HUD OSD and floating SideHudPills pull directly from shared control tokens (no hardcoded yellow gradient).
+  const hudSrc = readFileSync(
+    join(SRC_ROOT, 'components', 'dynamic-island', 'notch', 'IslandSystemHud.tsx'),
+    'utf8'
+  );
+  assert.match(hudSrc, /ctrl\.controlBrightnessTrackGradient/);
+  assert.match(hudSrc, /ctrl\.controlBrightnessAccent/);
+  assert.match(hudSrc, /ctrl\.controlDangerColor/);
+  assert.doesNotMatch(hudSrc, /#FDE68A/);
+
+  const sideHudSrc = readFileSync(
+    join(SRC_ROOT, 'components', 'dynamic-island', 'SideHudPill.tsx'),
+    'utf8'
+  );
+  assert.match(sideHudSrc, /useIslandAppearanceContext/);
+  assert.match(sideHudSrc, /ctrl\.controlBrightnessTrackGradient/);
+  assert.match(sideHudSrc, /ctrl\.controlSliderThumbBackground/);
+
+  // 4. Expanded QuickControlsPanel uses profile-derived slider tracks & thumbs (no invisible hardcoded bg-white thumbs).
+  const quickSrc = readFileSync(
+    join(SRC_ROOT, 'components', 'dynamic-island', 'notch', 'QuickControlsPanel.tsx'),
+    'utf8'
+  );
+  assert.match(quickSrc, /resolveIslandControlTokens/);
+  assert.match(quickSrc, /ctrl\.controlBrightnessTrackGradient/);
+  assert.match(quickSrc, /ctrl\.controlSliderThumbBackground/);
+  assert.doesNotMatch(quickSrc, /rounded-full border border-glass-border-strong bg-white/);
+
+  // 5. Portalled PinMediaButton menu inherits active Surface Profile via IslandAppearanceContext.
+  const pinSrc = readFileSync(
+    join(SRC_ROOT, 'components', 'dynamic-island', 'activity', 'PinnedMediaControls.tsx'),
+    'utf8'
+  );
+  assert.match(pinSrc, /useIslandAppearanceContext/);
+  assert.match(pinSrc, /resolveAccessoryThemeOverrides/);
+  assert.match(pinSrc, /data-island-theme=\{ctrl\.themeId\}/);
+
+  // 6. Material Quick Adjust is exposed in Appearance directly below Surface Profile and syncs with useLiquidGlass().
+  const appearanceSrc = readFileSync(join(SRC_ROOT, 'pages', 'AppearancePage.tsx'), 'utf8');
+  assert.match(appearanceSrc, /<MaterialAppearanceQuickAdjust/);
+  assert.match(appearanceSrc, /preview-hud-volume/);
+  assert.match(appearanceSrc, /preview-hud-brightness/);
+
+  const quickAdjustSrc = readFileSync(
+    join(SRC_ROOT, 'components', 'dynamic-island', 'MaterialAppearanceQuickAdjust.tsx'),
+    'utf8'
+  );
+  assert.match(quickAdjustSrc, /resolveMaterialQuickAdjustDisplay/);
+  assert.match(quickAdjustSrc, /resetGlassTheme\(\)/);
+  assert.match(quickAdjustSrc, /clarity:\s*null/);
 });

@@ -122,3 +122,25 @@ export function lightingStage(view: FullscreenView, split: boolean, layout: Show
       return { box: inset(25, 25, 10, 14), maskImage: SOFT_STAGE_MASK, mirror: false, opacityScale: 1, centredOrb: true };
   }
 }
+
+/** The big cover is drawn this much smaller in the `hole` scene: it floats in the black. */
+export const HOLE_COVER_SCALE = 0.66;
+
+/** Centre x, y and half height (or radius), in clip space: -1..1 with y up. */
+export type ScreenDisc = [number, number, number];
+
+/**
+ * Where the black hole opens: around the cover where that is the middle of the picture, around
+ * the record of the vinyl deck, rising behind the card otherwise.
+ */
+export function holePlace(
+  view: FullscreenView | null,
+  cover: ScreenDisc,
+  card: [number, number, number, number] | undefined
+): ScreenDisc {
+  if (view === 'vinyl_deck') return [cover[0], cover[1], 0.8];
+  if (view === 'glass_card') return [card?.[0] ?? 0, card?.[1] ?? 0, 0.52];
+  if (view === 'lyrics_card') return [0, 0.08, 0.4];
+  if (view === 'compact_bar') return [card?.[0] ?? 0, card ? card[1] + card[3] + 0.27 : 0.25, 0.35];
+  return [cover[0], cover[1], Math.max(0.34, Math.min(0.5, cover[2] * 1.42))];
+}

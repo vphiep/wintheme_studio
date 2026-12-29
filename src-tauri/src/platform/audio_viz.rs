@@ -13,6 +13,8 @@ const BAND_COUNT: usize = 24;
 const WAVEFORM_POINTS: usize = 32;
 /// Upper bound for `audio:spectrum` events per second.
 const MAX_EMIT_FPS: u32 = 45;
+/// The same while only the Island and Studio listen: they redraw at 30 fps, so more is wasted IPC.
+const AMBIENT_EMIT_FPS: u32 = 30;
 /// How often the capture loop checks whether Windows switched the default output device.
 const DEFAULT_DEVICE_POLL: Duration = Duration::from_millis(1000);
 /// Back-off before retrying after the endpoint disappeared or could not be opened.
@@ -120,11 +122,18 @@ pub struct AudioDetectorState {
     pub band_refs: [f32; 5],
     pub spectrum_ref: f32,
     pub prev_bass_avg: f32,
-    pub prev_bass_var: f32,
     pub prev_flux_avg: f32,
     pub beat_cooldown: u8,
     pub prev_mags: [f32; FFT_SIZE / 2],
     pub hann_table: [f32; FFT_SIZE],
+    /// Kick detector: the kick bands (dB) in the last two windows, their recent peak and usual rise.
+    pub kick_db: [[f32; KICK_BANDS]; 2],
+    pub kick_peak: [f32; KICK_BANDS],
+    pub kick_rise_avg: f32,
+    /// Slow average of every candidate tone (held chords fade out of the melody search), and the
+    /// tone picked last.
+    pub tone_avg: [f32; TONE_STEPS],
+    pub last_tone: f32,
 }
 
 impl Default for AudioDetectorState {
@@ -138,11 +147,15 @@ impl Default for AudioDetectorState {
             band_refs: [0.0; 5],
             spectrum_ref: 0.0,
             prev_bass_avg: 0.0,
-            prev_bass_var: 0.002,
             prev_flux_avg: 0.0,
             beat_cooldown: 0,
             prev_mags: [0.0; FFT_SIZE / 2],
             hann_table,
+            kick_db: [[-80.0; KICK_BANDS]; 2],
+            kick_peak: [-80.0; KICK_BANDS],
+            kick_rise_avg: 0.0,
+            tone_avg: [0.0; TONE_STEPS],
+            last_tone: 0.0,
         }
     }
 }
@@ -255,23 +268,36 @@ pub fn analyze_pcm_with_state(
     let transient = ((flux_norm - detector.prev_flux_avg * 1.15) * 2.2).clamp(0.0, 1.0);
     detector.prev_flux_avg = detector.prev_flux_avg * 0.80 + flux_norm * 0.20;
 
-    // Adaptive beat onset detector with local energy threshold + refractory cooldown
     let low_energy = sub_bass * 0.55 + bass * 0.45;
     let delta_bass = low_energy - detector.prev_bass_avg;
-    detector.prev_bass_var = detector.prev_bass_var * 0.9 + (delta_bass * delta_bass) * 0.1;
-    let std_dev = detector.prev_bass_var.sqrt().max(0.02);
-    let beat_gate = detector.prev_bass_avg * params.beat_threshold.max(1.05) + std_dev * 0.45;
+
+    // Kicks are sudden rises between 56 and 165 Hz, measured in dB before any gain: in loud,
+    // limited music the gained bands sit at their ceiling, where nothing can rise any more.
+    let mut rise = 0.0f32;
+    let mut kick_db = [0.0f32; KICK_BANDS];
+    for (i, now) in kick_db.iter_mut().enumerate() {
+        *now = to_db(band_level(spectrum_edge(i + 3), spectrum_edge(i + 4)));
+        let peak = &mut detector.kick_peak[i];
+        *peak = (*peak - 0.08).max(*now);
+        // Dips far below the peak are two low tones beating, not silence between drums.
+        let floor = *peak - 10.0;
+        rise += (now.max(floor) - detector.kick_db[0][i].max(floor)).max(0.0);
+    }
+    rise /= KICK_BANDS as f32;
+    detector.kick_db = [detector.kick_db[1], kick_db];
+    let rise_gate = (detector.kick_rise_avg * 1.6 + 2.0) * params.beat_threshold.max(1.05) / 1.35;
+    detector.kick_rise_avg += (rise - detector.kick_rise_avg) * 0.06;
 
     detector.beat_cooldown = detector.beat_cooldown.saturating_sub(1);
     let beat = if params.beat_detection_enabled
         && detector.beat_cooldown == 0
-        && low_energy > beat_gate.max(0.14)
+        && rise > rise_gate
     {
-        detector.beat_cooldown = 4; // ~90-110ms guard against false double triggers
-        ((low_energy - detector.prev_bass_avg) * 3.0 + transient * 0.35).clamp(0.0, 1.0)
+        detector.beat_cooldown = 5; // ~120-150ms guard against false double triggers
+        (0.45 + (rise - rise_gate) * 0.09).clamp(0.0, 1.0)
     } else if params.beat_detection_enabled && delta_bass > 0.08 && detector.prev_bass_avg < 0.05 {
         // First hit from silence fires crisply even before history adapts
-        detector.beat_cooldown = 4;
+        detector.beat_cooldown = 5;
         (low_energy * 1.4).clamp(0.0, 1.0)
     } else {
         0.0
@@ -280,16 +306,8 @@ pub fn analyze_pcm_with_state(
 
     // 24 quasi-logarithmic frequency bands from 25Hz to 16kHz, sharing one auto-gain reference
     // so the spectrum keeps its shape (the loudest band reaches the top).
-    let min_log = 25.0f32.ln();
-    let max_log = 16000.0f32.ln();
     let levels: Vec<f32> = (0..BAND_COUNT)
-        .map(|b| {
-            let t0 = b as f32 / BAND_COUNT as f32;
-            let t1 = (b + 1) as f32 / BAND_COUNT as f32;
-            let f0 = (min_log + (max_log - min_log) * t0).exp();
-            let f1 = (min_log + (max_log - min_log) * t1).exp();
-            band_level(f0, f1)
-        })
+        .map(|b| band_level(spectrum_edge(b), spectrum_edge(b + 1)))
         .collect();
     let loudest = levels.iter().copied().fold(0.0f32, f32::max);
     auto_gain(loudest, &mut detector.spectrum_ref, 1.0);
@@ -309,6 +327,9 @@ pub fn analyze_pcm_with_state(
         })
         .collect();
 
+    let heard: Vec<f32> = levels.iter().map(|&l| (to_db(l) / 80.0 + 1.0).clamp(0.0, 1.0)).collect();
+    let (melody, melody_clarity) = leading_tone(&mags, bin_hz, detector);
+
     let overall_energy = (amplitude * 0.4 + low_energy * 0.35 + mid * 0.15 + treble * 0.10).clamp(0.0, 1.0);
 
     AudioSpectrumFrame {
@@ -325,7 +346,66 @@ pub fn analyze_pcm_with_state(
         energy: overall_energy,
         spectrum,
         waveform,
+        levels: heard,
+        melody,
+        melody_clarity,
     }
+}
+
+/// The spectrum bands that hold a kick drum (56-165 Hz).
+const KICK_BANDS: usize = 4;
+
+/// Lower edge (Hz) of spectrum band `b`.
+fn spectrum_edge(b: usize) -> f32 {
+    25.0 * (16_000.0f32 / 25.0).powf(b as f32 / BAND_COUNT as f32)
+}
+
+fn to_db(level: f32) -> f32 {
+    20.0 * level.max(1e-5).log10()
+}
+
+/// Half semitones from E3 (165 Hz) to E6 (1319 Hz): where voices and lead instruments sing.
+const TONE_STEPS: usize = 73;
+const TONE_LOW_HZ: f32 = 164.81;
+
+/// Height (0..1 over `TONE_STEPS`) and clarity of the tone that leads the music right now: the
+/// candidate whose overtones are strongest, compared with what has been sounding for a while.
+fn leading_tone(mags: &[f32], bin_hz: f32, detector: &mut AudioDetectorState) -> (f32, f32) {
+    let average = &mut detector.tone_avg;
+    let bin = |hz: f32| -> f32 {
+        let x = hz / bin_hz;
+        let i = x as usize;
+        if i + 1 >= mags.len() {
+            return 0.0;
+        }
+        let f = x - i as f32;
+        (mags[i] * (1.0 - f) + mags[i + 1] * f).sqrt()
+    };
+    // How far a tone rises above its surroundings: the spill-over between two notes of a chord is
+    // as loud as a note, but it has no peak.
+    let at = |hz: f32| (bin(hz) - 0.5 * (bin(hz / 1.12) + bin(hz * 1.12))).max(0.0);
+    let mut best = (0usize, 0.0f32);
+    let mut sum = 0.0f32;
+    for (i, average) in average.iter_mut().enumerate() {
+        let hz = TONE_LOW_HZ * 2f32.powf(i as f32 / 24.0);
+        let tone = at(hz) + 0.8 * at(hz * 2.0) + 0.6 * at(hz * 3.0) + 0.4 * at(hz * 4.0);
+        let lead = (tone - *average * 0.6).max(0.0);
+        *average += (tone - *average) * 0.02;
+        sum += lead;
+        // Tunes move in small steps: a tone near the last one wins over its own octave.
+        let step = (i as f32 - detector.last_tone) / 10.0;
+        let lead = lead * (1.0 + 0.3 * (-step * step).exp());
+        if lead > best.1 {
+            best = (i, lead);
+        }
+    }
+    if best.1 <= 0.0 {
+        return (0.0, 0.0);
+    }
+    detector.last_tone = best.0 as f32;
+    let mean = sum / TONE_STEPS as f32;
+    let clarity = ((best.1 / mean.max(1e-6) - 4.0) / 7.0).clamp(0.0, 1.0);
+    (best.0 as f32 / (TONE_STEPS - 1) as f32, clarity)
 }
 
 /// Per-frame decay of an auto-gain reference: about 3 s to halve at 60 frames per second.
@@ -422,6 +502,10 @@ pub fn smooth_ema_with_params(
         energy: ema(prev.energy, next.energy),
         spectrum,
         waveform,
+        // As heard: the fullscreen scenes smooth these at their own frame rate.
+        levels: next.levels.clone(),
+        melody: next.melody,
+        melody_clarity: next.melody_clarity,
     }
 }
 
@@ -630,8 +714,12 @@ fn capture_wasapi_session(
                     }
                 }
 
-                let frame_sleep_ms =
-                    1000 / fps.load(Ordering::Relaxed).clamp(15, MAX_EMIT_FPS);
+                let max_fps = if crate::events::fullscreen_player_visible(app) {
+                    MAX_EMIT_FPS
+                } else {
+                    AMBIENT_EMIT_FPS
+                };
+                let frame_sleep_ms = 1000 / fps.load(Ordering::Relaxed).clamp(15, max_fps);
 
                 // When no visible window currently subscribes to `audio:spectrum` (e.g. idle
                 // Dynamic Island with no media playing), drain queued WASAPI packets cleanly
@@ -821,6 +909,73 @@ mod tests {
         assert!(max_bar > 0.6, "the loudest spectrum bar should be clearly visible");
         // 3 s of 120 BPM = 6 kicks.
         assert!((4..=8).contains(&beats), "expected ~6 beats, got {beats}");
+    }
+
+    /// Loud, limited music with the gains turned up: the displayed bass is pinned at the top, but
+    /// every kick must still be found and the raw levels must still move.
+    #[test]
+    fn loud_music_with_high_gains_still_has_beats_and_levels() {
+        let sr = 48_000u32;
+        let params = AudioAnalysisParams {
+            audio_sensitivity: 1.25,
+            bass_sensitivity: 2.4,
+            mid_sensitivity: 1.6,
+            treble_sensitivity: 2.4,
+            ..Default::default()
+        };
+        // A tune in half-second notes; none is an octave of a chord note, whose overtone it would be.
+        let tune_hz = |t: f32| [587.3f32, 698.5, 440.0, 493.9][(t * 2.0) as usize % 4];
+        let signal: Vec<f32> = (0..sr as usize * 6)
+            .map(|i| {
+                let t = i as f32 / sr as f32;
+                let beat_t = t % 0.5;
+                let kick = (2.0 * PI * (52.0 + 110.0 * (-beat_t * 35.0).exp()) * beat_t).sin()
+                    * (-beat_t * 11.0).exp()
+                    * 1.1;
+                let bass = (2.0 * PI * 55.0 * t).sin() * 0.32;
+                let lead = (2.0 * PI * tune_hz(t) * t).sin() * 0.30;
+                let chord = [261.6f32, 329.6, 392.0]
+                    .iter()
+                    .map(|f| (2.0 * PI * f * t).sin())
+                    .sum::<f32>()
+                    * 0.10;
+                ((kick + bass + chord + lead) * 1.4).tanh() * 0.95
+            })
+            .collect();
+        let mut detector = AudioDetectorState::default();
+        let mut smoothed = AudioSpectrumFrame::default();
+        let (mut beats, mut prev) = (0, 0.0f32);
+        let (mut low, mut high) = (1.0f32, 0.0f32);
+        let (mut notes, mut right) = (0, 0);
+        let hop = sr as usize / 40;
+        for end in (FFT_SIZE..signal.len()).step_by(hop) {
+            let raw = analyze_pcm_with_state(&signal[end - FFT_SIZE..end], sr, &params, &mut detector);
+            smoothed = smooth_ema_with_params(&smoothed, &raw, &params);
+            if end < sr as usize {
+                prev = smoothed.beat;
+                continue;
+            }
+            if smoothed.beat > 0.3 && prev <= 0.3 {
+                beats += 1;
+            }
+            prev = smoothed.beat;
+            low = low.min(smoothed.levels[4]);
+            high = high.max(smoothed.levels[4]);
+            // Only windows that hold a single note.
+            let start = (end - FFT_SIZE) as f32 / sr as f32;
+            if start % 0.5 < 0.5 - FFT_SIZE as f32 / sr as f32 {
+                let expected = 12.0 * (tune_hz(start) / TONE_LOW_HZ).log2();
+                notes += 1;
+                right += usize::from((smoothed.melody * 36.0 - expected).abs() < 1.0);
+            }
+        }
+        println!("beats {beats}, level {low:.2}..{high:.2}");
+        // 5 s of 120 BPM = 10 kicks.
+        assert!((9..=11).contains(&beats), "expected ~10 beats, got {beats}");
+        assert!(high - low > 0.1, "the kick band should move, got {low}..{high}");
+        assert!(high < 1.0, "raw levels must not be pinned at the top");
+        println!("tune {right}/{notes}");
+        assert!(right * 10 > notes * 6, "the tune was found in only {right} of {notes} frames");
     }
 
     #[test]

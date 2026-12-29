@@ -235,6 +235,13 @@ impl IslandService {
             .unwrap_or_default()
     }
 
+    /// The playing track, when sharp cover lookups are allowed and it is still `track_id`.
+    pub fn media_for_hires_artwork(&self, track_id: &str) -> Option<MediaSessionInfo> {
+        let guard = self.lock_state().ok()?;
+        (guard.config.hires_artwork_enabled && guard.media.has_session && guard.media.track_id == track_id)
+            .then(|| guard.media.clone())
+    }
+
     pub fn snapshot(&self) -> AppResult<DynamicIslandState> {
         let mut guard = self.lock_state()?;
         guard.telemetry = TelemetryPlatform::sample_telemetry();
@@ -338,6 +345,7 @@ impl IslandService {
                     || guard.media.site_id != gsmtc.site_id
                     || guard.media.site_icon_data_url != gsmtc.site_icon_data_url
                     || guard.media.artwork_is_browser_fallback != gsmtc.artwork_is_browser_fallback
+                    || guard.media.artwork_data_url != gsmtc.artwork_data_url
                     || guard.media.pinned_session_available != gsmtc.pinned_session_available
                     || (guard.media.playback_rate - gsmtc.playback_rate).abs() > 0.01
                     || (guard.media.duration_precise_seconds - gsmtc.duration_precise_seconds).abs() > 0.5;

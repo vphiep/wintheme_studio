@@ -41,6 +41,7 @@ import type {
 } from '../types/liquidGlass';
 
 import type {
+  AccountPlaylist,
   DetectedResource,
   ImportErrorPayload,
   ImportPreview,
@@ -49,6 +50,7 @@ import type {
   ImportedTrack,
   LibraryQuery,
   MusicImportSettings,
+  MusicProviderKind,
 } from '../types/musicLibrary';
 
 export interface ScreenshotOutcome {
@@ -111,6 +113,44 @@ let previewPrefs: AppPreferences = {
   show_tray_icon: true,
 };
 
+const PREVIEW_APPEARANCE_STORAGE_KEY = 'wintheme:preview-island-appearance:v1';
+
+function loadPreviewAppearanceOverrides(): Partial<Pick<DynamicIslandConfig, 'theme_id' | 'cosmic_animation_mode'>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PREVIEW_APPEARANCE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<Pick<DynamicIslandConfig, 'theme_id' | 'cosmic_animation_mode'>> = {};
+    if (typeof parsed.theme_id === 'string' && parsed.theme_id.length > 0) {
+      out.theme_id = parsed.theme_id as DynamicIslandConfig['theme_id'];
+    }
+    if (parsed.cosmic_animation_mode === '2.5d' || parsed.cosmic_animation_mode === '3d-fluid') {
+      out.cosmic_animation_mode = parsed.cosmic_animation_mode;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savePreviewAppearanceOverrides(config: DynamicIslandConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      PREVIEW_APPEARANCE_STORAGE_KEY,
+      JSON.stringify({
+        theme_id: config.theme_id ?? 'liquid-glass',
+        cosmic_animation_mode: config.cosmic_animation_mode ?? '2.5d',
+      })
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors in browser preview.
+  }
+}
+
+const initialPreviewAppearance = loadPreviewAppearanceOverrides();
+
 let previewWorkspace: LiquidGlassWorkspace = {
   active_material: 'regular',
   adaptive_wallpaper_tint: true,
@@ -118,7 +158,8 @@ let previewWorkspace: LiquidGlassWorkspace = {
     enabled: true,
     overlay_window_open: false,
     material: 'dark',
-    theme_id: 'liquid-glass',
+    theme_id: initialPreviewAppearance.theme_id ?? 'liquid-glass',
+    cosmic_animation_mode: initialPreviewAppearance.cosmic_animation_mode ?? '2.5d',
     quick_active_color: '#C4B5FD',
     monitor_index: 0,
     anchor: 'center',
@@ -130,6 +171,7 @@ let previewWorkspace: LiquidGlassWorkspace = {
     system_hud_enabled: true,
     system_alerts_enabled: true,
     music_edge_glow_enabled: true,
+    hires_artwork_enabled: true,
     hide_windows_osd: false,
     appearance_mode: 'adaptive',
     enable_hover_expansion: true,
@@ -376,6 +418,7 @@ export const tauriClient = {
 
   updateIslandConfig: (config: DynamicIslandConfig) =>
     call<DynamicIslandState>('update_island_config', { config }, () => {
+      savePreviewAppearanceOverrides(config);
       previewWorkspace = { ...previewWorkspace, island: config };
       previewIslandState = { ...previewIslandState, config };
       return previewIslandState;
@@ -546,6 +589,10 @@ export const tauriClient = {
   /** The overlay finished its fullscreen exit animation: the backend may now hide the window. */
   finishFullscreenHide: (generation: number) =>
     call<void>('finish_fullscreen_hide', { generation }, () => undefined),
+
+  /** Full-size cover of the playing track as image bytes; empty when there is none better. */
+  getHiresArtwork: (trackId: string) =>
+    call<ArrayBuffer>('get_hires_artwork', { trackId }, () => new ArrayBuffer(0)),
 
   selectMediaSession: (sessionId: string | null) =>
     call<DynamicIslandState>('select_media_session', { sessionId }, () => {
@@ -1145,8 +1192,9 @@ export const tauriClient = {
   musicImportPrepare: (jobId: string, input: string) =>
     call<ImportPreview>('music_import_prepare', { jobId, input }, desktopOnly),
 
-  musicImportCommit: (jobId: string) =>
-    call<ImportedPlaylist>('music_import_commit', { jobId }, desktopOnly),
+  /** `title` names a pasted song list; real playlists keep the name their service gave them. */
+  musicImportCommit: (jobId: string, title?: string) =>
+    call<ImportedPlaylist>('music_import_commit', { jobId, title: title ?? null }, desktopOnly),
 
   musicImportCancel: (jobId: string) =>
     call<boolean>('music_import_cancel', { jobId }, () => false),
@@ -1163,6 +1211,13 @@ export const tauriClient = {
       { clientId, clientSecret },
       desktopOnly
     ),
+
+  musicImportAccountPlaylists: (provider: MusicProviderKind) =>
+    call<AccountPlaylist[]>('music_import_account_playlists', { provider }, () => []),
+
+  /** Opens the provider's page for creating app credentials (fixed address per provider). */
+  musicImportOpenSetup: (provider: MusicProviderKind) =>
+    call<void>('music_import_open_setup', { provider }, () => undefined),
 
   musicImportReadShortcut: (path: string) =>
     call<string>('music_import_read_shortcut', { path }, desktopOnly),

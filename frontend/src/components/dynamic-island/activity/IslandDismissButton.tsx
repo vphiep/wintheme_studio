@@ -161,7 +161,7 @@ export function IslandDismissButton({
             height: size,
             paddingInline: hasCountdown ? 9 : 0,
           }}
-          className="lg-surface island-adaptive-control pointer-events-auto z-20 flex items-center justify-center gap-1 overflow-hidden"
+          className="lg-surface island-adaptive-control island-adaptive-control--secondary pointer-events-auto z-20 flex items-center justify-center gap-1 overflow-hidden"
         >
           {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
             <div

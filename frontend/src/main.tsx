@@ -8,6 +8,7 @@ import '@fontsource/be-vietnam-pro/600.css';
 import '@fontsource/be-vietnam-pro/700.css';
 import './index.css';
 import { startMemoryJanitor } from './services/memoryJanitor';
+import { installMotionGrid } from './animations/framePacing';
 
 const params = new URLSearchParams(window.location.search);
 const windowMode = params.get('window');
@@ -38,6 +39,7 @@ const Root =
 // Every window (Studio, island, fullscreen player, screen light): idle garbage sweeps.
 startMemoryJanitor();
 
+installMotionGrid();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Suspense fallback={null}>

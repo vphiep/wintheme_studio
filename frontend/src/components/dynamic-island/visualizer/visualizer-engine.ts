@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FramePacer } from '../../../animations/framePacing';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { AudioSpectrumFrame, LightingStudioConfig } from '../../../types/liquidGlass';
 import {
@@ -50,7 +51,7 @@ export class AudioVisualizerEngine {
   private latestFrame: AudioSpectrumFrame | undefined;
   private isPlaying = false;
   private paused = false;
-  private rafId: number | null = null;
+  private pacer = new FramePacer();
   private lastRenderTime = 0;
   private elapsedTime = 0;
   private pixelRatio = 1;
@@ -305,7 +306,7 @@ export class AudioVisualizerEngine {
     this.paused = paused;
     if (paused) {
       this.stopLoop();
-    } else if (this.rafId === null) {
+    } else if (!this.pacer.pending) {
       this.startLoop();
     }
   }
@@ -578,24 +579,22 @@ export class AudioVisualizerEngine {
   }
 
   public startLoop() {
-    if (this.disposed || this.rafId !== null || this.paused) return;
+    if (this.disposed || this.pacer.pending || this.paused) return;
     this.lastRenderTime = performance.now();
     this.metrics.rafLoopsActive = 1;
 
     const tick = (now: number) => {
       if (this.disposed || this.paused) {
-        this.rafId = null;
         this.metrics.rafLoopsActive = 0;
         return;
       }
-      this.rafId = requestAnimationFrame(tick);
-      if (document.hidden) return;
 
       const targetFps = Math.max(15, Math.min(120, this.config.fps_limit));
       const idle = !this.isPlaying && this.audioData.rms < 0.008;
       const minInterval = 1000 / (idle ? Math.min(targetFps, 24) : targetFps);
-      const dtMs = now - this.lastRenderTime;
-      if (dtMs < minInterval * 0.9) return;
+      const dtMs = Math.max(0, now - this.lastRenderTime);
+      this.pacer.requestTick(tick, now, minInterval);
+      if (document.hidden) return;
 
       const rafStart = performance.now();
       this.lastRenderTime = now;
@@ -624,7 +623,7 @@ export class AudioVisualizerEngine {
       this.metrics.lastRafDurationMs = performance.now() - rafStart;
     };
 
-    this.rafId = requestAnimationFrame(tick);
+    this.pacer.request(tick);
   }
 
   private pushAudioUniforms(dt: number) {
@@ -714,10 +713,7 @@ export class AudioVisualizerEngine {
   }
 
   public stopLoop() {
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.pacer.cancel();
     this.metrics.rafLoopsActive = 0;
   }
 

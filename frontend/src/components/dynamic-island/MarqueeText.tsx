@@ -7,12 +7,13 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { alignSteppedMotion, glideTiming } from '../../animations/framePacing';
 import { useMotionEngine } from '../../animations/motion-provider';
 
 const GAP_PX = 40;
 const HOLD_MS = 2200;
 /** Comfortable reading speed; long titles take proportionally longer. */
-const DEFAULT_SPEED_PX_S = 28;
+const DEFAULT_SPEED_PX_S = 30;
 const FADE_PX = 14;
 
 interface MarqueeTextProps {
@@ -29,7 +30,8 @@ interface MarqueeTextProps {
  * Single-line text that stays still when it fits and, when it overflows, rests for a moment
  * then glides left until the whole text has passed, looping seamlessly (a second copy follows
  * the first with a gap). The motion is a compositor-only transform (Web Animations API), so it
- * costs no React renders. Falls back to an ellipsis when reduced motion is on.
+ * costs no React renders, and it advances one pixel at a time: at this speed that is ~30 redraws
+ * a second instead of one per display refresh. Falls back to an ellipsis when reduced motion is on.
  */
 export function MarqueeText({
   children,
@@ -76,16 +78,17 @@ export function MarqueeText({
   useEffect(() => {
     const track = trackRef.current;
     if (!scrolling || !track || typeof track.animate !== 'function') return;
-    const travelMs = (distance / Math.max(8, speed)) * 1000;
-    const total = HOLD_MS + travelMs;
+    const glide = glideTiming(distance, speed);
+    const total = HOLD_MS + glide.durationMs;
     const animation = track.animate(
       [
         { transform: 'translate3d(0,0,0)', offset: 0 },
-        { transform: 'translate3d(0,0,0)', offset: HOLD_MS / total, easing: 'cubic-bezier(0.4, 0, 0.6, 1)' },
+        { transform: 'translate3d(0,0,0)', offset: HOLD_MS / total, easing: glide.easing },
         { transform: `translate3d(${-distance}px,0,0)`, offset: 1 },
       ],
       { duration: total, iterations: Infinity }
     );
+    alignSteppedMotion(track);
     return () => animation.cancel();
     // Restart from the resting position whenever the text itself changes.
   }, [scrolling, distance, speed, textKey]);

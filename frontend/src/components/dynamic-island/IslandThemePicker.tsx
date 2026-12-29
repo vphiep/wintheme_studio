@@ -1,4 +1,6 @@
 import { Check } from 'lucide-react';
+import cosmicFluidArtworkUrl from '../../assets/cosmic-fluid-artwork.jpg';
+import starryNightArtworkUrl from '../../assets/starry-night-artwork.jpg';
 import { useI18n } from '../../localization';
 import type { IslandAppearanceMode, IslandThemeId } from '../../types/liquidGlass';
 import { ISLAND_THEMES, ISLAND_THEME_IDS, normalizeIslandThemeId } from './islandThemes';
@@ -56,11 +58,11 @@ export function IslandThemePicker({
             : themeId === 'opaline-milk'
             ? {
                 background:
-                  'linear-gradient(160deg, rgba(255, 255, 252, 0.92) 0%, rgba(245, 245, 242, 0.84) 55%, rgba(235, 235, 230, 0.86) 100%)',
-                backdropFilter: 'blur(24px) saturate(120%) brightness(1.05)',
-                border: '1px solid rgba(255, 255, 255, 0.92)',
+                  'linear-gradient(155deg, rgba(255, 254, 250, 0.56) 0%, rgba(246, 244, 239, 0.42) 52%, rgba(232, 230, 224, 0.50) 100%)',
+                backdropFilter: 'blur(16px) saturate(142%) brightness(1.06)',
+                border: '1px solid rgba(255, 255, 255, 0.78)',
                 boxShadow:
-                  '0 8px 20px rgba(15, 23, 42, 0.16), 0 2px 5px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
+                  '0 10px 26px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08), inset 0 1px 0.5px rgba(255, 255, 255, 0.94), inset 0 -1px 0.5px rgba(255, 255, 255, 0.44)',
               }
             : theme.polarity === 'light'
             ? {
@@ -68,6 +70,24 @@ export function IslandThemePicker({
                 backdropFilter: 'blur(16px) saturate(165%)',
                 border: '1px solid rgba(255,255,255,0.72)',
                 boxShadow: '0 8px 20px rgba(15, 23, 42, 0.16)',
+              }
+            : themeId === 'cosmic-fluid'
+            ? {
+                backgroundImage: `linear-gradient(180deg, rgba(11, 18, 34, 0.14) 0%, rgba(11, 18, 34, 0.34) 100%), url(${cosmicFluidArtworkUrl})`,
+                backgroundSize: 'cover',
+                backgroundPosition: '50% 49%',
+                border: '1px solid rgba(253, 198, 128, 0.56)',
+                boxShadow:
+                  '0 10px 26px rgba(7, 11, 24, 0.54), inset 0 1px 0 rgba(255, 244, 214, 0.52), inset 0 -1px 0 rgba(56, 189, 248, 0.32)',
+              }
+            : themeId === 'starry-night-3d'
+            ? {
+                backgroundImage: `linear-gradient(180deg, rgba(10, 20, 46, 0.12) 0%, rgba(10, 20, 46, 0.32) 100%), url(${starryNightArtworkUrl})`,
+                backgroundSize: 'cover',
+                backgroundPosition: '50% 30%',
+                border: '1px solid rgba(246, 217, 128, 0.58)',
+                boxShadow:
+                  '0 10px 26px rgba(7, 14, 34, 0.56), inset 0 1px 0 rgba(254, 249, 195, 0.48), inset 0 -1px 0 rgba(125, 182, 244, 0.34)',
               }
             : themeId === 'aurora-prism'
             ? {

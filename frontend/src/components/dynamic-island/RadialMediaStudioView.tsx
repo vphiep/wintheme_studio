@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { spinTiming } from '../../animations/framePacing';
 import {
   ChevronDown,
   ChevronUp,
@@ -299,7 +300,7 @@ export function RadialMediaStudioView({
                         className={`h-6 w-6 text-white/90 ${
                           state.media.is_playing ? 'animate-spin' : ''
                         }`}
-                        style={{ animationDuration: '7s' }}
+                        style={{ animationDuration: '7s', animationTimingFunction: spinTiming(24, 7) }}
                       />
                     </div>
                   );

@@ -112,6 +112,8 @@
   "notch": {
     "musicGlow": "Music edge glow",
     "musicGlowDesc": "The island edge glows in the artwork colour and pulses with the beat while music plays.",
+    "hiresArtwork": "Sharp cover art",
+    "hiresArtworkDesc": "Windows only shares small covers (100–300 px). Looks up the full-size cover of songs from music apps on Spotify, SoundCloud, iTunes and Deezer, by title and artist.",
     "privacyMic": "Microphone",
     "privacyCamera": "Camera",
     "alertsTitle": "System status toasts",
@@ -477,24 +479,27 @@
     "themeGlassShort": "Liquid Glass",
     "backdrop": "Background",
     "backdropAmbient": "Ambient",
+    "backdropFluid": "Fluid",
     "backdropArtwork": "Artwork",
     "backdropBlur": "Background blur",
     "backdropBlurHint": "Pick the Artwork background to adjust its blur.",
-    "backdropFooter": "Ambient is the original colour wash; Artwork shows the track's cover behind the player.",
+    "backdropFooter": "Ambient is the original colour wash; Fluid melts the cover into slowly folding bands of its own colours; Artwork shows the cover itself behind the player.",
     "lightingRow": "Sound-wave lighting",
     "lightingOffShort": "Off",
     "lightingSoftShort": "Soft",
     "lightingVividShort": "Vivid",
-    "vizModeRow": "Dedicated 3D visualizer",
-    "vizModeHint": "4-edge screen perimeter shaders or full 3D stage (G)",
+    "vizModeRow": "3D visualizer",
+    "vizModeHint": "3D scene behind the player (G to switch)",
     "vizModes": {
-      "edge_plasma": "4-Edge Aura",
-      "edge_spectrum": "4-Edge Bars",
-      "edge_particles": "4-Edge Sparks",
-      "stage_vortex": "3D Vortex",
+      "silk": "Silk",
+      "nebula": "Nebula",
+      "hole": "Hole",
+      "horizon": "Horizon",
+      "warp": "Warp",
+      "aura": "Edge Aura",
       "studio_sync": "Island Studio"
     },
-    "lightingFooter": "4-edge modes frame all four borders of your display; Island Studio uses your Lighting Studio preset.",
+    "lightingFooter": "Every scene takes its colours from the cover and moves with the music; Island Studio uses your Lighting Studio preset.",
     "lightingUnavailable": "Lighting Studio settings are not available."
   },
   "smart": {
@@ -639,7 +644,23 @@
       "opaline-milk": {
         "title": "Opaline Milk",
         "description": "Soft luminous milky-white glass with creamy diffusion, subtle refraction and elegant liquid-glass highlights."
+      },
+      "cosmic-fluid": {
+        "title": "Cosmic Fluid",
+        "description": "Living molten amber-and-navy fluid ribbons drifting inside a refractive Liquid Glass capsule with subtle cosmic dust."
+      },
+      "starry-night-3d": {
+        "title": "The Starry Night",
+        "description": "Vincent van Gogh's swirling night sky brought to life as an image-preserving 3D fluid painting."
       }
+    },
+    "cosmicAnimation": {
+      "title": "Animation Mode",
+      "subtitle": "Switch how Cosmic Fluid animates inside the Liquid Glass shell without changing material settings.",
+      "mode25dLabel": "2.5D Parallax",
+      "mode25dDesc": "Layered reference artwork with mouse-responsive depth and smooth fluid drift.",
+      "mode3dLabel": "3D Fluid",
+      "mode3dDesc": "Curved 3D liquid wave surfaces flowing diagonally with volumetric depth, specular crests, and subtle perspective parallax."
     }
   },
   "calendar": {

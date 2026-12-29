@@ -1,4 +1,5 @@
 import { MusicControlRow } from '../MusicControlRow';
+import { spinTiming } from '../../../animations/framePacing';
 import type { IslandPinnedMediaSettings } from '../../../types/liquidGlass';
 import {
   ChevronUp,
@@ -166,7 +167,7 @@ export function NotchMediaView({
           >
             <Disc3
               className={`h-6 w-6 opacity-90 ${state.media.is_playing ? 'animate-spin' : ''}`}
-              style={{ animationDuration: '7s' }}
+              style={{ animationDuration: '7s', animationTimingFunction: spinTiming(24, 7) }}
             />
           </div>
         )}

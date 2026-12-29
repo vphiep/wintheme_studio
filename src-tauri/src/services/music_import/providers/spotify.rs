@@ -8,8 +8,12 @@
 //! - Every Web API call needs a user token (Client Credentials would require a secret).
 //! - Apps in the Personal tier serve only the owner + up to 5 allowlisted users.
 //! - `/items` is only readable for playlists the user owns or collaborates on; others are 403.
-//! - Spotify-owned editorial/algorithmic playlists return 404.
+//! - The contents of Spotify-owned editorial/algorithmic playlists are not available.
+//!
+//! Without any sign-in, a pasted list of song links can be imported: Spotify's public oEmbed
+//! endpoint names each song and its cover (but not the artist or the length).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -19,16 +23,25 @@ use crate::services::external_queue::spotify::{SpotifyAccessSummary, SpotifyQueu
 use crate::services::music_import::error::{ImportError, ImportErrorCode, ImportResult};
 use crate::services::music_import::http::HttpRequest;
 use crate::services::music_import::model::{
-    AccessState, ImportPhase, PlaylistMetadata, ProviderAccess, ProviderCapabilities, ProviderKind,
+    AccessState, AccountPlaylist, ImportPhase, PlaylistMetadata, ProviderAccess, ProviderCapabilities, ProviderKind,
     RawTrack, ResourceKind, ResourceRef, TrackAvailability, TrackFetchResult,
 };
-use crate::services::music_import::url::{is_allowed_cdn, ParsedUrl};
+use crate::services::music_import::url::{is_allowed_cdn, link_tokens, parse_url, ParsedUrl};
 use crate::storage::database::Database;
 
 const WEB_HOSTS: &[&str] = &["open.spotify.com", "play.spotify.com", "spotify.link", "spoti.fi"];
 const API_HOSTS: &[&str] = &["api.spotify.com"];
 const API_BASE: &str = "https://api.spotify.com/v1";
-const ARTWORK_HOSTS: &[&str] = &["scdn.co", "spotifycdn.com"];
+pub(crate) const ARTWORK_HOSTS: &[&str] = &["scdn.co", "spotifycdn.com"];
+const OEMBED_HOSTS: &[&str] = &["open.spotify.com"];
+/// Songs per pasted list: each one costs a request of its own.
+pub const MAX_LISTED_TRACKS: usize = 500;
+/// Longest pasted text searched for song links.
+const MAX_LIST_INPUT: usize = 512 * 1024;
+/// Marks library entries made from a pasted list; Spotify's own ids never contain a dash.
+const TRACK_LIST_PREFIX: &str = "tracks-";
+/// Upper bound for the "pick from your library" list (10 requests).
+const MAX_ACCOUNT_PLAYLISTS: usize = 500;
 
 /// Access to the shared Spotify session. The token never leaves Rust.
 pub trait SpotifyTokenSource: Send + Sync {
@@ -87,6 +100,138 @@ fn valid_id(id: &str) -> bool {
     id.len() == 22 && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
+/// Classifies an `open.spotify.com` address and rebuilds it from its validated parts.
+fn parse_resource(url: &ParsedUrl) -> ImportResult<ResourceRef> {
+    if url.host == "spotify.link" || url.host == "spoti.fi" {
+        return Err(err(
+            ImportErrorCode::UnsupportedUrl,
+            "Spotify short links can't be resolved without visiting them. Open the link and copy the full open.spotify.com address.",
+        ));
+    }
+    let mut segs = url.segments();
+    if segs.first().map(|s| s.starts_with("intl-")).unwrap_or(false) {
+        segs.remove(0);
+    }
+    if segs.first().map(String::as_str) == Some("embed") {
+        segs.remove(0);
+    }
+    let (kind_str, id) = match (segs.first(), segs.get(1)) {
+        (Some(k), Some(id)) => (k.as_str(), id.clone()),
+        _ => return Err(err(ImportErrorCode::UnsupportedUrl, "This Spotify link doesn't point to a playlist")),
+    };
+    let kind = match kind_str {
+        "playlist" => ResourceKind::Playlist,
+        "track" | "episode" => ResourceKind::Track,
+        "album" | "show" => ResourceKind::Album,
+        "artist" | "user" => ResourceKind::Profile,
+        _ => return Err(err(ImportErrorCode::UnsupportedUrl, "This Spotify link doesn't point to a playlist")),
+    };
+    if kind != ResourceKind::Profile && !valid_id(&id) {
+        return Err(err(ImportErrorCode::InvalidUrl, "This Spotify link has an invalid id"));
+    }
+    Ok(ResourceRef {
+        provider: ProviderKind::Spotify,
+        kind,
+        canonical_url: format!("https://open.spotify.com/{kind_str}/{id}"),
+        id,
+        prefer_music_links: false,
+    })
+}
+
+/// The songs of a pasted list, in order, repeats included: what copying selected songs in the
+/// Spotify app puts on the clipboard. `None` unless there are two different songs or more; a
+/// playlist link in the text wins, because it says more than the songs do.
+pub fn parse_track_list(input: &str) -> Option<Vec<ResourceRef>> {
+    if input.len() > MAX_LIST_INPUT {
+        return None;
+    }
+    let mut tracks: Vec<ResourceRef> = Vec::new();
+    for token in link_tokens(input) {
+        let from_uri = spotify_uri_to_url(token);
+        let Ok(parsed) = parse_url(from_uri.as_deref().unwrap_or(token)) else { continue };
+        if !parsed.host_is(WEB_HOSTS) {
+            continue;
+        }
+        match parse_resource(&parsed) {
+            Ok(r) if r.kind == ResourceKind::Playlist => return None,
+            Ok(r) if r.kind == ResourceKind::Track => tracks.push(r),
+            // Files on the user's own disk (`/local/…`) and anything else have no song page.
+            _ => {}
+        }
+    }
+    (count_distinct(&tracks) > 1).then_some(tracks)
+}
+
+pub fn count_distinct(tracks: &[ResourceRef]) -> usize {
+    tracks.iter().map(|t| t.id.as_str()).collect::<HashSet<_>>().len()
+}
+
+/// Library id of a pasted list: the same songs in the same order are the same playlist.
+pub fn track_list_id(tracks: &[ResourceRef]) -> String {
+    // FNV-1a; this only has to tell the user's own lists apart.
+    let hash = tracks
+        .iter()
+        .flat_map(|t| t.id.bytes().chain([b' ']))
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{TRACK_LIST_PREFIX}{hash:016x}")
+}
+
+pub fn is_track_list_id(resource_id: &str) -> bool {
+    resource_id.starts_with(TRACK_LIST_PREFIX)
+}
+
+/// Title and cover of every listed song from the public oEmbed endpoint (no sign-in).
+/// <https://developer.spotify.com/documentation/embeds/reference/oembed>
+pub fn fetch_listed_tracks(ctx: &ImportContext<'_>, tracks: &[ResourceRef]) -> ImportResult<TrackFetchResult> {
+    let mut out = TrackFetchResult::default();
+    let mut seen = HashSet::new();
+    let total = count_distinct(tracks).min(MAX_LISTED_TRACKS) as u32;
+    for track in tracks {
+        let mut raw = RawTrack {
+            resource_id: track.id.clone(),
+            source_url: track.canonical_url.clone(),
+            title: String::new(),
+            artist: String::new(),
+            album: None,
+            artwork_url: None,
+            duration_ms: None,
+            availability: TrackAvailability::Available,
+        };
+        if seen.contains(track.id.as_str()) {
+            // Dropped (and counted) by the normaliser; no need to ask Spotify twice.
+            out.tracks.push(raw);
+            continue;
+        }
+        if seen.len() == MAX_LISTED_TRACKS {
+            out.truncated = true;
+            break;
+        }
+        seen.insert(track.id.as_str());
+        ctx.cancel.check()?;
+        let target = track.canonical_url.replace(':', "%3A").replace('/', "%2F");
+        let resp = ctx.http.execute(
+            HttpRequest::get(format!("https://open.spotify.com/oembed?url={target}")),
+            OEMBED_HOSTS,
+            ctx.cancel,
+        )?;
+        match resp.status {
+            200 => {
+                let v = parse_json(&resp.body, ProviderKind::Spotify)?;
+                raw.title = str_field(&v, "title").unwrap_or_default();
+                raw.artwork_url = str_field(&v, "thumbnail_url").filter(|u| is_allowed_cdn(u, ARTWORK_HOSTS));
+            }
+            400 | 404 => raw.availability = TrackAvailability::Deleted,
+            s => return Err(unexpected_status(ProviderKind::Spotify, s)),
+        }
+        out.tracks.push(raw);
+        (ctx.progress)(ImportPhase::Tracks, seen.len() as u32, Some(total));
+    }
+    if !out.tracks.iter().any(|t| t.availability == TrackAvailability::Available && !t.title.is_empty()) {
+        return Err(err(ImportErrorCode::NotFound, "Spotify doesn't know any of these songs."));
+    }
+    Ok(out)
+}
+
 fn err(code: ImportErrorCode, msg: impl Into<String>) -> ImportError {
     ImportError::new(code, msg).for_provider(ProviderKind::Spotify)
 }
@@ -109,11 +254,31 @@ fn forbidden(body: &[u8], reading_items: bool) -> ImportError {
     if reading_items {
         err(
             ImportErrorCode::AccessDenied,
-            "Spotify only lets this app read the tracks of playlists you own or collaborate on.",
+            "Spotify won't share this playlist's tracks. Other people's playlists have to be public, and playlists made by Spotify itself aren't available to apps.",
         )
     } else {
         err(ImportErrorCode::AccessDenied, "Spotify refused access to this playlist.")
     }
+}
+
+/// One entry of `/me/playlists`. Playlists made by Spotify are left out: their contents are not
+/// available to third-party apps, so offering them would only lead to an error.
+fn parse_account_playlist(v: &Value) -> Option<AccountPlaylist> {
+    let id = str_field(v, "id").filter(|id| valid_id(id))?;
+    if v["owner"]["id"].as_str() == Some("spotify") {
+        return None;
+    }
+    Some(AccountPlaylist {
+        title: str_field(v, "name").unwrap_or_default(),
+        owner: str_field(&v["owner"], "display_name").or_else(|| str_field(&v["owner"], "id")),
+        artwork_url: pick_image(&v["images"], 300).filter(|u| is_allowed_cdn(u, ARTWORK_HOSTS)),
+        total_tracks: v["items"]["total"]
+            .as_u64()
+            .or_else(|| v["tracks"]["total"].as_u64())
+            .map(|n| n as u32),
+        source_url: format!("https://open.spotify.com/playlist/{id}"),
+        id,
+    })
 }
 
 /// Picks the smallest image at least `min` px wide (Spotify lists images largest-first).
@@ -258,40 +423,7 @@ impl MusicProvider for SpotifyProvider {
     }
 
     fn extract_resource_id(&self, url: &ParsedUrl) -> ImportResult<ResourceRef> {
-        if url.host == "spotify.link" || url.host == "spoti.fi" {
-            return Err(err(
-                ImportErrorCode::UnsupportedUrl,
-                "Spotify short links can't be resolved without visiting them. Open the link and copy the full open.spotify.com address.",
-            ));
-        }
-        let mut segs = url.segments();
-        if segs.first().map(|s| s.starts_with("intl-")).unwrap_or(false) {
-            segs.remove(0);
-        }
-        if segs.first().map(String::as_str) == Some("embed") {
-            segs.remove(0);
-        }
-        let (kind_str, id) = match (segs.first(), segs.get(1)) {
-            (Some(k), Some(id)) => (k.as_str(), id.clone()),
-            _ => return Err(err(ImportErrorCode::UnsupportedUrl, "This Spotify link doesn't point to a playlist")),
-        };
-        let kind = match kind_str {
-            "playlist" => ResourceKind::Playlist,
-            "track" | "episode" => ResourceKind::Track,
-            "album" | "show" => ResourceKind::Album,
-            "artist" | "user" => ResourceKind::Profile,
-            _ => return Err(err(ImportErrorCode::UnsupportedUrl, "This Spotify link doesn't point to a playlist")),
-        };
-        if kind != ResourceKind::Profile && !valid_id(&id) {
-            return Err(err(ImportErrorCode::InvalidUrl, "This Spotify link has an invalid id"));
-        }
-        Ok(ResourceRef {
-            provider: ProviderKind::Spotify,
-            kind,
-            canonical_url: format!("https://open.spotify.com/{kind_str}/{id}"),
-            id,
-            prefer_music_links: false,
-        })
+        parse_resource(url)
     }
 
     fn validate_access(&self) -> ProviderAccess {
@@ -326,7 +458,7 @@ impl MusicProvider for SpotifyProvider {
             in_app_playback: false,
             limitations: vec![
                 "spotify_sign_in".into(),
-                "spotify_owned_or_collaborative_only".into(),
+                "spotify_visible_playlists_only".into(),
                 "spotify_allowlist".into(),
                 "spotify_no_editorial".into(),
                 "no_in_app_playback".into(),
@@ -410,6 +542,29 @@ impl MusicProvider for SpotifyProvider {
         Ok(out)
     }
 
+    fn list_account_playlists(&self, ctx: &ImportContext<'_>) -> ImportResult<Vec<AccountPlaylist>> {
+        let mut out = Vec::new();
+        let mut next = Some(format!("{API_BASE}/me/playlists?limit=50&offset=0"));
+        while let Some(url) = next.take() {
+            ctx.cancel.check()?;
+            let (status, body) = self.get(ctx, &url)?;
+            match status {
+                200 => {}
+                403 => return Err(forbidden(&body, false)),
+                s => return Err(unexpected_status(ProviderKind::Spotify, s)),
+            }
+            let v = parse_json(&body, ProviderKind::Spotify)?;
+            let page = v["items"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            out.extend(page.iter().filter_map(parse_account_playlist));
+            if out.len() >= MAX_ACCOUNT_PLAYLISTS {
+                out.truncate(MAX_ACCOUNT_PLAYLISTS);
+                break;
+            }
+            next = str_field(&v, "next");
+        }
+        Ok(out)
+    }
+
     fn artwork_hosts(&self) -> &'static [&'static str] {
         ARTWORK_HOSTS
     }
@@ -480,6 +635,43 @@ mod tests {
         assert_eq!(extract("https://open.spotify.com/playlist/short").unwrap_err().code, ImportErrorCode::InvalidUrl);
         assert_eq!(extract("https://spotify.link/AbCdEf").unwrap_err().code, ImportErrorCode::UnsupportedUrl);
         assert_eq!(spotify_uri_to_url("spotify:playlist"), None);
+    }
+
+    #[test]
+    fn finds_song_lists_in_pasted_text() {
+        const B: &str = "4iV5W9uYEdYUVa79Axb7Rh";
+        let ids = |s: &str| parse_track_list(s).map(|l| l.into_iter().map(|t| t.id).collect::<Vec<_>>());
+        let song = |id: &str| format!("https://open.spotify.com/track/{id}?si=abc");
+        assert_eq!(ids(&format!("{}\r\n{}", song(PID), song(B))).unwrap(), [PID, B]);
+        assert_eq!(ids(&format!("spotify:track:{PID} spotify:episode:{B}")).unwrap(), [PID, B]);
+        // Local files and foreign links are passed over.
+        let mixed = format!("{} https://open.spotify.com/local/a/b/c/1 https://example.com/track/{B} {}", song(PID), song(B));
+        assert_eq!(ids(&mixed).unwrap().len(), 2);
+        // One song, one song twice, or a playlist link: not a list.
+        assert_eq!(ids(&song(PID)), None);
+        assert_eq!(ids(&format!("{} {}", song(PID), song(PID))), None);
+        assert_eq!(ids(&format!("https://open.spotify.com/playlist/{PID} {} {}", song(PID), song(B))), None);
+
+        let list = |a: &str, b: &str| track_list_id(&parse_track_list(&format!("{} {}", song(a), song(b))).unwrap());
+        assert_eq!(list(PID, B), list(PID, B));
+        assert_ne!(list(PID, B), list(B, PID));
+        assert!(is_track_list_id(&list(PID, B)) && !is_track_list_id(PID));
+    }
+
+    #[test]
+    fn long_song_lists_are_cut_at_the_limit() {
+        let tracks: Vec<ResourceRef> = (0..=MAX_LISTED_TRACKS)
+            .map(|i| extract(&format!("https://open.spotify.com/track/{i:022}")).unwrap())
+            .collect();
+        let t = MockTransport::new(
+            (0..MAX_LISTED_TRACKS).map(|_| ("/oembed?", json(200, r#"{"title":"S"}"#))).collect(),
+        );
+        let (c, _) = client(t.clone());
+        let cancel = CancelToken::new();
+        let ctx = ImportContext { http: &c, cancel: &cancel, region: None, progress: &|_, _, _| {} };
+        let out = fetch_listed_tracks(&ctx, &tracks).unwrap();
+        assert_eq!((out.tracks.len(), out.truncated), (MAX_LISTED_TRACKS, true));
+        assert_eq!(t.urls().len(), MAX_LISTED_TRACKS);
     }
 
     #[test]
@@ -583,6 +775,41 @@ mod tests {
     }
 
     #[test]
+    fn lists_the_users_playlists_without_the_ones_made_by_spotify() {
+        let entry = |id: &str, owner: &str| {
+            format!(
+                r#"{{"id":"{id}","name":"P{owner}","owner":{{"id":"{owner}","display_name":"{owner}"}},"images":[{{"url":"https://i.scdn.co/image/x","width":640}}],"items":{{"total":7}}}}"#
+            )
+        };
+        let (a, b, c_id) = ("a".repeat(22), "b".repeat(22), "c".repeat(22));
+        let page1 = format!(
+            r#"{{"next":"https://api.spotify.com/v1/me/playlists?limit=50&offset=50","items":[{},{},null]}}"#,
+            entry(&a, "me"),
+            entry(&b, "spotify")
+        );
+        // An older response shape: `tracks` instead of `items`, no images.
+        let page2 = format!(
+            r#"{{"next":null,"items":[{{"id":"{c_id}","name":"Old","owner":{{"id":"friend"}},"images":null,"tracks":{{"total":3}}}}]}}"#
+        );
+        let t = MockTransport::new(vec![
+            ("/me/playlists?limit=50&offset=0", json(200, &page1)),
+            ("/me/playlists?limit=50&offset=50", json(200, &page2)),
+        ]);
+        let p = SpotifyProvider::new(connected(vec![Some("tok"), Some("tok")]));
+        let (c, _) = client(t);
+        let cancel = CancelToken::new();
+        let ctx = ImportContext { http: &c, cancel: &cancel, region: None, progress: &|_, _, _| {} };
+        let list = p.list_account_playlists(&ctx).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].title, "Pme");
+        assert_eq!(list[0].total_tracks, Some(7));
+        assert_eq!(list[0].source_url, format!("https://open.spotify.com/playlist/{a}"));
+        assert_eq!(list[0].artwork_url.as_deref(), Some("https://i.scdn.co/image/x"));
+        assert_eq!((list[1].owner.as_deref(), list[1].total_tracks), (Some("friend"), Some(3)));
+        assert_eq!(list[1].artwork_url, None);
+    }
+
+    #[test]
     fn maps_forbidden_not_found_and_signed_out() {
         let cancel = CancelToken::new();
         let res = extract(&format!("https://open.spotify.com/playlist/{PID}")).unwrap();
@@ -594,7 +821,7 @@ mod tests {
             .fetch_playlist_tracks(&ctx, &res, &PlaylistMetadata::default())
             .unwrap_err();
         assert_eq!(e.code, ImportErrorCode::AccessDenied);
-        assert!(e.message.contains("own or collaborate"));
+        assert!(e.message.contains("have to be public"));
 
         let t = MockTransport::new(vec![(
             "/playlists/",

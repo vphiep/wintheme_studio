@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::error::{ImportError, ImportErrorCode, ImportResult};
 use super::http::{ApiClient, CancelToken};
 use super::model::{
-    ImportPhase, PlaylistMetadata, ProviderAccess, ProviderCapabilities, ProviderKind, ResourceRef,
+    AccountPlaylist, ImportPhase, PlaylistMetadata, ProviderAccess, ProviderCapabilities, ProviderKind, ResourceRef,
     TrackFetchResult,
 };
 use super::url::ParsedUrl;
@@ -55,6 +55,17 @@ pub trait MusicProvider: Send + Sync {
         resource: &ResourceRef,
         metadata: &PlaylistMetadata,
     ) -> ImportResult<TrackFetchResult>;
+
+    /// Covers of tracks matching a free-text search, best match first. Providers without a
+    /// usable search (or without credentials) return nothing.
+    fn search_track_artwork(&self, _ctx: &ImportContext<'_>, _query: &str) -> ImportResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    /// Playlists in the signed-in user's library. Providers without a user session have none.
+    fn list_account_playlists(&self, _ctx: &ImportContext<'_>) -> ImportResult<Vec<AccountPlaylist>> {
+        Ok(Vec::new())
+    }
 
     /// CDN host suffixes accepted for artwork URLs (anything else is dropped).
     fn artwork_hosts(&self) -> &'static [&'static str];

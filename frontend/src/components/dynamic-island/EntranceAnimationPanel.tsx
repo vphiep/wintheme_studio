@@ -210,6 +210,7 @@ export function EntranceAnimationPanel({
                   <DynamicIslandGlass
                     variant={config.material}
                     themeId={config.theme_id}
+                    cosmicAnimationMode={config.cosmic_animation_mode}
                     tone="dark"
                     silhouette={compareSurface}
                     width={compareDims.w}
@@ -275,6 +276,7 @@ export function EntranceAnimationPanel({
           <DynamicIslandGlass
             variant={config.material}
             themeId={config.theme_id}
+            cosmicAnimationMode={config.cosmic_animation_mode}
             tone="dark"
             silhouette={defaultPreviewSurface}
             width={defaultPreviewSurface === 'notch' ? 224 : 244}

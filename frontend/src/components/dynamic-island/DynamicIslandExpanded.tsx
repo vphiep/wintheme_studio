@@ -39,7 +39,8 @@ import { NOTCH_HUB_PAGES, type NotchHubPage } from './notch/NotchChrome';
 import { AppIcon } from './notch/AppIcon';
 import { MarqueeText } from './MarqueeText';
 import { getQuickActiveTone } from './notch/quickColor';
-import { formatNotificationCount } from './islandThemes';
+import { formatNotificationCount, resolveIslandControlTokens } from './islandThemes';
+import { useIslandAppearanceContext } from './islandAppearanceContext';
 import { interactionTracer } from './interactionTrace';
 
 function ExpandedContentReadyMarker({ tab }: { tab: string }) {
@@ -214,6 +215,13 @@ export function DynamicIslandExpanded({
   const ambient = useAmbientColor({ scopeId: 'dynamic-island' });
   const aCfg = ambient.config;
   const activeTone = getQuickActiveTone(state.config.quick_active_color);
+  const appearanceCtx = useIslandAppearanceContext();
+  const expandedCtrl =
+    appearanceCtx?.controlTokens ??
+    resolveIslandControlTokens(state.config.theme_id, {
+      tone: darkMode ? 'dark' : 'light',
+      accentHex,
+    });
 
   const handleSelectNotchPage = (page: NotchHubPage) => {
     onActivity();
@@ -269,9 +277,9 @@ export function DynamicIslandExpanded({
             className="flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 hover:bg-glass-hover"
           >
             {localVol === 0 || localMuted ? (
-              <VolumeX className="h-4 w-4 text-rose-400" />
+              <VolumeX className="h-4 w-4" style={{ color: expandedCtrl.controlDangerColor }} />
             ) : (
-              <Volume2 className="h-4 w-4" style={{ color: accentHex }} />
+              <Volume2 className="h-4 w-4" style={{ color: expandedCtrl.controlIconAccent }} />
             )}
             <span>{localVol}%</span>
           </button>
@@ -501,6 +509,7 @@ export function DynamicIslandExpanded({
         localMic={localMic}
         localBrightness={localBrightness}
         darkMode={darkMode}
+        themeId={state.config.theme_id}
         activeColor={state.config.quick_active_color}
         onChangeActiveColor={onChangeQuickActiveColor}
         onVolumeChange={onVolumeChange}

@@ -11,6 +11,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { IslandTimerPillLabel } from './activity/IslandTimerCompact';
+import { spinTiming } from '../../animations/framePacing';
 import { useRef } from 'react';
 import { motion, type MotionStyle } from 'framer-motion';
 import { useMotionEngine } from '../../animations/motion-provider';
@@ -137,7 +138,7 @@ export function MinimalActivityPill({
         height,
         minWidth: height,
       }}
-      className="lg-surface island-adaptive-control pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
+      className="lg-surface island-adaptive-control island-adaptive-control--secondary pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
       {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
         <div
@@ -163,6 +164,7 @@ export function MinimalActivityPill({
         style={{
           color: item.active ? ctrl.controlIconAccent : ctrl.controlIcon,
           animationDuration: '8s',
+          animationTimingFunction: spinTiming(14, 8),
         }}
       />
       {item.kind === 'timer' && <IslandTimerPillLabel completionHoldMs={timerHoldMs} />}

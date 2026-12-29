@@ -912,6 +912,13 @@ impl QueueService {
         self.spotify.status()
     }
 
+    /// File behind the track WinTheme's own player is on, when `track_id` is that track.
+    pub fn local_file_for_track(&self, track_id: &str) -> Option<String> {
+        let guard = self.core.lock().ok()?;
+        let cur = guard.internal_current.as_ref()?;
+        (format!("{}::{}", cur.id, cur.title) == track_id).then(|| cur.file_path.clone())?
+    }
+
     /// Shared Spotify OAuth session (one sign-in serves both Up Next and playlist import).
     pub fn spotify_provider(&self) -> Arc<SpotifyQueueProvider> {
         self.spotify.clone()

@@ -80,13 +80,28 @@
     opacity 180ms ease;
 }
 
+.island-adaptive-control--secondary {
+  background-color: var(--island-ctrl-bg-secondary, var(--island-ctrl-bg));
+}
+
+.island-adaptive-control--secondary:hover:not(:disabled) {
+  background-color: var(--island-ctrl-bg-secondary-hover, var(--island-ctrl-bg-hover));
+}
+
+.island-adaptive-control--secondary:active:not(:disabled),
+.island-adaptive-control--secondary[data-active="true"] {
+  background-color: var(--island-ctrl-bg-secondary-active, var(--island-ctrl-bg-active));
+}
+
 .island-adaptive-control:hover:not(:disabled) {
   background-color: var(--island-ctrl-bg-hover);
+  transform: translateY(-0.5px);
 }
 
 .island-adaptive-control:active:not(:disabled),
 .island-adaptive-control[data-active="true"] {
   background-color: var(--island-ctrl-bg-active);
+  transform: translateY(0);
 }
 
 .island-adaptive-control:focus-visible {

@@ -34,13 +34,15 @@ use error::{ImportError, ImportErrorCode, ImportResult};
 use http::ApiClient;
 use jobs::{ImportJobs, PreparedImport};
 use model::{
-    AccessState, DetectedResource, ImportPhase, ImportPreview, ImportProgress, ImportedPlaylist,
-    ProviderAccess, ProviderCapabilities, ProviderKind, ResourceKind, ResourceRef,
+    AccessState, AccountPlaylist, DetectedResource, ImportPhase, ImportPreview, ImportProgress, ImportedPlaylist,
+    PlaylistMetadata, ProviderAccess, ProviderCapabilities, ProviderKind, ResourceKind, ResourceRef, TrackFetchResult,
 };
-use providers::{ImportContext, MusicProvider, MusicProviderRegistry};
+use providers::{spotify, ImportContext, MusicProvider, MusicProviderRegistry};
 
 /// Tracks included in the preview payload; the full list is saved on commit.
 const PREVIEW_SAMPLE: usize = 100;
+/// Name of a pasted list until the user gives it one.
+const TRACK_LIST_TITLE: &str = "Spotify songs";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderOverview {
@@ -60,6 +62,9 @@ pub struct UniversalMusicImporter {
 
 fn non_playlist_message(kind: ResourceKind, provider: ProviderKind) -> &'static str {
     match (kind, provider) {
+        (ResourceKind::Track, ProviderKind::Spotify) => {
+            "This links to a single track. Paste a playlist link, or select several songs in Spotify and copy them together."
+        }
         (ResourceKind::Track, _) => "This links to a single track. Paste a playlist link instead.",
         (ResourceKind::Album, _) => "Album links aren't supported. Paste a playlist link instead.",
         (ResourceKind::Profile, _) => {
@@ -74,7 +79,7 @@ fn non_playlist_message(kind: ResourceKind, provider: ProviderKind) -> &'static 
         (ResourceKind::PersonalList, _) => {
             "Watch Later and Liked videos are private to your account and can't be imported."
         }
-        (ResourceKind::Playlist, _) => "",
+        (ResourceKind::Playlist | ResourceKind::TrackList, _) => "",
     }
 }
 
@@ -127,6 +132,39 @@ impl UniversalMusicImporter {
         &self.credentials
     }
 
+    /// Cover addresses for a track search in one provider (empty without credentials).
+    pub fn search_track_artwork(&self, kind: ProviderKind, query: &str) -> Vec<String> {
+        let ctx = ImportContext {
+            http: &self.http,
+            cancel: &http::CancelToken::new(),
+            region: self.region.as_deref(),
+            progress: &|_, _, _| {},
+        };
+        self.registry
+            .get(kind)
+            .and_then(|p| p.search_track_artwork(&ctx, query).ok())
+            .unwrap_or_default()
+    }
+
+    /// Playlists in the signed-in user's library at `kind`, to pick from instead of pasting a link.
+    /// Blocking; run on a worker thread.
+    pub fn account_playlists(&self, kind: ProviderKind) -> ImportResult<Vec<AccountPlaylist>> {
+        let Some(provider) = self.registry.get(kind) else {
+            return Ok(Vec::new());
+        };
+        provider.list_account_playlists(&ImportContext {
+            http: &self.http,
+            cancel: &http::CancelToken::new(),
+            region: self.region.as_deref(),
+            progress: &|_, _, _| {},
+        })
+    }
+
+    /// ISO 3166-1 alpha-2 region of the user, when Windows knows it.
+    pub fn region(&self) -> Option<&str> {
+        self.region.as_deref()
+    }
+
     /// MusicUrlDetector: free text / URL / `spotify:` URI → provider + resource (no network).
     pub fn resolve(&self, input: &str) -> ImportResult<(ResourceRef, Arc<dyn MusicProvider>)> {
         let candidate = url::extract_candidate(input).ok_or_else(|| {
@@ -152,6 +190,18 @@ impl UniversalMusicImporter {
     }
 
     pub fn detect(&self, input: &str) -> ImportResult<DetectedResource> {
+        if let Some(tracks) = spotify::parse_track_list(input) {
+            return Ok(DetectedResource {
+                provider: ProviderKind::Spotify,
+                provider_name: ProviderKind::Spotify.display_name().into(),
+                kind: ResourceKind::TrackList,
+                resource_id: spotify::track_list_id(&tracks),
+                canonical_url: String::new(),
+                importable: true,
+                access: ProviderAccess::ready(),
+                track_count: Some(spotify::count_distinct(&tracks) as u32),
+            });
+        }
         let (res, provider) = self.resolve(input)?;
         let importable = res.kind == ResourceKind::Playlist;
         let access = if importable {
@@ -167,6 +217,7 @@ impl UniversalMusicImporter {
             canonical_url: res.canonical_url,
             importable,
             access,
+            track_count: None,
         })
     }
 
@@ -221,27 +272,6 @@ impl UniversalMusicImporter {
         emit: &(dyn Fn(ImportProgress) + Sync),
         cancel: &http::CancelToken,
     ) -> ImportResult<(ImportPreview, PreparedImport)> {
-        let (res, provider) = self.resolve(input)?;
-        let kind = res.provider;
-        if res.kind != ResourceKind::Playlist {
-            return Err(ImportError::new(
-                ImportErrorCode::UnsupportedResource,
-                non_playlist_message(res.kind, kind),
-            )
-            .for_provider(kind));
-        }
-        let access = provider.validate_access();
-        let access_message = access.message.clone().unwrap_or_default();
-        match access.state {
-            AccessState::Ready => {}
-            AccessState::NotConfigured => {
-                return Err(ImportError::new(ImportErrorCode::NotConfigured, access_message).for_provider(kind))
-            }
-            AccessState::NeedsSignIn | AccessState::NeedsReconsent => {
-                return Err(ImportError::new(ImportErrorCode::AuthRequired, access_message).for_provider(kind))
-            }
-        }
-
         let send = |phase: ImportPhase, fetched: u32, total: Option<u32>| {
             emit(ImportProgress {
                 job_id: job_id.to_string(),
@@ -256,16 +286,19 @@ impl UniversalMusicImporter {
             region: self.region.as_deref(),
             progress: &send,
         };
-
-        send(ImportPhase::Metadata, 0, None);
-        let meta = provider
-            .fetch_playlist_metadata(&ctx, &res)
-            .map_err(|e| e.for_provider(kind))?;
-        cancel.check()?;
-        send(ImportPhase::Tracks, 0, meta.reported_total);
-        let fetched = provider
-            .fetch_playlist_tracks(&ctx, &res, &meta)
-            .map_err(|e| e.for_provider(kind))?;
+        let (kind, artwork_hosts, meta, fetched) = match spotify::parse_track_list(input) {
+            Some(tracks) => {
+                let kind = ProviderKind::Spotify;
+                let meta = PlaylistMetadata {
+                    resource_id: spotify::track_list_id(&tracks),
+                    title: TRACK_LIST_TITLE.into(),
+                    ..PlaylistMetadata::default()
+                };
+                let fetched = spotify::fetch_listed_tracks(&ctx, &tracks).map_err(|e| e.for_provider(kind))?;
+                (kind, spotify::ARTWORK_HOSTS, meta, fetched)
+            }
+            None => self.fetch_playlist(&ctx, input)?,
+        };
         cancel.check()?;
 
         let existing = db.find_imported_playlist(kind, &meta.resource_id)?;
@@ -274,18 +307,14 @@ impl UniversalMusicImporter {
             .map(|p| p.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let now = chrono::Utc::now().to_rfc3339();
-        let normalized = normalizer::normalize(
-            kind,
-            provider.artwork_hosts(),
-            &meta,
-            fetched,
-            playlist_id,
-            &now,
-        );
+        let normalized = normalizer::normalize(kind, artwork_hosts, &meta, fetched, playlist_id, &now);
         let warnings = normalizer::validate(&normalized, meta.reported_total)?;
         let mut playlist = normalized.playlist;
         if let Some(prev) = &existing {
             playlist.imported_at = prev.imported_at.clone();
+            if spotify::is_track_list_id(&meta.resource_id) {
+                playlist.title = prev.title.clone();
+            }
         }
         send(ImportPhase::Ready, normalized.tracks.len() as u32, Some(normalized.tracks.len() as u32));
 
@@ -307,9 +336,55 @@ impl UniversalMusicImporter {
         ))
     }
 
-    /// PlaylistImportService, step 2: persist a prepared preview (insert or update).
-    pub fn commit(&self, db: &Database, job_id: &str) -> ImportResult<ImportedPlaylist> {
-        let prepared = self.jobs.take_prepared(job_id)?;
+    /// Metadata and tracks of the playlist `input` links to, through its provider's API.
+    fn fetch_playlist(
+        &self,
+        ctx: &ImportContext<'_>,
+        input: &str,
+    ) -> ImportResult<(ProviderKind, &'static [&'static str], PlaylistMetadata, TrackFetchResult)> {
+        let (res, provider) = self.resolve(input)?;
+        let kind = res.provider;
+        if res.kind != ResourceKind::Playlist {
+            return Err(ImportError::new(
+                ImportErrorCode::UnsupportedResource,
+                non_playlist_message(res.kind, kind),
+            )
+            .for_provider(kind));
+        }
+        let access = provider.validate_access();
+        let access_message = access.message.clone().unwrap_or_default();
+        match access.state {
+            AccessState::Ready => {}
+            AccessState::NotConfigured => {
+                return Err(ImportError::new(ImportErrorCode::NotConfigured, access_message).for_provider(kind))
+            }
+            AccessState::NeedsSignIn | AccessState::NeedsReconsent => {
+                return Err(ImportError::new(ImportErrorCode::AuthRequired, access_message).for_provider(kind))
+            }
+        }
+
+        (ctx.progress)(ImportPhase::Metadata, 0, None);
+        let meta = provider
+            .fetch_playlist_metadata(ctx, &res)
+            .map_err(|e| e.for_provider(kind))?;
+        ctx.cancel.check()?;
+        (ctx.progress)(ImportPhase::Tracks, 0, meta.reported_total);
+        let fetched = provider
+            .fetch_playlist_tracks(ctx, &res, &meta)
+            .map_err(|e| e.for_provider(kind))?;
+        Ok((kind, provider.artwork_hosts(), meta, fetched))
+    }
+
+    /// PlaylistImportService, step 2: persist a prepared preview (insert or update). `title`
+    /// names a pasted song list; a real playlist keeps the name its provider gave it.
+    pub fn commit(&self, db: &Database, job_id: &str, title: Option<&str>) -> ImportResult<ImportedPlaylist> {
+        let mut prepared = self.jobs.take_prepared(job_id)?;
+        if spotify::is_track_list_id(&prepared.playlist.provider_resource_id) {
+            let title = normalizer::clean_text(title.unwrap_or_default(), normalizer::MAX_TITLE);
+            if !title.is_empty() {
+                prepared.playlist.title = title;
+            }
+        }
         match db.upsert_imported_playlist(&prepared.playlist, &prepared.tracks) {
             Ok(saved) => Ok(saved),
             Err(err) => {
@@ -409,6 +484,76 @@ mod tests {
         assert_eq!(imp.detect("https://evil.com@www.youtube.com/playlist?list=PL1").unwrap_err().code, ImportErrorCode::InvalidUrl);
     }
 
+    const SONG_A: &str = "11dFghVXANMlKmJXsNCbNl";
+    const SONG_B: &str = "4iV5W9uYEdYUVa79Axb7Rh";
+
+    fn oembed(title: &str) -> Scripted {
+        json(200, &format!(r#"{{"title":"{title}","thumbnail_url":"https://image-cdn-ak.spotifycdn.com/image/x"}}"#))
+    }
+
+    #[test]
+    fn copied_spotify_songs_become_a_named_playlist_without_sign_in() {
+        let db = Database::open_in_memory().unwrap();
+        let pasted = format!(
+            "https://open.spotify.com/track/{SONG_A}?si=1\nhttps://open.spotify.com/track/{SONG_B}\nhttps://open.spotify.com/track/{SONG_A}"
+        );
+        let t = MockTransport::new(vec![(SONG_A, oembed("One")), (SONG_B, oembed("Two"))]);
+        let imp = importer(t.clone(), false);
+
+        let d = imp.detect(&pasted).unwrap();
+        assert_eq!((d.kind, d.track_count, d.importable), (ResourceKind::TrackList, Some(2), true));
+        assert_eq!(d.access.state, AccessState::Ready);
+
+        let preview = imp.prepare(&db, "job-list-0001", &pasted, &|_| {}).unwrap();
+        assert_eq!(preview.playlist.title, TRACK_LIST_TITLE);
+        assert_eq!(preview.stats.duplicates_skipped, 1);
+        let titles: Vec<_> = preview.tracks_sample.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["One", "Two"]);
+        assert_eq!(preview.tracks_sample[0].source_url, format!("https://open.spotify.com/track/{SONG_A}"));
+        assert!(preview.playlist.artwork_url.is_some());
+        assert_eq!(t.urls().len(), 2, "a repeated song is asked for once");
+        assert!(t.urls()[0].starts_with("https://open.spotify.com/oembed?url=https%3A%2F%2Fopen.spotify.com%2Ftrack%2F"));
+        assert!(t.seen.lock().unwrap().iter().all(|r| r.headers.iter().all(|(k, _)| k != "Authorization")));
+
+        let saved = imp.commit(&db, "job-list-0001", Some("  Thiên Hạ\nNghe Gì ")).unwrap();
+        assert_eq!(saved.title, "Thiên Hạ Nghe Gì");
+        assert!(saved.source_url.is_empty());
+
+        // The same songs again: same entry, and the name given by the user stays.
+        let again = importer(MockTransport::new(vec![(SONG_A, oembed("One")), (SONG_B, oembed("Two"))]), false);
+        let preview = again.prepare(&db, "job-list-0002", &pasted, &|_| {}).unwrap();
+        assert_eq!(preview.existing_playlist_id.as_deref(), Some(saved.id.as_str()));
+        assert_eq!(again.commit(&db, "job-list-0002", None).unwrap().title, "Thiên Hạ Nghe Gì");
+        assert_eq!(db.list_imported_playlists(&LibraryQuery::default()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn missing_songs_are_marked_and_a_list_of_only_missing_songs_is_refused() {
+        let db = Database::open_in_memory().unwrap();
+        let pasted = format!("spotify:track:{SONG_A} spotify:track:{SONG_B}");
+        let t = MockTransport::new(vec![(SONG_A, json(404, "")), (SONG_B, oembed("Two"))]);
+        let preview = importer(t, false).prepare(&db, "job-list-0003", &pasted, &|_| {}).unwrap();
+        assert_eq!((preview.stats.available, preview.stats.unavailable), (1, 1));
+        assert_eq!(preview.tracks_sample[0].availability, TrackAvailability::Deleted);
+
+        let t = MockTransport::new(vec![(SONG_A, json(404, "")), (SONG_B, json(404, ""))]);
+        let e = importer(t, false).prepare(&db, "job-list-0004", &pasted, &|_| {}).unwrap_err();
+        assert_eq!(e.code, ImportErrorCode::NotFound);
+    }
+
+    /// Real request to Spotify's public endpoint: `cargo test --lib real_spotify -- --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn real_spotify_songs_have_titles_and_covers() {
+        let db = Database::open_in_memory().unwrap();
+        let creds = Arc::new(ProviderCredentialManager::in_memory(StoredCredentials::default(), None));
+        let registry = MusicProviderRegistry::new(vec![Arc::new(SpotifyProvider::new(Arc::new(SignedOut)))]);
+        let imp = UniversalMusicImporter::from_parts(registry, ApiClient::production(), creds, None);
+        let pasted = format!("https://open.spotify.com/track/{SONG_A}\nhttps://open.spotify.com/track/{SONG_B}");
+        let preview = imp.prepare(&db, "job-list-real", &pasted, &|_| {}).unwrap();
+        assert!(preview.tracks_sample.iter().all(|t| !t.title.is_empty() && t.artwork_url.is_some()));
+    }
+
     #[test]
     fn auth_is_requested_only_when_the_provider_needs_it() {
         let t = MockTransport::new(vec![]);
@@ -440,9 +585,9 @@ mod tests {
         assert_eq!(progress.lock().unwrap().last(), Some(&ImportPhase::Ready));
         assert!(db.list_imported_playlists(&LibraryQuery::default()).unwrap().is_empty(), "nothing saved before confirm");
 
-        let saved = imp.commit(&db, "job-0000000001").unwrap();
+        let saved = imp.commit(&db, "job-0000000001", None).unwrap();
         assert_eq!(saved.total_tracks, 2);
-        assert_eq!(imp.commit(&db, "job-0000000001").unwrap_err().code, ImportErrorCode::JobNotFound);
+        assert_eq!(imp.commit(&db, "job-0000000001", None).unwrap_err().code, ImportErrorCode::JobNotFound);
 
         // Re-import the same playlist (now with different content): same library entry.
         let t2 = MockTransport::new(youtube_script("Renamed", &["vid_aaaaaa3"]));
@@ -452,7 +597,7 @@ mod tests {
             .unwrap();
         assert_eq!(preview2.existing_playlist_id.as_deref(), Some(saved.id.as_str()));
         assert_eq!(preview2.playlist.id, saved.id);
-        let updated = imp2.commit(&db, "job-0000000002").unwrap();
+        let updated = imp2.commit(&db, "job-0000000002", None).unwrap();
         assert_eq!(updated.id, saved.id);
         assert_eq!(updated.imported_at, saved.imported_at);
         assert_eq!(updated.title, "Renamed");
@@ -478,7 +623,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.code, ImportErrorCode::Cancelled);
         assert!(t.urls().is_empty());
-        assert_eq!(imp.commit(&db, "job-cancel-01").unwrap_err().code, ImportErrorCode::JobNotFound);
+        assert_eq!(imp.commit(&db, "job-cancel-01", None).unwrap_err().code, ImportErrorCode::JobNotFound);
     }
 
     #[test]
@@ -502,7 +647,7 @@ mod tests {
         assert_eq!(preview.warnings, vec!["partial"]);
         assert_eq!(preview.tracks_sample[1].title, "");
         assert_eq!(preview.tracks_sample[1].availability, TrackAvailability::Deleted);
-        let saved = imp.commit(&db, "job-partial-1").unwrap();
+        let saved = imp.commit(&db, "job-partial-1", None).unwrap();
         assert_eq!((saved.total_tracks, saved.available_tracks), (3, 1));
     }
 

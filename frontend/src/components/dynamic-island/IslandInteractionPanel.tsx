@@ -6,7 +6,7 @@ import { IslandPageDock, normalizePageDock } from './notch/IslandPageDock';
 import { MinimalActivityPill } from './MinimalActivityPill';
 import { DynamicIslandGlass } from './DynamicIslandGlass';
 import { DEFAULT_LIGHTING_CONFIG } from './DynamicIsland';
-import { resolveAccessoryThemeOverrides } from './islandThemes';
+import { getIslandTheme, resolveAccessoryThemeOverrides } from './islandThemes';
 import { useI18n } from '../../localization';
 import { tauriClient } from '../../services/tauriClient';
 import { ENTRANCE_PRESET_IDS } from '../../animations/entrance/entrance-presets';
@@ -71,8 +71,9 @@ export function IslandInteractionPanel({
       setPreviewActivePage(dock.items[0] as NotchHubPage);
     }
   }, [dock.items, previewActivePage]);
+  const previewTheme = getIslandTheme(config.theme_id);
   const themeOverride = resolveAccessoryThemeOverrides(config.theme_id, {
-    tone: 'dark',
+    tone: previewTheme.polarity === 'auto' ? 'dark' : previewTheme.polarity,
     accentHex: '#38BDF8',
   });
   const ctrl = themeOverride.controlTokens;
@@ -176,6 +177,7 @@ export function IslandInteractionPanel({
               <DynamicIslandGlass
                 variant={config.material}
                 themeId={config.theme_id}
+                cosmicAnimationMode={config.cosmic_animation_mode}
                 tone="dark"
                 silhouette="dynamic_island"
                 width={152}
@@ -240,6 +242,7 @@ export function IslandInteractionPanel({
           <DynamicIslandGlass
             variant={config.material}
             themeId={config.theme_id}
+            cosmicAnimationMode={config.cosmic_animation_mode}
             tone="dark"
             silhouette="dynamic_island"
             width={168}

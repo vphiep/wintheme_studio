@@ -407,22 +407,23 @@ export function QuickLightingPopover({
             }}
             className="relative p-3"
           >
-            {glass.renderSpecularLayer && !themeOverride.isMatte && (
+            {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
               <div
                 aria-hidden
                 className="lg-specular-layer"
                 style={{
-                  ...glass.specularStyle,
+                  background: ctrl.controlHighlightBackground,
                   borderRadius: POPOVER_RADIUS,
                 }}
               />
             )}
-            {glass.renderEdgeRing && !themeOverride.isMatte && (
+            {glass.renderEdgeRing && !ctrl.isMatte && (
               <div
                 aria-hidden
                 className="lg-edge-ring"
                 style={{
                   ...glass.edgeRingStyle,
+                  borderColor: ctrl.controlBorder,
                   borderRadius: Math.max(8, POPOVER_RADIUS - 1),
                 }}
               />
@@ -510,7 +511,7 @@ export function QuickLightingPopover({
                       )}
                       <Icon
                         className="relative h-3 w-3 shrink-0"
-                        style={active ? { color: ambient.palette.primary } : undefined}
+                        style={active ? { color: ctrl.controlIconAccent } : undefined}
                       />
                       <span className="relative truncate">{t(`lighting:quickSettings.tabs.${id}`)}</span>
                     </button>
@@ -570,9 +571,9 @@ export function QuickLightingPopover({
                     className="flex items-center gap-1.5 rounded-xl border border-glass-border bg-glass-subtle px-2 py-1.5 text-left text-[10px] font-medium text-fg-primary hover:bg-glass-hover"
                   >
                     {darkMode ? (
-                      <Moon className="h-3.5 w-3.5 shrink-0" style={{ color: ambient.palette.primary }} />
+                      <Moon className="h-3.5 w-3.5 shrink-0" style={{ color: ctrl.controlIconAccent }} />
                     ) : (
-                      <Sun className="h-3.5 w-3.5 shrink-0 text-fg-warning" />
+                      <Sun className="h-3.5 w-3.5 shrink-0" style={{ color: ctrl.controlBrightnessAccent }} />
                     )}
                     <span className="truncate">
                       {darkMode ? t('common:desktop.darkMode') : t('common:desktop.lightMode')}
@@ -691,9 +692,9 @@ export function QuickLightingPopover({
                         aria-label={t('common:desktop.toggleMute')}
                       >
                         {telemetry.muted || telemetry.volume_percent === 0 ? (
-                          <VolumeX className="h-3.5 w-3.5 text-fg-danger" />
+                          <VolumeX className="h-3.5 w-3.5" style={{ color: ctrl.controlDangerColor }} />
                         ) : (
-                          <Volume2 className="h-3.5 w-3.5" style={{ color: ambient.palette.primary }} />
+                          <Volume2 className="h-3.5 w-3.5" style={{ color: ctrl.controlIconAccent }} />
                         )}
                       </button>
                       <input
@@ -705,7 +706,8 @@ export function QuickLightingPopover({
                           onActivity?.();
                           onSetVolume(Number(e.target.value));
                         }}
-                        className="h-1.5 flex-1 accent-sky-400"
+                        style={{ accentColor: ctrl.controlIconAccent }}
+                        className="h-1.5 flex-1"
                         aria-label={t('media:volume')}
                       />
                       <span className="w-8 text-right font-tabular text-[10px] text-fg-secondary">
@@ -716,7 +718,10 @@ export function QuickLightingPopover({
 
                   {onSetBrightness && (
                     <div className="flex items-center gap-2">
-                      <Sun className="h-3.5 w-3.5 shrink-0 text-fg-warning" />
+                      <Sun
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: ctrl.controlBrightnessAccent }}
+                      />
                       <input
                         type="range"
                         min={10}
@@ -726,7 +731,8 @@ export function QuickLightingPopover({
                           onActivity?.();
                           onSetBrightness(Number(e.target.value));
                         }}
-                        className="h-1.5 flex-1 accent-amber-400"
+                        style={{ accentColor: ctrl.controlBrightnessAccent }}
+                        className="h-1.5 flex-1"
                         aria-label={t('media:brightness')}
                       />
                       <span className="w-8 text-right font-tabular text-[10px] text-fg-secondary">

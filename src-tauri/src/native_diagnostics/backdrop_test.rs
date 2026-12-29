@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::native_diagnostics::gdi::{analyze_rgba_pixels, capture_hwnd_print_window_rgba};
+use crate::native_diagnostics::hwnd::enumerate_wintheme_windows;
 use crate::native_diagnostics::session::EnvironmentContext;
 use crate::native_diagnostics::{write_png_rgba, TestCaseResult, TestStatus};
 use crate::platform::backdrop_capture::{CaptureBackendKind, CaptureTarget, FrameTakeResult, LatestFrameSlot};
@@ -168,6 +169,8 @@ fn pump_messages_briefly() {
 
 #[cfg(target_os = "windows")]
 struct BackdropPatternRun {
+    placed_behind_live_island: bool,
+    live_island_hwnd: Option<String>,
     print_window_a: PixelComparisonMetrics,
     print_window_b: PixelComparisonMetrics,
     print_window_hashes_differ: bool,
@@ -312,9 +315,20 @@ fn execute_win32_pattern_validation(
         artifacts.push(ref_path.to_string_lossy().to_string());
     }
 
+    let live_island = enumerate_wintheme_windows(&env.running_wintheme_pids)
+        .into_iter()
+        .find(|w| w.title.contains("WinTheme Dynamic Island") && w.visible && w.window_rect.width > 0);
+    let placed_behind_live_island = live_island.is_some();
+    let live_island_hwnd = live_island.as_ref().map(|w| w.hwnd.clone());
+    let live_island_raw = live_island.as_ref().map(|w| w.hwnd_raw);
+
     let (vx, vy, vw, _vh) = env.virtual_screen;
-    let wx = vx + ((vw - PAT_W) / 2).max(20);
-    let wy = vy + 24;
+    let (wx, wy) = if let Some(ref isl) = live_island {
+        let cx = isl.window_rect.left + (isl.window_rect.width - PAT_W) / 2;
+        (cx, isl.window_rect.top.max(vy))
+    } else {
+        (vx + ((vw - PAT_W) / 2).max(20), vy + 24)
+    };
 
     let cls_pat = w!("WinThemeHarnessPatternWnd");
     let cls_ov = w!("WinThemeHarnessExcludeOv");
@@ -352,6 +366,20 @@ fn execute_win32_pattern_validation(
         .map_err(|e| format!("CreateWindowExW pattern failed: {e}"))?;
 
         let _ = ShowWindow(pat_hwnd, SW_SHOWNOACTIVATE);
+        // When a live Dynamic Island HWND is present, place the deterministic test pattern
+        // immediately BEHIND the Island in Z-order so live screen capture verifies real capture
+        // through the production Island's WDA_EXCLUDEFROMCAPTURE without occluding it.
+        if let Some(isl_raw) = live_island_raw {
+            let _ = SetWindowPos(
+                pat_hwnd,
+                Some(HWND(isl_raw as *mut std::ffi::c_void)),
+                wx,
+                wy,
+                PAT_W,
+                PAT_H,
+                SWP_NOACTIVATE,
+            );
+        }
         let _ = InvalidateRect(Some(pat_hwnd), None, false);
         let _ = UpdateWindow(pat_hwnd);
         pump_messages_briefly();
@@ -421,10 +449,13 @@ fn execute_win32_pattern_validation(
             && frame_hash(&pkt_a) != frame_hash(&pkt_b);
 
         // 4. Move window +32px horizontally & re-capture (window movement validation)
+        let z_anchor = live_island_raw
+            .map(|raw| HWND(raw as *mut std::ffi::c_void))
+            .unwrap_or(HWND_TOPMOST);
         let moved_x = wx + 32;
         let _ = SetWindowPos(
             pat_hwnd,
-            Some(HWND_TOPMOST),
+            Some(z_anchor),
             moved_x,
             wy,
             PAT_W,
@@ -447,11 +478,11 @@ fn execute_win32_pattern_validation(
             .matched_within_tolerance_pct
                 > 90.0;
 
-        // 5. Z-order switch (Alt+Tab equivalent: send to bottom then restore to topmost)
+        // 5. Z-order switch (Alt+Tab equivalent: send to bottom then restore behind Island / topmost)
         let _ = SetWindowPos(pat_hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         pump_messages_briefly();
         let _ = SetWindowPos(pat_hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        let _ = SetWindowPos(pat_hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ = SetWindowPos(pat_hwnd, Some(z_anchor), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         pump_messages_briefly();
         std::thread::sleep(Duration::from_millis(35));
         let mut pkt_z = Vec::new();
@@ -509,6 +540,8 @@ fn execute_win32_pattern_validation(
         let _ = UnregisterClassW(PCWSTR(cls_pat.as_ptr()), Some(hinst.into()));
 
         Ok(BackdropPatternRun {
+            placed_behind_live_island,
+            live_island_hwnd,
             print_window_a: pw_a_cmp,
             print_window_b: pw_b_cmp,
             print_window_hashes_differ: pw_hashes_differ,
@@ -639,6 +672,8 @@ pub fn run_backdrop_suite(
                 artifacts: run.artifacts,
                 details: serde_json::json!({
                     "desktopName": env.desktop_name,
+                    "placedBehindLiveIsland": run.placed_behind_live_island,
+                    "liveIslandHwnd": run.live_island_hwnd,
                     "screenAllBlack": run.screen_a_all_black,
                     "screenPatternAComparison": run.screen_a_cmp,
                     "screenPatternBHashChanged": run.screen_b_hashes_differ,

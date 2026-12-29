@@ -942,6 +942,19 @@ impl ExternalQueueProvider for SpotifyQueueProvider {
     }
 }
 
+impl SpotifyQueueProvider {
+    /// Full-size cover of the track the connected account is playing, when it is `title`.
+    pub fn current_cover_url(&self, title: &str) -> Option<String> {
+        let state = self.state.lock().ok()?;
+        let current = state.cached_snapshot.as_ref()?.currently_playing.as_ref()?;
+        if normalize_cmp(&current.title) != normalize_cmp(title) {
+            return None;
+        }
+        let id = current.artwork_key.as_deref()?.strip_prefix("spq:")?;
+        state.artwork_urls.get(&format!("spq-hi:{id}")).cloned()
+    }
+}
+
 fn persist_tokens_dpapi(db: &Database, tokens: &StoredSpotifyTokens) -> AppResult<()> {
     let raw = serde_json::to_vec(tokens)?;
     let encrypted = dpapi_encrypt(&raw)?;
@@ -1152,6 +1165,18 @@ fn parse_spotify_item(
             .min_by_key(|(_, w)| w.abs_diff(300))
             .map(|(u, _)| u.to_string())
     });
+
+    // The track on screen also needs its full-size cover (`current_cover_url`).
+    if idx == 0 {
+        let largest = images.and_then(|imgs| {
+            imgs.iter()
+                .filter_map(|img| Some((img["url"].as_str()?, img["width"].as_u64().unwrap_or(0))))
+                .max_by_key(|(_, w)| *w)
+        });
+        if let Some((url, _)) = largest {
+            artwork_urls.push((format!("spq-hi:{raw_id}"), url.to_string()));
+        }
+    }
 
     let artwork_key = art_url.map(|url| {
         let key = format!("spq:{raw_id}");

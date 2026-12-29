@@ -376,7 +376,9 @@ export function resolveLensParams(
     typeof env.directBlurPx === 'number' && Number.isFinite(env.directBlurPx)
       ? clamp(env.directBlurPx, 0, 20)
       : clamp(f.blurPx * (clamp(cfg.blur, 0, 40) / 18), 0, f.blurMaxPx);
-  const blurPx = op ? clamp(Math.max(rawBlurPx, op.webglBlurPx), 0, 20) : rawBlurPx;
+  const blurPx = op
+    ? clamp(op.webglBlurPx * (0.55 + (clamp(cfg.blur, 0, 40) / 18) * 0.45), 3, 18)
+    : rawBlurPx;
   // Never more than a quarter of the short side: a small pill keeps a clear, undistorted middle.
   const bevelShare = clarityOptics ? clarityOptics.bevelShare : f.bevelShare;
   const basePull = clarityOptics ? clarityOptics.pullFactor : f.pull;
@@ -408,7 +410,7 @@ export function resolveLensParams(
   const veilBase = reduced
     ? 0.92
     : op
-    ? clamp(op.webglVeilBase + press * 0.02, 0.64, 0.86)
+    ? clamp(op.webglVeilBase + (clamp01(cfg.opacity) - 0.34) * 0.28 + press * 0.02, 0.38, 0.64)
     : typeof env.directVeilBase === 'number' && Number.isFinite(env.directVeilBase)
     ? clamp(env.directVeilBase, 0, 0.68)
     : clamp((isLight ? f.veilBaseLight : f.veilBaseDark) * opacityK * opaque, 0, 0.5);
@@ -418,7 +420,11 @@ export function resolveLensParams(
     : clarityOptics
     ? clamp(clarityOptics.scatter * opaque, 0, 0.7)
     : clamp(f.scatter * opaque, 0, 0.7);
-  const scatter = reduced ? 0 : op ? clamp(Math.max(rawScatter, op.scatter), 0, 0.7) : rawScatter;
+  const scatter = reduced
+    ? 0
+    : op
+    ? clamp(op.scatter * clamp(0.75 + (clamp(cfg.blur, 0, 40) / 18) * 0.25, 0.62, 1.35), 0.12, 0.46)
+    : rawScatter;
 
   const rimScale = env.edgeAlphaScale ?? 1;
   const specScale = env.specularAlphaScale ?? 1;
@@ -429,7 +435,7 @@ export function resolveLensParams(
   const spec = clamp(
     (clarityOptics ? baseSpec : cfg.specularIntensity * baseSpec) * specScale * (1 + hover * 0.2 + press * 0.1),
     0,
-    1.4
+    1.45
   );
   const veilRgb: Rgb = op
     ? [op.baseRgb[0] / 255, op.baseRgb[1] / 255, op.baseRgb[2] / 255]
@@ -443,10 +449,10 @@ export function resolveLensParams(
     bevelPx,
     pullPx,
     dispersion,
-    saturation: op ? 1.04 : clarityOptics ? clarityOptics.webglSaturation : f.saturation,
+    saturation: op ? 1.10 : clarityOptics ? clarityOptics.webglSaturation : f.saturation,
     brightness: op ? 1.07 + hover * 0.02 + press * 0.02 : 1.02 + hover * 0.03 + press * 0.04,
     scatter,
-    envTint: reduced ? 0 : op ? 0.03 : clarityOptics ? clarityOptics.envTint : f.envTint,
+    envTint: reduced ? 0 : op ? 0.068 : clarityOptics ? clarityOptics.envTint : f.envTint,
     veil: veilRgb,
     veilBase,
     veilMax,
@@ -455,19 +461,19 @@ export function resolveLensParams(
     ambientMix,
     light: [cfg.lightDirection.x / len, cfg.lightDirection.y / len],
     shine: clamp(
-      (clarityOptics ? baseShine : baseShine * cfg.edgeLightingIntensity) * rimScale * (1 + hover * 0.1),
+      (clarityOptics ? baseShine : baseShine * cfg.edgeLightingIntensity) * rimScale * (op ? 1.22 : 1) * (1 + hover * 0.1),
       0,
       1
     ),
     rimIntensity: clamp(
-      (clarityOptics ? baseRim : baseRim * cfg.edgeLightingIntensity) * rimScale * (op ? 1.12 : 1),
+      (clarityOptics ? baseRim : baseRim * cfg.edgeLightingIntensity) * rimScale * (op ? 1.28 : 1),
       0,
       1
     ),
     specular: spec,
     innerShadow: op ? clamp(cfg.innerShadowIntensity * 0.28, 0, 0.14) : clamp01(cfg.innerShadowIntensity),
-    caustic: clamp((op ? 0.24 : 0.3) * spec, 0, 0.5),
-    grain: reduced ? 0 : op ? 0.006 : clarityOptics ? clarityOptics.grain : f.grain,
+    caustic: clamp((op ? 0.36 : 0.3) * spec, 0, 0.52),
+    grain: reduced ? 0 : op ? 0.003 : clarityOptics ? clarityOptics.grain : f.grain,
   };
 }
 

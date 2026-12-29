@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::native_diagnostics::dwm::query_dwm_timing;
+use crate::native_diagnostics::hwnd::enumerate_wintheme_windows;
 use crate::native_diagnostics::session::{
     classify_process_role, collect_process_tree, read_process_command_line, snapshot_all_processes,
     EnvironmentContext, ProcessTreeEntry,
@@ -18,6 +19,7 @@ use crate::platform::backdrop_capture::any_dxgi_change_intersects;
 use crate::platform::backdrop_sampler::{
     clamp_capture_box_to_monitor, pack_bgra_region_to_rgba, GdiRectCapturer,
 };
+use crate::platform::win32::Win32Platform;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -751,10 +753,44 @@ fn run_dxgi_capture_benchmark(env: &EnvironmentContext) -> Result<DxgiBenchOutco
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeWindowUpdateRate {
+    pub island_hwnd: Option<String>,
+    pub sample_count: usize,
+    pub window_ms: f64,
+    pub geometry_changes: usize,
+    pub geometry_updates_per_sec: f64,
+    pub style_changes: usize,
+    pub region_changes: usize,
+}
+
+#[cfg(target_os = "windows")]
+fn read_hwnd_ex_style(hwnd_raw: isize) -> Option<isize> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, IsWindow, GWL_EXSTYLE};
+    if hwnd_raw == 0 {
+        return None;
+    }
+    let hwnd = HWND(hwnd_raw as *mut std::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return None;
+        }
+        Some(GetWindowLongPtrW(hwnd, GWL_EXSTYLE))
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn read_hwnd_ex_style(_hwnd_raw: isize) -> Option<isize> {
+    None
+}
+
 pub fn run_perf_suite(
     env: &EnvironmentContext,
     artifact_dir: &Path,
     wpr_seconds: Option<u64>,
+    presentmon_seconds: Option<u64>,
     logs: &mut Vec<String>,
 ) -> Vec<TestCaseResult> {
     let mut results = Vec::new();
@@ -1013,11 +1049,55 @@ pub fn run_perf_suite(
         "totalGdiObjects": procs_start.iter().map(|p| p.gdi_objects).sum::<u32>(),
     }));
 
+    let live_island_hwnd = enumerate_wintheme_windows(&env.running_wintheme_pids)
+        .into_iter()
+        .find(|w| w.title.contains("WinTheme Dynamic Island"))
+        .map(|w| (w.hwnd, w.hwnd_raw));
+
+    let mut hwnd_samples = 0usize;
+    let mut hwnd_geo_changes = 0usize;
+    let mut hwnd_style_changes = 0usize;
+    let mut hwnd_region_changes = 0usize;
+    let mut prev_rect: Option<(i32, i32, i32, i32)> = None;
+    let mut prev_ex: Option<isize> = None;
+    let mut prev_rgn: Option<(&'static str, Option<(i32, i32, i32, i32)>)> = None;
+
     let mut procs_end = procs_start.clone();
     let mut unrelated_wv2_count = 0usize;
     let mut unrelated_wv2_ws_mb = 0.0f64;
+    let sub_ticks_per_step: u64 = 25;
+    let tick_ms = (WINDOW_MS / STEPS / sub_ticks_per_step).max(16);
     for step in 1..=STEPS {
-        std::thread::sleep(Duration::from_millis(WINDOW_MS / STEPS));
+        for _ in 0..sub_ticks_per_step {
+            if let Some((_, raw)) = live_island_hwnd {
+                let r = Win32Platform::get_window_physical_rect(raw);
+                let ex = read_hwnd_ex_style(raw);
+                let rgn_info = Win32Platform::read_overlay_region_info(raw);
+                let rgn = Some((rgn_info.kind, rgn_info.box_physical));
+                if let Some(cur_r) = r {
+                    if let Some(pr) = prev_rect {
+                        if pr != cur_r {
+                            hwnd_geo_changes += 1;
+                        }
+                    }
+                    prev_rect = Some(cur_r);
+                    hwnd_samples += 1;
+                }
+                if let Some(cur_ex) = ex {
+                    if let Some(pe) = prev_ex {
+                        if pe != cur_ex {
+                            hwnd_style_changes += 1;
+                        }
+                    }
+                    prev_ex = Some(cur_ex);
+                }
+                if prev_rgn.is_some() && prev_rgn != rgn {
+                    hwnd_region_changes += 1;
+                }
+                prev_rgn = rgn;
+            }
+            std::thread::sleep(Duration::from_millis(tick_ms));
+        }
         let (snap, u_cnt, u_ws) = snap_tree(&env.running_wintheme_pids);
         growth_timeline.push(serde_json::json!({
             "elapsedMs": (WINDOW_MS * step) / STEPS,
@@ -1033,6 +1113,19 @@ pub fn run_perf_suite(
     }
 
     let actual_window_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    let native_window_update_rate = NativeWindowUpdateRate {
+        island_hwnd: live_island_hwnd.as_ref().map(|(h, _)| h.clone()),
+        sample_count: hwnd_samples,
+        window_ms: actual_window_ms,
+        geometry_changes: hwnd_geo_changes,
+        geometry_updates_per_sec: if actual_window_ms > 0.0 {
+            (hwnd_geo_changes as f64) / (actual_window_ms / 1000.0)
+        } else {
+            0.0
+        },
+        style_changes: hwnd_style_changes,
+        region_changes: hwnd_region_changes,
+    };
     let dwm_b = query_dwm_timing();
 
     #[cfg(target_os = "windows")]
@@ -1192,6 +1285,7 @@ pub fn run_perf_suite(
             "winthemeTotalHandles": total_handles,
             "winthemeProcesses": per_process_breakdown,
             "growthTimeline": growth_timeline,
+            "nativeWindowUpdateRate": native_window_update_rate,
             "unrelatedOsWebView2Count": unrelated_wv2_count,
             "unrelatedOsWebView2WorkingSetMb": unrelated_wv2_ws_mb,
             "toolchain": tools,
@@ -1286,6 +1380,89 @@ pub fn run_perf_suite(
                 reason: Some("Windows Performance Recorder binary missing".into()),
                 needed_to_complete: Some(
                     "Install Windows Assessment and Deployment Kit (WPT).".into(),
+                ),
+                artifacts: vec![],
+                details: serde_json::json!({}),
+            });
+        }
+    }
+
+    // 5. Optional Intel PresentMon CSV frame-pacing capture when requested via `--presentmon-seconds N`
+    if let Some(secs) = presentmon_seconds {
+        let t3 = Instant::now();
+        if let Some(ref pm) = tools.presentmon_path {
+            let csv_path = artifact_dir.join("wintheme_presentmon.csv");
+            let dur_str = secs.clamp(1, 60).to_string();
+            let out = std::process::Command::new(pm)
+                .args([
+                    "--timed",
+                    &dur_str,
+                    "--terminate_after_timed",
+                    "--no_console_stats",
+                    "--output_file",
+                    &csv_path.to_string_lossy(),
+                ])
+                .output();
+            match out {
+                Ok(res) if res.status.success() && csv_path.exists() => {
+                    results.push(TestCaseResult {
+                        id: "perf.presentmon_capture".into(),
+                        suite: "perf".into(),
+                        name: "PresentMon Frame-Pacing & Present-Latency CSV Capture".into(),
+                        status: TestStatus::Pass,
+                        duration_ms: t3.elapsed().as_millis() as u64,
+                        summary: format!("Recorded {secs}s PresentMon CSV to {}", csv_path.display()),
+                        reason: None,
+                        needed_to_complete: None,
+                        artifacts: vec![csv_path.to_string_lossy().to_string()],
+                        details: serde_json::json!({ "presentMonPath": pm, "seconds": secs }),
+                    });
+                }
+                Ok(res) => {
+                    let stderr = String::from_utf8_lossy(&res.stderr).trim().to_string();
+                    results.push(TestCaseResult {
+                        id: "perf.presentmon_capture".into(),
+                        suite: "perf".into(),
+                        name: "PresentMon Frame-Pacing & Present-Latency CSV Capture".into(),
+                        status: TestStatus::Partial,
+                        duration_ms: t3.elapsed().as_millis() as u64,
+                        summary: format!("PresentMon exited non-zero (often requires elevation): {stderr}"),
+                        reason: Some(stderr),
+                        needed_to_complete: Some(
+                            "Run from an elevated PowerShell prompt on `WinSta0\\Default` with `--presentmon-seconds 5`."
+                                .into(),
+                        ),
+                        artifacts: vec![],
+                        details: serde_json::json!({ "presentMonPath": pm, "seconds": secs }),
+                    });
+                }
+                Err(err) => {
+                    results.push(TestCaseResult {
+                        id: "perf.presentmon_capture".into(),
+                        suite: "perf".into(),
+                        name: "PresentMon Frame-Pacing & Present-Latency CSV Capture".into(),
+                        status: TestStatus::Fail,
+                        duration_ms: t3.elapsed().as_millis() as u64,
+                        summary: format!("Failed to spawn PresentMon.exe: {err}"),
+                        reason: Some(err.to_string()),
+                        needed_to_complete: None,
+                        artifacts: vec![],
+                        details: serde_json::json!({}),
+                    });
+                }
+            }
+        } else {
+            results.push(TestCaseResult {
+                id: "perf.presentmon_capture".into(),
+                suite: "perf".into(),
+                name: "PresentMon Frame-Pacing & Present-Latency CSV Capture".into(),
+                status: TestStatus::NotTested,
+                duration_ms: t3.elapsed().as_millis() as u64,
+                summary: "PresentMon.exe not installed on host".into(),
+                reason: Some("PresentMon binary not found under Program Files".into()),
+                needed_to_complete: Some(
+                    "Install Intel PresentMon and re-run with `--presentmon-seconds 5` on `WinSta0\\Default`."
+                        .into(),
                 ),
                 artifacts: vec![],
                 details: serde_json::json!({}),

@@ -6,6 +6,7 @@ pub mod backdrop_sampler;
 pub mod bluetooth_battery;
 pub mod clipboard;
 pub mod displays;
+pub mod image_probe;
 pub mod local_player;
 pub mod media_session;
 pub mod media_site;

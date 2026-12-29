@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, ExternalLink, Loader2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useI18n } from '../../localization';
-import { formatDurationMs, MUSIC_PROVIDERS, PROVIDER_NAME } from '../../media/musicLibraryHelpers';
+import { formatDurationMs, isTrackList, MUSIC_PROVIDERS, PROVIDER_NAME } from '../../media/musicLibraryHelpers';
 import { tauriClient } from '../../services/tauriClient';
 import { useMusicLibraryStore } from '../../stores/useMusicLibraryStore';
 import type {
@@ -60,6 +60,8 @@ function PlaylistDetail({ playlist, onClose }: { playlist: ImportedPlaylist; onC
 
   const provider = PROVIDER_NAME[playlist.provider];
   const syncing = Boolean(sync && !sync.error);
+  // Made from pasted song links: no playlist page behind it, and no artist names.
+  const list = isTrackList(playlist);
 
   return (
     <motion.div
@@ -89,11 +91,13 @@ function PlaylistDetail({ playlist, onClose }: { playlist: ImportedPlaylist; onC
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <StudioButton size="sm" onClick={() => open()}>
-            <ExternalLink className="h-3 w-3" />
-            {t('library:detail.open', { provider })}
-          </StudioButton>
-          {syncing ? (
+          {!list && (
+            <StudioButton size="sm" onClick={() => open()}>
+              <ExternalLink className="h-3 w-3" />
+              {t('library:detail.open', { provider })}
+            </StudioButton>
+          )}
+          {list ? null : syncing ? (
             <StudioButton size="sm" variant="ghost" onClick={() => void cancelResync(playlist.id)}>
               <Loader2 className="h-3 w-3 animate-spin" />
               {t('library:detail.resyncing')}
@@ -181,10 +185,12 @@ function PlaylistDetail({ playlist, onClose }: { playlist: ImportedPlaylist; onC
                 <span className="block truncate font-medium text-[var(--text-primary)]">
                   {track.title || t(`library:availability.${track.availability}`)}
                 </span>
-                <span className="block truncate text-[11px] text-[var(--text-secondary)]">
-                  {track.artist || t('library:detail.unknownArtist')}
-                  {track.album ? ` · ${track.album}` : ''}
-                </span>
+                {(track.artist || !list) && (
+                  <span className="block truncate text-[11px] text-[var(--text-secondary)]">
+                    {track.artist || t('library:detail.unknownArtist')}
+                    {track.album ? ` · ${track.album}` : ''}
+                  </span>
+                )}
               </span>
               {track.title && <AvailabilityTag availability={track.availability} />}
               <span className="w-10 shrink-0 text-right font-tabular text-[10.5px] text-[var(--text-muted)]">

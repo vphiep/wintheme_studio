@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { spinTiming } from '../../animations/framePacing';
+import { useAlignedSpin } from '../../animations/useAlignedSpin';
 import { I18nEngine } from '../../localization';
 import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useMediaTimeline } from '../../media/useMediaTimeline';
@@ -19,8 +21,10 @@ export function VinylArtwork({
 }) {
   const label = Math.round(sizePx * 0.62);
   const artUrl = resolveEffectiveMediaArtwork(media).primaryUrl;
+  const discRef = useAlignedSpin<HTMLDivElement>(media.is_playing);
   return (
     <div
+      ref={discRef}
       aria-hidden
       className="island-vinyl relative z-10 shrink-0 rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
       style={{
@@ -28,6 +32,7 @@ export function VinylArtwork({
         height: sizePx,
         background:
           'repeating-radial-gradient(circle at 50% 50%, #0b0b0d 0px, #0b0b0d 1.4px, #1c1c21 1.8px, #0b0b0d 2.6px)',
+        animationTimingFunction: spinTiming(sizePx, 6),
         animationPlayState: media.is_playing ? 'running' : 'paused',
       }}
     >

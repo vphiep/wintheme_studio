@@ -15,6 +15,8 @@ interface AudioVisualizerCanvasProps {
   pixelBudget?: number;
   /** Orb mode: draw the orb in the middle of the canvas (fullscreen stages) instead of to the right. */
   centred?: boolean;
+  /** Rewrites live frames before they are drawn (the fullscreen player's `studioFeed`). */
+  transform?: (frame: AudioSpectrumFrame) => AudioSpectrumFrame;
   className?: string;
 }
 
@@ -26,6 +28,7 @@ export function AudioVisualizerCanvas({
   paused = false,
   pixelBudget = 0,
   centred = false,
+  transform,
   className = '',
 }: AudioVisualizerCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -36,6 +39,8 @@ export function AudioVisualizerCanvas({
   isPlayingRef.current = isPlaying;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
   const liveBusActiveRef = useRef(false);
 
   useEffect(() => {
@@ -171,7 +176,7 @@ export function AudioVisualizerCanvas({
     () =>
       subscribeSpectrum((next) => {
         liveBusActiveRef.current = true;
-        engineRef.current?.setAudioFrame(next, isPlayingRef.current);
+        engineRef.current?.setAudioFrame(transformRef.current?.(next) ?? next, isPlayingRef.current);
       }),
     []
   );

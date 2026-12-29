@@ -80,11 +80,14 @@ API v3 only, and set a quota alert in Google Cloud. Users can always supply thei
   `LM` are not available through the API. Each import costs quota (about one unit per 50
   items for listing, plus enrichment calls).
 * **Spotify.**
-  * Since February 2026, `/playlists/{id}/items` only returns track lists for playlists the
-    signed-in user owns or collaborates on. Spotify-made editorial and algorithmic playlists
-    return 404.
-  * While the app is in Development Mode, only the developer plus up to 5 allowlisted users
-    can sign in. Wider access needs Spotify's extended-quota approval.
+  * `/playlists/{id}/items` returns track lists of the signed-in user's playlists and of other
+    people's public ones. (The February 2026 changelog limited it to owned and collaborative
+    playlists; the December 2026 changelog corrected that.) The contents of Spotify-made
+    editorial and algorithmic playlists are not available.
+  * New apps are on the Personal tier (formerly Development Mode): the owner, who needs
+    Spotify Premium, plus up to 5 other users, for non-commercial use. Shipping one Client ID to more people needs the Business
+    tier: a registered business and Spotify's KYB verification. Until then every user can
+    enter their own Client ID, in Library → Services & credentials.
   * `spotify.link` short links aren't resolved; users should paste the full `open.spotify.com`
     link.
 * **SoundCloud.**
@@ -103,6 +106,18 @@ scrape pages or call undocumented endpoints.
   link or an Internet shortcut (`.url`), or scan a QR code with the camera. When there is no
   camera or access is denied, a QR image can be chosen instead. Frames are decoded locally:
   `BarcodeDetector` where the WebView has it, otherwise `jsQR`, which is loaded on demand.
+* Once Spotify is connected, the user's own playlists are listed under the import box
+  (`music_import_account_playlists`, `/me/playlists`), so no link is needed. Playlists made by
+  Spotify are left out because their contents can't be read.
+* A build without a Spotify Client ID shows a three-step setup (open the dashboard, copy the
+  redirect address, paste the Client ID) that ends in the sign-in.
+* Several Spotify songs copied together (Ctrl+A, Ctrl+C in a playlist) can be pasted as one
+  list, without a Client ID or sign-in. Each song's title and cover come from Spotify's public
+  [oEmbed endpoint](https://developer.spotify.com/documentation/embeds/reference/oembed), which
+  has no artist or length. Up to 500 songs per list, one request each. The user names the list;
+  it has no playlist page, so it can't be opened or re-synced as a whole. Pasting the same songs
+  again updates the same entry.
+* A link to a playlist that looks Spotify-made (`37i9dQZF1…`) shows how to copy its songs.
 * The provider is detected automatically. Tracks, albums, profiles, mixes and personal lists
   are recognised and explained rather than imported.
 * Errors carry a code, and the UI offers the one useful action for each: sign in, set up

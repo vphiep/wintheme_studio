@@ -10,12 +10,14 @@ import { accessibleSpring } from '../../animations/reduced-motion';
 import { useForegroundTransition, useGlassSurface } from '../../design-system/liquid-glass';
 import { TYPOGRAPHY_TOKENS } from '../../design-system/typography';
 import type { GlassMaterialVariant, IslandThemeId } from '../../types/liquidGlass';
+import { useIslandAppearanceContext } from './islandAppearanceContext';
 import { resolveAccessoryThemeOverrides } from './islandThemes';
 
 interface SideHudPillProps {
   icon: ReactNode;
   value: number; // 0..100
   label: string;
+  kind?: 'volume' | 'brightness';
   variant?: GlassMaterialVariant;
   tintHex?: string;
   themeId?: IslandThemeId;
@@ -35,6 +37,7 @@ export function SideHudPill({
   icon,
   value,
   label,
+  kind = 'volume',
   variant,
   tintHex,
   themeId,
@@ -45,32 +48,46 @@ export function SideHudPill({
   onActivity,
 }: SideHudPillProps) {
   const { getSpring, reducedMotion } = useMotionEngine();
+  const appearanceCtx = useIslandAppearanceContext();
   const spring = accessibleSpring(getSpring('smooth'), reducedMotion);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const fallbackTone = isLightSurface ? 'light' : 'dark';
-  const themeOverride = resolveAccessoryThemeOverrides(themeId, {
+  const effectiveThemeId = themeId ?? appearanceCtx?.themeId;
+  const fallbackTone =
+    isLightSurface !== undefined
+      ? isLightSurface
+        ? 'light'
+        : 'dark'
+      : appearanceCtx?.tone ?? 'dark';
+  const themeOverride = resolveAccessoryThemeOverrides(effectiveThemeId, {
     tone: fallbackTone,
-    accentHex: tintHex,
+    accentHex: tintHex ?? appearanceCtx?.accentHex,
   });
   const ctrl = themeOverride.controlTokens;
+  const isBrightness = kind === 'brightness';
+  const activeFillAccent = isBrightness ? ctrl.controlBrightnessAccent : ctrl.controlIconAccent;
   const resolvedAppearance =
     themeOverride.toneOverride ??
-    (isLightSurface === undefined ? undefined : isLightSurface ? 'light' : 'dark');
+    (isLightSurface === undefined
+      ? appearanceCtx?.tone && appearanceCtx.tone !== 'adaptive'
+        ? appearanceCtx.tone
+        : undefined
+      : isLightSurface
+      ? 'light'
+      : 'dark');
 
   const glass = useGlassSurface({
     role: 'floating-pill',
     preset: variant,
     borderRadius: 999,
     appearance: resolvedAppearance,
-    tint: tintHex,
+    tint: activeFillAccent,
     isDesktopOverlay,
   });
   useForegroundTransition(surfaceRef, glass.foregroundCssVars, undefined, reducedMotion);
 
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
-  const isLightCtrl = ctrl.polarity === 'light';
 
   const computeFromPointer = (clientX: number): number => {
     const el = trackRef.current;
@@ -149,7 +166,7 @@ export function SideHudPill({
           onActivity?.();
           onIconClick?.();
         }}
-        style={{ color: ctrl.controlIcon }}
+        style={{ color: isBrightness ? ctrl.controlBrightnessAccent : ctrl.controlIcon }}
         className="relative z-10 flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition hover:bg-glass-hover"
         aria-label={label}
       >
@@ -173,22 +190,22 @@ export function SideHudPill({
         <div
           className="relative h-[5px] w-full rounded-full"
           style={{
-            backgroundColor: isLightCtrl ? 'rgba(22, 23, 26, 0.14)' : 'var(--glass-track-bg)',
+            backgroundColor: ctrl.controlSliderTrack,
           }}
         >
           <div
             className="h-full rounded-full transition-[width] duration-75"
             style={{
               width: `${clamped}%`,
-              backgroundColor: ctrl.controlText,
+              background: isBrightness ? ctrl.controlBrightnessTrackGradient : activeFillAccent,
             }}
           />
           <span
             className="pointer-events-none absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full shadow"
             style={{
               left: `${clamped}%`,
-              backgroundColor: '#FFFFFF',
-              border: `1px solid ${ctrl.controlBorder}`,
+              backgroundColor: ctrl.controlSliderThumbBackground,
+              border: `1.5px solid ${activeFillAccent}`,
               transform: `translate(-50%, -50%) scale(${dragging ? 1.15 : 1})`,
               transition: 'transform 120ms ease',
             }}

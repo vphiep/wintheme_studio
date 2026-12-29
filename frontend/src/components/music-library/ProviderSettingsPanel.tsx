@@ -6,6 +6,7 @@ import { useMusicLibraryStore } from '../../stores/useMusicLibraryStore';
 import type { ProviderOverview } from '../../types/musicLibrary';
 import { StudioAdvancedSection, StudioBadge, StudioButton } from '../studio/StudioPrimitives';
 import { ProviderBadge } from './shared';
+import { SpotifySetup } from './SpotifySetup';
 
 const inputClass =
   'h-8 min-w-0 flex-1 rounded-lg border border-[var(--border-default)] bg-[var(--surface-2)] px-2.5 text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-white/50';
@@ -67,6 +68,7 @@ export function ProviderSettingsPanel({ defaultOpen }: { defaultOpen: boolean })
   const spotifyConnecting = useMusicLibraryStore((s) => s.spotifyConnecting);
   const connectSpotify = useMusicLibraryStore((s) => s.connectSpotify);
   const loadSettings = useMusicLibraryStore((s) => s.loadSettings);
+  const saveSpotifyClientId = useMusicLibraryStore((s) => s.saveSpotifyClientId);
   const saveYoutubeKey = useMusicLibraryStore((s) => s.saveYoutubeKey);
   const saveSoundcloud = useMusicLibraryStore((s) => s.saveSoundcloud);
   const [ytKey, setYtKey] = useState('');
@@ -148,9 +150,7 @@ export function ProviderSettingsPanel({ defaultOpen }: { defaultOpen: boolean })
             {spotify && spotifyStatus && (
               <ProviderCard overview={spotify}>
                 {spotify.access.state === 'not_configured' ? (
-                  <p className="text-[11px] text-[var(--text-secondary)]">
-                    {t('library:providers.spotifyNotConfigured')}
-                  </p>
+                  <SpotifySetup redirectUri={spotifyStatus.redirect_uri} inputClass={inputClass} />
                 ) : spotifyStatus.connected && spotify.access.state === 'ready' ? (
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-[11px] text-[var(--text-primary)]">
@@ -184,6 +184,13 @@ export function ProviderSettingsPanel({ defaultOpen }: { defaultOpen: boolean })
                         ? t('library:import.reconsent')
                         : t('library:import.signIn', { provider: 'Spotify' })}
                   </StudioButton>
+                )}
+                {spotifyStatus.client_id_source === 'user' && (
+                  <div className="mt-1.5">
+                    <StudioButton size="sm" variant="ghost" onClick={() => void saveSpotifyClientId('')}>
+                      {t('library:providers.spotifySetup.change')}
+                    </StudioButton>
+                  </div>
                 )}
               </ProviderCard>
             )}

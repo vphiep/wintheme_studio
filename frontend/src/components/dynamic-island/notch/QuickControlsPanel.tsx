@@ -21,7 +21,9 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../../../localization';
 import { tauriClient } from '../../../services/tauriClient';
-import type { QuickControlsSnapshot } from '../../../types/liquidGlass';
+import type { IslandThemeId, QuickControlsSnapshot } from '../../../types/liquidGlass';
+import { useIslandAppearanceContext } from '../islandAppearanceContext';
+import { resolveIslandControlTokens } from '../islandThemes';
 import {
   BluetoothSubView,
   DeviceChooserSubView,
@@ -50,6 +52,7 @@ export function QuickControlsPanel({
   localMic,
   localBrightness,
   darkMode,
+  themeId,
   activeColor,
   onChangeActiveColor,
   onVolumeChange,
@@ -64,6 +67,7 @@ export function QuickControlsPanel({
   localMic: boolean;
   localBrightness: number;
   darkMode: boolean;
+  themeId?: IslandThemeId;
   activeColor?: string;
   onChangeActiveColor?: (color: string) => void;
   onVolumeChange: (val: number) => void;
@@ -76,6 +80,16 @@ export function QuickControlsPanel({
 }) {
   const { t } = useI18n();
   const activeTone = getQuickActiveTone(activeColor);
+  const appearanceCtx = useIslandAppearanceContext();
+  const effectiveThemeId = themeId ?? appearanceCtx?.themeId;
+  const ctrl = resolveIslandControlTokens(effectiveThemeId, {
+    tone: appearanceCtx?.tone ?? (darkMode ? 'dark' : 'light'),
+    accentHex: activeTone.hex,
+  });
+  const sliderVolumeFill =
+    ctrl.themeId === 'opaline-milk' || ctrl.themeId === 'minimal-ink'
+      ? ctrl.controlIconAccent
+      : activeTone.hex;
   const [page, setPage] = useState<0 | 1>(0);
   const [subView, setSubView] = useState<QuickControlsSubView>('grid');
   const lastWheelAtRef = useRef(0);
@@ -487,7 +501,11 @@ export function QuickControlsPanel({
       {/* Left Column: Volume + Output/Mixer, Brightness, and Mic Chooser */}
       <div className="flex w-[42%] min-w-0 flex-col justify-between gap-1.5">
         {/* Volume Card */}
-        <div className="flex flex-1 flex-col justify-between rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-2">
+        <div
+          data-island-theme={ctrl.themeId}
+          data-quick-control="volume"
+          className="flex flex-1 flex-col justify-between rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-2"
+        >
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5">
               <button
@@ -502,9 +520,9 @@ export function QuickControlsPanel({
                 aria-label={t('dynamic-island:notch.muted')}
               >
                 {localMuted || localVol === 0 ? (
-                  <VolumeX className="h-3 w-3 text-fg-danger" />
+                  <VolumeX className="h-3 w-3" style={{ color: ctrl.controlDangerColor }} />
                 ) : (
-                  <Volume2 className="h-3 w-3" />
+                  <Volume2 className="h-3 w-3" style={{ color: ctrl.controlIcon }} />
                 )}
               </button>
               <span className="text-[11.5px] font-semibold text-fg-primary">
@@ -518,14 +536,21 @@ export function QuickControlsPanel({
 
           {/* Volume Slider */}
           <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
-            <div className="relative h-[4px] w-full rounded-full bg-glass-track">
+            <div
+              className="relative h-[4px] w-full rounded-full"
+              style={{ backgroundColor: ctrl.controlSliderTrack }}
+            >
               <div
                 className="h-full rounded-full"
-                style={{ width: `${displayVol}%`, backgroundColor: activeTone.hex }}
+                style={{ width: `${displayVol}%`, backgroundColor: sliderVolumeFill }}
               />
               <div
-                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-glass-border-strong bg-white shadow"
-                style={{ left: `${displayVol}%` }}
+                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full shadow"
+                style={{
+                  left: `${displayVol}%`,
+                  backgroundColor: ctrl.controlSliderThumbBackground,
+                  border: `1.5px solid ${sliderVolumeFill}`,
+                }}
               />
             </div>
             <input
@@ -619,10 +644,17 @@ export function QuickControlsPanel({
         </div>
 
         {/* Brightness Card */}
-        <div className="flex flex-col justify-between gap-1 rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-1.5">
+        <div
+          data-island-theme={ctrl.themeId}
+          data-quick-control="brightness"
+          className="flex flex-col justify-between gap-1 rounded-2xl border border-glass-border bg-glass-subtle px-2.5 py-1.5"
+        >
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5">
-              <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-glass-subtle text-fg-icon">
+              <div
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-glass-subtle"
+                style={{ color: ctrl.controlBrightnessAccent }}
+              >
                 <Sun className="h-3 w-3" />
               </div>
               <span className="text-[11.5px] font-semibold text-fg-primary">
@@ -651,14 +683,24 @@ export function QuickControlsPanel({
           </div>
 
           <div className="relative flex items-center py-0.5" onPointerDown={(e) => e.stopPropagation()}>
-            <div className="relative h-[4px] w-full rounded-full bg-glass-track">
+            <div
+              className="relative h-[4px] w-full rounded-full"
+              style={{ backgroundColor: ctrl.controlSliderTrack }}
+            >
               <div
                 className="h-full rounded-full"
-                style={{ width: `${localBrightness}%`, backgroundColor: activeTone.hex }}
+                style={{
+                  width: `${localBrightness}%`,
+                  background: ctrl.controlBrightnessTrackGradient,
+                }}
               />
               <div
-                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-glass-border-strong bg-white shadow"
-                style={{ left: `${localBrightness}%` }}
+                className="pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full shadow"
+                style={{
+                  left: `${localBrightness}%`,
+                  backgroundColor: ctrl.controlSliderThumbBackground,
+                  border: `1.5px solid ${ctrl.controlBrightnessAccent}`,
+                }}
               />
             </div>
             <input

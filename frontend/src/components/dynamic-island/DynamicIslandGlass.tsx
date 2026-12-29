@@ -73,6 +73,7 @@ import {
 } from '../../animations/entrance/entrance-presets';
 import type {
   AudioSpectrumFrame,
+  CosmicFluidAnimationMode,
   GlassMaterialVariant,
   IslandThemeId,
   LightingStudioConfig,
@@ -85,9 +86,13 @@ import {
 import { AudioReactiveGlow } from './lighting/AudioReactiveGlow';
 import { glowColorFromArtwork, musicGlowStrength, musicGlowTarget, stepMusicGlow } from './lighting/musicEdgeGlow';
 import { getLatestSpectrum, subscribeSpectrum } from '../../media/spectrumBus';
+import { FramePacer, nextGridWait } from '../../animations/framePacing';
 import type { IslandEdgeCue } from './notch/islandHudQueue';
 import { GlassReflection } from './lighting/GlassReflection';
 import { AudioVisualizer } from './visualizer/AudioVisualizer';
+import { CosmicFluidArtworkLayer } from './artwork/CosmicFluidArtworkLayer';
+import { StarryNightArtworkLayer } from './artwork/StarryNightArtworkLayer';
+import type { CosmicIslandVisualState } from './artwork/cosmicFluidModel';
 import {
   resolveAdaptiveVisualizerPalette,
   type VisualizerBackgroundSample,
@@ -113,6 +118,7 @@ interface DynamicIslandGlassProps {
   children: ReactNode;
   variant?: GlassMaterialVariant;
   themeId?: IslandThemeId;
+  cosmicAnimationMode?: CosmicFluidAnimationMode;
   tone?: 'dark' | 'light' | 'adaptive';
   silhouette?: 'notch' | 'dynamic_island';
   animationSpeed?: number;
@@ -161,6 +167,10 @@ interface DynamicIslandGlassProps {
   shakeSeq?: number;
   /** Optional draft spring physics override (used by Motion & Glass Test Lab). */
   springOverride?: { stiffness: number; damping: number; mass: number } | null;
+  /** Semantic presentation state for artwork-driven surfaces (idle / hover / media / expanded / notification). */
+  visualState?: CosmicIslandVisualState;
+  /** True when the Island overlay is hidden/parked so animated artwork layers pause cleanly. */
+  hidden?: boolean;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   onMouseMove?: () => void;
@@ -176,6 +186,7 @@ export function DynamicIslandGlass({
   children,
   variant = 'regular',
   themeId = 'liquid-glass',
+  cosmicAnimationMode = '2.5d',
   tone = 'adaptive',
   silhouette = 'dynamic_island',
   animationSpeed = 1.0,
@@ -204,6 +215,8 @@ export function DynamicIslandGlass({
   edgeCue = null,
   shakeSeq = 0,
   springOverride = null,
+  visualState,
+  hidden = false,
   onMouseEnter,
   onMouseLeave,
   onMouseMove,
@@ -235,6 +248,11 @@ export function DynamicIslandGlass({
   const targetOuterW = isNotchSilhouette ? width + NOTCH_EAR_PX * 2 : width;
 
   const islandTheme = useMemo(() => getIslandTheme(themeId), [themeId]);
+  const artworkTheme = islandTheme.artworkTheme;
+  const isArtworkSurface = Boolean(artworkTheme);
+  const resolvedArtworkState: CosmicIslandVisualState =
+    visualState ?? (isPlaying ? 'media' : hovered ? 'hover' : height >= 140 ? 'expanded' : 'idle');
+  const pointerNormRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const materialSettings = useMemo(() => normalizeIslandGlassSettings(material), [material]);
   // Live lens: the real desktop behind the glass, streamed natively into a canvas inside the
   // surface so it can be refracted & frosted (a transparent window cannot see the desktop).
@@ -379,26 +397,39 @@ export function DynamicIslandGlass({
     hasCustomGlobalTint ||
     isTintedFamily;
 
+  // When an enclosed living artwork fills the glass shell (e.g. Cosmic Fluid or The Starry Night),
+  // foreground typography sits on the dark artwork interior + selective legibility scrim rather
+  // than raw bright desktop wallpaper behind the shell.
+  const effectiveOpticsBackdrop: BackdropProbe | null = useMemo(
+    () =>
+      isArtworkSurface
+        ? { luminance: 0.14, color: artworkTheme === 'starry-night-3d' ? '#101C3A' : '#101830', contrast: 0.55 }
+        : backdrop,
+    [isArtworkSurface, artworkTheme, backdrop]
+  );
+
   const integratedGlassInput: GlassMaterialInput = useMemo(
     () => ({
       preset: variant,
       borderRadius: radius,
       appearance: resolvedPolarity,
-      backgroundLuminance: backdrop?.luminance ?? (resolvedPolarity === 'light' ? 0.82 : 0.18),
-      backgroundColor: backdrop?.color,
+      backgroundLuminance:
+        effectiveOpticsBackdrop?.luminance ?? (resolvedPolarity === 'light' ? 0.82 : 0.18),
+      backgroundColor: effectiveOpticsBackdrop?.color,
       tint: shouldApplyChromaticTint ? effectiveAmbientHex : undefined,
-      canSampleBackdrop: !isDesktopOverlay && islandTheme.surfaceStyle !== 'matte',
+      canSampleBackdrop: !isDesktopOverlay && islandTheme.surfaceStyle !== 'matte' && !isArtworkSurface,
     }),
     [
       variant,
       radius,
       resolvedPolarity,
-      backdrop?.luminance,
-      backdrop?.color,
+      effectiveOpticsBackdrop?.luminance,
+      effectiveOpticsBackdrop?.color,
       shouldApplyChromaticTint,
       effectiveAmbientHex,
       isDesktopOverlay,
       islandTheme.surfaceStyle,
+      isArtworkSurface,
     ]
   );
 
@@ -587,12 +618,12 @@ export function DynamicIslandGlass({
       resolveLiquidGlassOptics(materialConfig, {
         isLightSurface: isLight,
         previousForegroundScheme: shownSchemeRef.current,
-        backdrop,
+        backdrop: effectiveOpticsBackdrop,
         hovered,
         pressed,
         // Only the in-app preview has real HTML behind it; a transparent top-level WebView2
         // window cannot see the desktop, so backdrop sampling there is done natively instead.
-        canSampleBackdrop: !isDesktopOverlay && islandTheme.surfaceStyle !== 'matte',
+        canSampleBackdrop: !isDesktopOverlay && islandTheme.surfaceStyle !== 'matte' && !isArtworkSurface,
         liveLens,
         hasAmbientSource,
         quality: resolved.config.performanceQuality,
@@ -608,10 +639,11 @@ export function DynamicIslandGlass({
     [
       materialConfig,
       isLight,
-      backdrop,
+      effectiveOpticsBackdrop,
       hovered,
       pressed,
       isDesktopOverlay,
+      isArtworkSurface,
       liveLens,
       hasAmbientSource,
       resolved.config.performanceQuality,
@@ -885,6 +917,10 @@ export function DynamicIslandGlass({
   const fillPathRef = useRef<SVGPathElement | null>(null);
   const edgePathRef = useRef<SVGPathElement | null>(null);
   const topEdgePathRef = useRef<SVGPathElement | null>(null);
+  /** Closed contour for the edge cues when detached (open, like `edge`, while attached as a Notch). */
+  const ringPathRef = useRef<SVGPathElement | null>(null);
+  /** Top closure of the music glow (halo + core), shown by the same rule as the rim's. */
+  const glowTopRefs = useRef<(SVGPathElement | null)[]>([null, null]);
   const bodySvgRef = useRef<SVGSVGElement | null>(null);
   const opticsSvgRef = useRef<SVGSVGElement | null>(null);
   const tintUseRef = useRef<SVGUseElement | null>(null);
@@ -1518,6 +1554,12 @@ export function DynamicIslandGlass({
         topEdgePathRef.current.setAttribute('d', topEdgePath);
         topEdgePathRef.current.style.opacity = topEdgeOpacity.toFixed(3);
       }
+      ringPathRef.current?.setAttribute('d', attach <= 0.001 ? fillPath : edgePath);
+      for (const el of glowTopRefs.current) {
+        if (!el) continue;
+        el.setAttribute('d', topEdgePath);
+        el.style.opacity = topEdgeOpacity.toFixed(3);
+      }
       // Scale inner-shadow & sheen stroke widths down proportionally on tiny entrance beads/drips
       // so thick blurs never turn small droplets or cusps muddy.
       // Loading dots are much smaller than their box: scale with the dots, not the box.
@@ -1692,7 +1734,7 @@ export function DynamicIslandGlass({
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
 
-  // ── Music edge glow: intensity follows the beat at frame rate, without React renders ──
+  // ── Music edge glow: intensity follows the beat at ~30 fps, without React renders ──
   // Mounted for the whole media session; playback only moves the target, so a pause, a quiet
   // passage or a brief playback-state blip fades smoothly instead of popping on and off.
   const musicGlowMounted = musicGlow && hasMediaSession;
@@ -1722,9 +1764,9 @@ export function DynamicIslandGlass({
       latest = frame;
     });
     let last = performance.now();
-    let lastWriteAt = 0;
     let lastWrittenOpacity = -1;
-    let raf = requestAnimationFrame(function tick(now) {
+    const pacer = new FramePacer();
+    pacer.request(function tick(now) {
       const level = stepMusicGlow(
         musicGlowLevelRef.current,
         musicGlowTarget(latest, glowPlaying, now),
@@ -1741,17 +1783,16 @@ export function DynamicIslandGlass({
         return;
       }
       const nextOpacity = level * musicGlowPeak;
-      // Throttle SVG `<feGaussianBlur>` opacity writes to <=60 Hz and skip sub-perceptible deltas
-      // so 120-200 Hz displays don't re-rasterize the blurred edge halo 200 times per second.
-      if (now - lastWriteAt >= 16 && Math.abs(nextOpacity - lastWrittenOpacity) >= 0.008) {
+      // The audio analysis arrives ~30 times a second: following it faster only recomposites the
+      // blurred halo (and wakes the page) on every refresh of a 120-200 Hz display.
+      if (Math.abs(nextOpacity - lastWrittenOpacity) >= 0.008) {
         el.style.opacity = nextOpacity.toFixed(3);
         lastWrittenOpacity = nextOpacity;
-        lastWriteAt = now;
       }
-      raf = requestAnimationFrame(tick);
+      pacer.request(tick, nextGridWait(now));
     });
     return () => {
-      cancelAnimationFrame(raf);
+      pacer.cancel();
       unsubscribe();
     };
   }, [musicGlowMounted, glowPlaying, reducedMotion, musicGlowPeak]);
@@ -2080,6 +2121,7 @@ export function DynamicIslandGlass({
     const fm = fluidMotionRef.current;
     pointerXMv.set(px);
     pointerYMv.set(py);
+    pointerNormRef.current = { x: px, y: py };
     const targetMix = Math.min(1, 0.55 + fm * 0.45);
     if (Math.abs(pointerMixTargetRef.current - targetMix) > 0.01) {
       pointerMixTargetRef.current = targetMix;
@@ -2144,6 +2186,7 @@ export function DynamicIslandGlass({
       pointerGlareRafRef.current = null;
     }
     pendingPointerPosRef.current = null;
+    pointerNormRef.current = { x: 0.5, y: 0.5 };
     onMouseLeave?.();
     pointerMixTargetRef.current = 0;
     pointerMixControlRef.current = animate(pointerMixMv, 0, {
@@ -2370,7 +2413,7 @@ export function DynamicIslandGlass({
         {/* In-app Stage backdrop blur (sits as a sibling before lensRimRef so neither forms a backdrop root over the other).
             `borderRadius: 'inherit'` is mandatory in Chromium/Blink: an isolated `overflow: hidden; border-radius`
             parent does NOT clip a child's `backdrop-filter` rectangle unless the child carries matching radii. */}
-        {optics.backdrop.enabled && !glOn && (
+        {optics.backdrop.enabled && !glOn && !isArtworkSurface && (
           <div
             ref={baseBackdropRef}
             aria-hidden
@@ -2384,7 +2427,7 @@ export function DynamicIslandGlass({
         )}
 
         {/* Fresnel Perimeter Lens Ring: sharpens, saturates, and brightens the curved glass bezel */}
-        {(!isDesktopOverlay || liveLens) && !glOn && optics.lensRim.enabled && (
+        {(!isDesktopOverlay || liveLens) && !glOn && !isArtworkSurface && optics.lensRim.enabled && (
           <div
             ref={lensRimRef}
             aria-hidden
@@ -2398,7 +2441,7 @@ export function DynamicIslandGlass({
         )}
 
         {/* Desktop Overlay spatial backdrop field: blurred & displaced by the curved lens map */}
-        {spatialBackdropBackground && (
+        {spatialBackdropBackground && !isArtworkSurface && (
           <div
             ref={backdropMeshRef}
             aria-hidden
@@ -2432,14 +2475,20 @@ export function DynamicIslandGlass({
             <path id={ids.fill} ref={fillPathRef} d={initialPaths.fillPath} />
             {/* pathLength normalises dash lengths for the edge cue's running light. */}
             <path id={ids.edge} ref={edgePathRef} d={initialPaths.edgePath} pathLength={100} />
+            <path
+              id={`${ids.edge}-ring`}
+              ref={ringPathRef}
+              d={initialPaths.topEdgeOpacity >= 0.999 ? initialPaths.fillPath : initialPaths.edgePath}
+              pathLength={100}
+            />
             <clipPath id={ids.clip}>
               <use href={`#${ids.fill}`} />
             </clipPath>
-            {/* Thickness shading: lit face -> body -> shaded face along the light axis */}
+            {/* Thickness shading: clearer luminous center with slightly denser meniscus edges */}
             <linearGradient id={ids.body} ref={bodyGradRef} x1={ax.x1} y1={ax.y1} x2={ax.x2} y2={ax.y2}>
-              {stop(0, optics.body.litColor, optics.body.alpha)}
-              {stop(0.42, optics.body.baseColor, optics.body.alpha)}
-              {stop(1, optics.body.shadeColor, Math.min(1, optics.body.alpha + 0.04))}
+              {stop(0, optics.body.litColor, Math.min(1, optics.body.alpha * 1.04))}
+              {stop(0.46, optics.body.baseColor, Math.max(0.04, optics.body.alpha * 0.90))}
+              {stop(1, optics.body.shadeColor, Math.min(1, optics.body.alpha * 1.06 + 0.02))}
             </linearGradient>
             {/* Subtle grazing environmental reflection weighted toward the curved meniscus */}
             <radialGradient id={ids.tint} cx="0.5" cy="0.5" r="0.72">
@@ -2451,7 +2500,7 @@ export function DynamicIslandGlass({
           {/* LAYER 1/2 — refractive glass body (keep <defs> always active for shared clip/paths) */}
           <g
             style={{
-              visibility: glOn ? 'hidden' : 'visible',
+              visibility: glOn || isArtworkSurface ? 'hidden' : 'visible',
               transition: reducedMotion
                 ? undefined
                 : glOn
@@ -2463,6 +2512,47 @@ export function DynamicIslandGlass({
             <use ref={tintUseRef} href={`#${ids.fill}`} fill={`url(#${ids.tint})`} />
           </g>
         </svg>
+
+        {/* Predefined living artwork surfaces enclosed inside the unified Liquid Glass clip */}
+        {artworkTheme === 'cosmic-fluid' && (
+          <CosmicFluidArtworkLayer
+            width={targetOuterW}
+            height={height}
+            radius={radius}
+            animationMode={cosmicAnimationMode}
+            visualState={resolvedArtworkState}
+            hovered={hovered}
+            isPlaying={isPlaying}
+            audioReactivityEnabled={lighting.audio_reactivity_enabled}
+            spectrum={spectrum}
+            refraction={themeModulatedSettings.refraction}
+            specular={themeModulatedSettings.specular_intensity}
+            edgeLighting={themeModulatedSettings.edge_lighting_intensity}
+            performanceQuality={glassTheme.performanceQuality}
+            reducedMotion={reducedMotion}
+            hidden={hidden}
+            pointerRef={pointerNormRef}
+          />
+        )}
+        {artworkTheme === 'starry-night-3d' && (
+          <StarryNightArtworkLayer
+            width={targetOuterW}
+            height={height}
+            radius={radius}
+            visualState={resolvedArtworkState}
+            hovered={hovered}
+            isPlaying={isPlaying}
+            audioReactivityEnabled={lighting.audio_reactivity_enabled}
+            spectrum={spectrum}
+            refraction={themeModulatedSettings.refraction}
+            specular={themeModulatedSettings.specular_intensity}
+            edgeLighting={themeModulatedSettings.edge_lighting_intensity}
+            performanceQuality={glassTheme.performanceQuality}
+            reducedMotion={reducedMotion}
+            hidden={hidden}
+            pointerRef={pointerNormRef}
+          />
+        )}
 
         {/* Interior: ambient diffusion seen THROUGH the lens (refracted at the curved rim) */}
         <div
@@ -2621,6 +2711,7 @@ export function DynamicIslandGlass({
                 fill="none"
                 stroke={`url(#${ids.shade})`}
                 strokeWidth={optics.innerShadow.width * 2}
+                strokeOpacity={artworkTheme === 'starry-night-3d' ? 0.35 : 1}
               />
               <use
                 ref={sheenUseRef}
@@ -2725,12 +2816,17 @@ export function DynamicIslandGlass({
                   paddingRight: initialMountGeomRef.current.initialEarPad,
                 }
               : null),
-            // Labels on clear glass: a soft shadow matched to the active INK polarity (not glass polarity)
-            // keeps both light and dark text readable over any backdrop.
+            // Labels on clear glass or luminous Starry Night artwork: a crisp subtle text shadow
+            // preserves WCAG readability over bright golden stars & cyan swirls without a dark scrim.
             ...(glOn
               ? {
                   textShadow: lensLabelShadow(isDarkForeground),
                   transition: reducedMotion ? undefined : 'text-shadow 240ms ease-in-out',
+                }
+              : artworkTheme === 'starry-night-3d'
+              ? {
+                  textShadow:
+                    '0 1px 3px rgba(5, 11, 28, 0.78), 0 0 10px rgba(5, 11, 28, 0.46)',
                 }
               : null),
           }}
@@ -2746,23 +2842,34 @@ export function DynamicIslandGlass({
                 Drawn on the contour itself, so in Notch mode it curves through both ears. */}
             {musicGlowMounted && (
               <g ref={musicGlowRef} style={{ opacity: 0, willChange: 'opacity' }}>
-                <use
-                  href={`#${ids.edge}`}
-                  fill="none"
-                  stroke={musicGlowColor}
-                  strokeWidth={musicGlowPeak >= 1 ? 12 : 9}
-                  strokeOpacity={0.8}
-                  filter={`url(#${ids.halo})`}
-                  style={{ transition: 'stroke 600ms ease' }}
-                />
-                <use
-                  href={`#${ids.edge}`}
-                  fill="none"
-                  stroke={musicGlowColor}
-                  strokeWidth={2.4}
-                  strokeOpacity={0.95}
-                  style={{ transition: 'stroke 600ms ease' }}
-                />
+                {[
+                  { width: musicGlowPeak >= 1 ? 12 : 9, opacity: 0.8, blurred: true },
+                  { width: 2.4, opacity: 0.95, blurred: false },
+                ].map((layer, i) => (
+                  // The contour is open at the top (a Notch is flush with the screen edge there), so a
+                  // detached island needs the top closure too. Both strokes are opaque and share one
+                  // group opacity + blur: where they meet there is no seam and no brighter spot.
+                  <g
+                    key={layer.blurred ? 'halo' : 'core'}
+                    fill="none"
+                    stroke={musicGlowColor}
+                    strokeWidth={layer.width}
+                    strokeLinecap="round"
+                    opacity={layer.opacity}
+                    filter={layer.blurred ? `url(#${ids.halo})` : undefined}
+                    style={{ transition: 'stroke 600ms ease' }}
+                  >
+                    <use href={`#${ids.edge}`} />
+                    <path
+                      ref={(el) => {
+                        glowTopRefs.current[i] = el;
+                      }}
+                      data-island-glow-top
+                      d={initialPaths.topEdgePath}
+                      style={{ opacity: initialPaths.topEdgeOpacity }}
+                    />
+                  </g>
+                ))}
               </g>
             )}
             {/* Charger plugged in: a light runs around the edge; battery low: the edge pulses red. */}
@@ -2772,7 +2879,7 @@ export function DynamicIslandGlass({
                 className={`island-edge-cue island-edge-cue--${edgeCue.kind}${reducedMotion ? ' island-edge-cue--still' : ''}`}
               >
                 <use
-                  href={`#${ids.edge}`}
+                  href={`#${ids.edge}-ring`}
                   className="island-edge-cue__stroke"
                   fill="none"
                   stroke={edgeCue.kind === 'charging' ? '#34D399' : '#F43F5E'}
@@ -2781,7 +2888,7 @@ export function DynamicIslandGlass({
                   filter={`url(#${ids.halo})`}
                 />
                 <use
-                  href={`#${ids.edge}`}
+                  href={`#${ids.edge}-ring`}
                   className="island-edge-cue__stroke"
                   fill="none"
                   stroke={edgeCue.kind === 'charging' ? '#A7F3D0' : '#FDA4AF'}

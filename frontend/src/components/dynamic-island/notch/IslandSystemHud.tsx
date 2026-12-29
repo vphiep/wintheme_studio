@@ -30,7 +30,8 @@ import { useMotionEngine } from '../../../animations/motion-provider';
 import { useI18n } from '../../../localization';
 import { useForegroundTransition, useGlassSurface } from '../../../design-system/liquid-glass';
 import type { IslandThemeId } from '../../../types/liquidGlass';
-import { resolveAccessoryThemeOverrides } from '../islandThemes';
+import { useIslandAppearanceContext } from '../islandAppearanceContext';
+import { getIslandTheme, resolveAccessoryThemeOverrides } from '../islandThemes';
 import { greetingForHour } from './islandHudQueue';
 import { NOTCH_EAR_PX } from './notchGeometry';
 import type { ActiveIslandHud } from './useIslandHud';
@@ -63,9 +64,16 @@ export function IslandSystemHud({
 }: IslandSystemHudProps) {
   const { t } = useI18n();
   const { reducedMotion } = useMotionEngine();
+  const appearanceCtx = useIslandAppearanceContext();
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex });
+  const effectiveThemeId = themeId ?? appearanceCtx?.themeId;
+  const effectiveTone = tone ?? appearanceCtx?.tone;
+  const themeOverride = resolveAccessoryThemeOverrides(effectiveThemeId, {
+    tone: effectiveTone,
+    accentHex,
+  });
   const ctrl = themeOverride.controlTokens;
+  const isCompactArtworkPassthrough = !expanded && Boolean(getIslandTheme(effectiveThemeId).artworkTheme);
   const isBrightness = hud?.kind === 'brightness';
   const isNotch = silhouette === 'notch';
   const effectiveRadius = expanded ? Math.min(radius, 18) : radius;
@@ -75,12 +83,13 @@ export function IslandSystemHud({
     ? `0 0 ${effectiveRadius}px ${effectiveRadius}px`
     : `${effectiveRadius}px`;
   const resolvedAppearance =
-    themeOverride.toneOverride ?? (tone && tone !== 'adaptive' ? tone : undefined);
+    themeOverride.toneOverride ??
+    (effectiveTone && effectiveTone !== 'adaptive' ? effectiveTone : undefined);
   const glass = useGlassSurface({
     role: 'hud-toast',
     appearance: resolvedAppearance,
     borderRadius: effectiveRadius,
-    tint: isBrightness ? '#F59E0B' : accentHex,
+    tint: isBrightness ? ctrl.controlBrightnessAccent : ctrl.controlIconAccent,
     isDesktopOverlay,
   });
   useForegroundTransition(
@@ -129,6 +138,7 @@ export function IslandSystemHud({
           <div
             ref={surfaceRef}
             data-island-theme={ctrl.themeId}
+            data-island-hud-artwork-passthrough={isCompactArtworkPassthrough ? 'true' : undefined}
             data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
             data-glass-material={glass.family}
             data-glass-backend={glass.backend}
@@ -139,18 +149,28 @@ export function IslandSystemHud({
             }
             style={{
               ...(ctrl.cssVars as CSSProperties),
-              ...(expanded ? { ['--island-ctrl-bg' as string]: ctrl.controlBackgroundHover } : null),
+              ...(expanded
+                ? { ['--island-ctrl-bg' as string]: ctrl.controlBackgroundHover }
+                : isCompactArtworkPassthrough
+                ? {
+                    ['--island-ctrl-bg' as string]: 'rgba(8, 12, 26, 0.22)',
+                    ['--island-ctrl-backdrop' as string]: 'none',
+                    ['--island-ctrl-border' as string]: 'transparent',
+                    ['--island-ctrl-shadow' as string]: 'none',
+                    textShadow: '0 1px 6px rgba(4, 8, 20, 0.72)',
+                  }
+                : null),
               borderRadius: hudBorderRadius,
             }}
           >
-            {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+            {!ctrl.isMatte && !isCompactArtworkPassthrough && ctrl.controlHighlightBackground !== 'none' && (
               <div
                 aria-hidden
                 className="lg-specular-layer"
                 style={{ background: ctrl.controlHighlightBackground, borderRadius: hudBorderRadius }}
               />
             )}
-            {glass.renderEdgeRing && !ctrl.isMatte && (
+            {glass.renderEdgeRing && !ctrl.isMatte && !isCompactArtworkPassthrough && (
               <div
                 aria-hidden
                 className="lg-edge-ring"
@@ -164,7 +184,12 @@ export function IslandSystemHud({
               />
             )}
             <div className="relative z-10 flex w-full items-center gap-3">
-              <HudIcon hud={hud} accentHex={ctrl.controlIconAccent} isLightSurface={ctrl.polarity === 'light'} />
+              <HudIcon
+                hud={hud}
+                accentHex={ctrl.controlIconAccent}
+                brightnessAccent={ctrl.controlBrightnessAccent}
+                dangerColor={ctrl.controlDangerColor}
+              />
               <span
                 className="shrink-0 text-[11px] font-medium"
                 style={{ color: ctrl.controlMutedText }}
@@ -172,8 +197,8 @@ export function IslandSystemHud({
                 {isBrightness ? t('dynamic-island:notch.brightness') : t('dynamic-island:notch.volume')}
               </span>
               <div
-                className="relative h-2 flex-1 overflow-hidden rounded-full bg-glass-track"
-                style={ctrl.polarity === 'light' ? { backgroundColor: 'rgba(22, 23, 26, 0.12)' } : undefined}
+                className="relative h-2 flex-1 overflow-hidden rounded-full"
+                style={{ backgroundColor: ctrl.controlSliderTrack }}
               >
                 <motion.div
                   className="absolute inset-0 origin-left rounded-full"
@@ -187,11 +212,14 @@ export function IslandSystemHud({
                   transition={reducedMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 520, damping: 40 }}
                   style={{
                     background: isBrightness
-                      ? 'linear-gradient(90deg, #F59E0B 0%, #FDE68A 100%)'
+                      ? ctrl.controlBrightnessTrackGradient
                       : `linear-gradient(90deg, ${ctrl.controlIconAccent}B8 0%, ${ctrl.controlIconAccent} 100%)`,
-                    boxShadow: isBrightness
-                      ? '0 0 10px rgba(251, 191, 36, 0.45)'
-                      : `0 0 10px ${ctrl.controlIconAccent}55`,
+                    boxShadow:
+                      ctrl.themeId === 'opaline-milk' || ctrl.isMatte
+                        ? 'none'
+                        : isBrightness
+                        ? `0 0 10px ${ctrl.controlBrightnessAccent}66`
+                        : `0 0 10px ${ctrl.controlIconAccent}55`,
                   }}
                 />
               </div>
@@ -214,21 +242,25 @@ export function IslandSystemHud({
 function HudIcon({
   hud,
   accentHex,
-  isLightSurface,
+  brightnessAccent,
+  dangerColor,
 }: {
   hud: ActiveIslandHud;
   accentHex: string;
-  isLightSurface: boolean;
+  brightnessAccent: string;
+  dangerColor: string;
 }) {
   if (hud.kind === 'brightness') {
     return (
       <Sun
         className="h-4 w-4 shrink-0"
-        style={{ color: isLightSurface ? '#D97706' : '#FCD34D' }}
+        style={{ color: brightnessAccent }}
       />
     );
   }
-  if (hud.muted || hud.value === 0) return <VolumeX className="h-4 w-4 shrink-0 text-rose-500" />;
+  if (hud.muted || hud.value === 0) {
+    return <VolumeX className="h-4 w-4 shrink-0" style={{ color: dangerColor }} />;
+  }
   const Icon = hud.value < 50 ? Volume1 : Volume2;
   return <Icon className="h-4 w-4 shrink-0" style={{ color: accentHex }} />;
 }
@@ -340,6 +372,7 @@ function IslandStatusToast({
   const { Icon, tint, title, subtitle, trailing, trailingIcon: TrailingIcon } = useStatusContent(hud, accentHex);
   const themeOverride = resolveAccessoryThemeOverrides(themeId, { tone, accentHex: tint });
   const ctrl = themeOverride.controlTokens;
+  const isCompactArtworkPassthrough = !expanded && Boolean(getIslandTheme(themeId).artworkTheme);
   const isNotch = silhouette === 'notch';
   const effectiveRadius = expanded ? Math.min(radius, 18) : radius;
   const hudBorderRadius = expanded
@@ -381,6 +414,7 @@ function IslandStatusToast({
       <div
         ref={surfaceRef}
         data-island-theme={ctrl.themeId}
+        data-island-hud-artwork-passthrough={isCompactArtworkPassthrough ? 'true' : undefined}
         data-foreground-scheme={glass.appearanceInfo.foregroundScheme}
         data-glass-material={glass.family}
         data-glass-backend={glass.backend}
@@ -391,18 +425,28 @@ function IslandStatusToast({
         }
         style={{
           ...(ctrl.cssVars as CSSProperties),
-          ...(expanded ? { ['--island-ctrl-bg' as string]: ctrl.controlBackgroundHover } : null),
+          ...(expanded
+            ? { ['--island-ctrl-bg' as string]: ctrl.controlBackgroundHover }
+            : isCompactArtworkPassthrough
+            ? {
+                ['--island-ctrl-bg' as string]: 'rgba(8, 12, 26, 0.22)',
+                ['--island-ctrl-backdrop' as string]: 'none',
+                ['--island-ctrl-border' as string]: 'transparent',
+                ['--island-ctrl-shadow' as string]: 'none',
+                textShadow: '0 1px 6px rgba(4, 8, 20, 0.72)',
+              }
+            : null),
           borderRadius: hudBorderRadius,
         }}
       >
-        {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+        {!ctrl.isMatte && !isCompactArtworkPassthrough && ctrl.controlHighlightBackground !== 'none' && (
           <div
             aria-hidden
             className="lg-specular-layer"
             style={{ background: ctrl.controlHighlightBackground, borderRadius: hudBorderRadius }}
           />
         )}
-        {glass.renderEdgeRing && !ctrl.isMatte && (
+        {glass.renderEdgeRing && !ctrl.isMatte && !isCompactArtworkPassthrough && (
           <div
             aria-hidden
             className="lg-edge-ring"

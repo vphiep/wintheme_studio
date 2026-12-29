@@ -1,10 +1,11 @@
 /**
  * Backdrop of the fullscreen player, independent of the theme:
  * - `ambient`: the original look, the artwork blown up into a soft colour wash;
+ * - `fluid`: the artwork melted into broad, slowly folding bands of its own colours;
  * - `artwork`: the artwork itself fills the screen, blurred as much as the user picks.
  */
-export type FullscreenBackdrop = 'ambient' | 'artwork';
-export const FULLSCREEN_BACKDROPS: FullscreenBackdrop[] = ['ambient', 'artwork'];
+export type FullscreenBackdrop = 'ambient' | 'fluid' | 'artwork';
+export const FULLSCREEN_BACKDROPS: FullscreenBackdrop[] = ['ambient', 'fluid', 'artwork'];
 export const FULLSCREEN_BACKDROP_KEY = 'wintheme.fullscreenPlayer.backdrop.v1';
 export const FULLSCREEN_BACKDROP_BLUR_KEY = 'wintheme.fullscreenPlayer.backdropBlur.v1';
 
@@ -35,11 +36,27 @@ export interface BackdropLook {
   filter: string;
 }
 
-/** How the backdrop image is drawn. */
+/** Shade between the backdrop and the player: keeps white text readable on any cover. */
+export function backdropShade(backdrop: FullscreenBackdrop): string {
+  switch (backdrop) {
+    case 'fluid':
+      // Colour is the point here: only the bars along the top and bottom edge get shade.
+      return 'linear-gradient(180deg, rgba(5,5,10,0.34) 0%, rgba(5,5,10,0.06) 20%, rgba(5,5,10,0.08) 66%, rgba(5,5,10,0.42) 100%)';
+    case 'artwork':
+      return 'radial-gradient(130% 100% at 50% 45%, rgba(5,5,10,0.12) 0%, rgba(5,5,10,0.42) 60%, rgba(5,5,10,0.78) 100%)';
+    default:
+      return 'radial-gradient(120% 90% at 30% 40%, transparent 0%, rgba(5,5,8,0.55) 55%, rgba(5,5,8,0.92) 100%)';
+  }
+}
+
+/** The ambient wash, in CSS pixels of the full screen (drawn by `AmbientWash`). */
+export const AMBIENT_WASH = { blurPx: 90, saturate: 1.5 };
+
+/** How the backdrop image is drawn (`fluid` draws its own canvas and only falls back to this). */
 export function backdropLook(backdrop: FullscreenBackdrop, blurPx: number, dimmed: boolean): BackdropLook {
-  if (backdrop === 'ambient') {
+  if (backdrop !== 'artwork') {
     // The original wash, unchanged.
-    return { opacity: dimmed ? 0.42 : 0.55, scale: 1.25, filter: 'blur(90px) saturate(1.5)' };
+    return { opacity: dimmed ? 0.42 : 0.55, scale: 1.25, filter: `blur(${AMBIENT_WASH.blurPx}px) saturate(${AMBIENT_WASH.saturate})` };
   }
   const blur = clampBackdropBlur(blurPx);
   // A blur fades the image edges towards transparent: grow the image just enough to push that

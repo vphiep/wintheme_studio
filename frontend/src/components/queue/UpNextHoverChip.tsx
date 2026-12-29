@@ -87,7 +87,7 @@ export function UpNextHoverChip({
             ...(ctrl.cssVars as MotionStyle),
             borderRadius: glass.surfaceStyle.borderRadius ?? 999,
           }}
-          className={`lg-surface island-adaptive-control group relative flex min-w-0 items-center gap-2 overflow-hidden text-left transition ${
+          className={`lg-surface island-adaptive-control island-adaptive-control--secondary group relative flex min-w-0 items-center gap-2 overflow-hidden text-left transition ${
             compact ? 'px-2 py-0.5' : 'px-2.5 py-1'
           }`}
         >

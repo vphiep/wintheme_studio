@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { motion, useAnimationControls } from 'framer-motion';
 import { GlobalMotionProvider } from '../../animations/motion-provider';
@@ -10,6 +10,7 @@ import {
 } from '../../design-system/liquid-glass';
 import { I18nProvider } from '../../localization';
 import { acceptNewestIslandState } from '../../media/playbackTimelineStore';
+import { useSharpMedia } from '../../media/sharpArtwork';
 import { tauriClient } from '../../services/tauriClient';
 import { createPatchReconciler } from '../../stores/patchReconciler';
 import type {
@@ -22,6 +23,7 @@ import type {
 import type { CurrentAppearanceSnapshot } from '../../types/settings';
 import { interactionTracer } from '../dynamic-island/interactionTrace';
 import { DEFAULT_LIGHTING_CONFIG, DynamicIsland } from '../dynamic-island/DynamicIsland';
+import { getIslandTheme } from '../dynamic-island/islandThemes';
 import { resolveOverlayWindowBounds } from '../dynamic-island/windowGeometry';
 import { NotchServices } from '../dynamic-island/notch/NotchServices';
 import { onTimerCompleted, setTimerCompletionPrefs } from '../dynamic-island/notch/notchStores';
@@ -59,6 +61,12 @@ export function DynamicIslandOverlay() {
   const [darkMode, setDarkMode] = useState(true);
   const [accentHex, setAccentHex] = useState('#38BDF8');
   const [silhouetteOverride, setSilhouetteOverride] = useState<'notch' | 'dynamic_island' | null>(null);
+  // Everything on screen reads this copy: same state, with the cover at full resolution.
+  const sharpMedia = useSharpMedia(islandState?.media, islandState?.config.hires_artwork_enabled !== false);
+  const shownState = useMemo(
+    () => (islandState && sharpMedia ? { ...islandState, media: sharpMedia } : islandState),
+    [islandState, sharpMedia]
+  );
   const derivedInitialSilhouette: 'notch' | 'dynamic_island' =
     islandState?.config.appearance_mode === 'notch'
       ? 'notch'
@@ -697,7 +705,11 @@ export function DynamicIslandOverlay() {
         <AmbientColorProvider>
           <GlassEnvironmentProvider
             value={{
-              appearance: islandState.config.material === 'light' ? 'light' : 'dark',
+              appearance: (() => {
+                const profile = getIslandTheme(islandState.config.theme_id);
+                if (profile.polarity !== 'auto') return profile.polarity;
+                return islandState.config.material === 'light' ? 'light' : 'dark';
+              })(),
               dominantColor: lighting.primary_color,
               accentColor: accentHex,
             }}
@@ -725,7 +737,7 @@ export function DynamicIslandOverlay() {
           >
             <motion.div className="pointer-events-none" animate={smartMotion} initial={false}>
               <DynamicIsland
-                state={islandState}
+                state={shownState ?? islandState}
                 lighting={lighting}
                 accentHex={accentHex}
                 darkMode={darkMode}

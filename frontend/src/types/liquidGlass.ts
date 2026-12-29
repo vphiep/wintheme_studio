@@ -16,7 +16,11 @@ export type IslandThemeId =
   | 'arctic-frost'
   | 'aurora-prism'
   | 'minimal-ink'
-  | 'opaline-milk';
+  | 'opaline-milk'
+  | 'cosmic-fluid'
+  | 'starry-night-3d';
+
+export type CosmicFluidAnimationMode = '2.5d' | '3d-fluid';
 
 export type DynamicIslandMode =
   | 'compact'
@@ -41,6 +45,8 @@ export interface DynamicIslandConfig {
   overlay_window_open: boolean;
   material: GlassMaterialVariant;
   theme_id?: IslandThemeId;
+  /** Animation renderer mode for the predefined Cosmic Fluid appearance (`'2.5d'` default). */
+  cosmic_animation_mode?: CosmicFluidAnimationMode;
   quick_active_color?: string;
   monitor_index: number;
   anchor: IslandHorizontalAnchor;
@@ -54,6 +60,8 @@ export interface DynamicIslandConfig {
   system_alerts_enabled?: boolean;
   /** Edge glow in the artwork's colour, pulsing with the beat. */
   music_edge_glow_enabled?: boolean;
+  /** Look up a sharper cover when the player only offers a small thumbnail. */
+  hires_artwork_enabled?: boolean;
   hide_windows_osd: boolean;
   appearance_mode?: IslandAppearanceMode;
   enable_hover_expansion?: boolean;
@@ -148,6 +156,8 @@ export interface BrowserMediaContext {
   site_name?: string;
   favicon_data_url?: string | null;
   has_media_artwork?: boolean | null;
+  /** Largest cover the page published through the Media Session API. */
+  artwork_url?: string | null;
   is_audible?: boolean | null;
   has_video_element: boolean;
   video_width: number;
@@ -312,6 +322,11 @@ export interface AudioSpectrumFrame {
   energy?: number;
   spectrum: number[];
   waveform?: number[];
+  /** The 24 bands as heard, in dB (0 = -80 dB, 1 = full scale); only while the fullscreen player shows. */
+  levels?: number[];
+  /** Height of the leading tone (0 = E3, 1 = E6) and how clearly it stands out. */
+  melody?: number;
+  melody_clarity?: number;
 }
 
 export type VisualizerMode =

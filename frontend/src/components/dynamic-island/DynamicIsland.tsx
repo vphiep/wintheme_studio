@@ -68,7 +68,8 @@ import {
 import { usePinnedApps } from './notch/usePinnedApps';
 import { useIslandHud } from './notch/useIslandHud';
 import { DynamicIslandGlass } from './DynamicIslandGlass';
-import { formatNotificationCount, resolveIslandControlTokens } from './islandThemes';
+import { IslandAppearanceContext } from './islandAppearanceContext';
+import { formatNotificationCount, getIslandTheme, resolveIslandControlTokens } from './islandThemes';
 import type { EntrancePresetId } from '../../animations/entrance/entrance-presets';
 import {
   MUSIC_VIEW_ORDER,
@@ -1840,10 +1841,15 @@ function DynamicIslandView({
   }, [isDesktopOverlay, dispatchController]);
 
   // Three.js visualizer active ONLY during active music playback OR when In-Island Lighting Studio Mode is open
-  // (never initialized in idle Minimal/Compact states).
+  // (never initialized in idle Minimal/Compact states, and deferred when an enclosed artwork profile such as
+  // Cosmic Fluid renders its own subtle audio-reactive WebGL2 surface so total WebGL contexts stay <= 1).
+  const activeThemeDef = getIslandTheme(state.config.theme_id);
   const show3DVisualizer =
     vizReactivity &&
-    (inLightingStudio || (effectiveMode === 'media' && classification.type === 'music'));
+    (inLightingStudio ||
+      (!activeThemeDef.artworkTheme &&
+        effectiveMode === 'media' &&
+        classification.type === 'music'));
 
   // Choosing another session while a pin is active moves the pin there (explicit user choice);
   // otherwise the pin would keep overriding the selection.
@@ -1983,11 +1989,15 @@ function DynamicIslandView({
   };
 
   const sideHudTint = ambient.enabled ? ambient.palette.primary : lighting.primary_color;
-  const overlayPillTone: 'dark' | 'light' | 'adaptive' = isDesktopOverlay
-    ? state.config.material === 'light'
-      ? 'light'
-      : 'dark'
-    : tone;
+  const activeIslandTheme = getIslandTheme(state.config.theme_id);
+  const overlayPillTone: 'dark' | 'light' | 'adaptive' =
+    activeIslandTheme.polarity !== 'auto'
+      ? activeIslandTheme.polarity
+      : isDesktopOverlay
+      ? state.config.material === 'light'
+        ? 'light'
+        : 'dark'
+      : tone;
   const sideHudIsLight =
     overlayPillTone === 'light' || (!darkMode && overlayPillTone === 'adaptive');
 
@@ -1998,6 +2008,16 @@ function DynamicIslandView({
         accentHex,
       }),
     [state.config.theme_id, overlayPillTone, accentHex]
+  );
+
+  const overlayAppearanceCtx = useMemo(
+    () => ({
+      themeId: overlayControlTokens.themeId,
+      tone: overlayPillTone,
+      accentHex,
+      controlTokens: overlayControlTokens,
+    }),
+    [overlayControlTokens, overlayPillTone, accentHex]
   );
 
   // Hide button: hugs the island's left edge (out of the flex flow, so the island never moves).
@@ -2026,6 +2046,7 @@ function DynamicIslandView({
     />
   ) : null;
   return (
+    <IslandAppearanceContext.Provider value={overlayAppearanceCtx}>
     <IslandPinOpenContext.Provider value={pinOpen}>
     <div
       ref={rootWrapperRef}
@@ -2054,6 +2075,7 @@ function DynamicIslandView({
         {showMusicSideHuds && (
           <SideHudPill
             key="brightness-hud"
+            kind="brightness"
             icon={<Sun className="h-3.5 w-3.5" />}
             value={localBrightness}
             label={t('media:brightness')}
@@ -2073,6 +2095,7 @@ function DynamicIslandView({
         <DynamicIslandGlass
           variant={state.config.material}
           themeId={state.config.theme_id}
+          cosmicAnimationMode={state.config.cosmic_animation_mode}
           tone={tone}
           silhouette={silhouette}
           animationSpeed={state.config.animation_speed ?? 1}
@@ -2106,6 +2129,18 @@ function DynamicIslandView({
           musicGlow={state.config.music_edge_glow_enabled !== false}
           edgeCue={edgeCue}
           shakeSeq={shakeSeq}
+          visualState={
+            effectiveMode === 'notification'
+              ? 'notification'
+              : effectiveMode === 'expanded' || effectiveMode === 'interactive'
+              ? 'expanded'
+              : effectiveMode === 'media' || state.media.is_playing || state.media.has_session
+              ? 'media'
+              : hovered
+              ? 'hover'
+              : 'idle'
+          }
+          hidden={visibilityState === 'TEMPORARILY_HIDDEN' || smartAutoHidden}
           onClick={(e) => {
             e.stopPropagation();
             if (inLightingStudio) return;
@@ -2589,9 +2624,13 @@ function DynamicIslandView({
         {showMusicSideHuds && (
           <SideHudPill
             key="volume-hud"
+            kind="volume"
             icon={
               localMuted || localVol === 0 ? (
-                <VolumeX className="h-3.5 w-3.5 text-rose-300" />
+                <VolumeX
+                  className="h-3.5 w-3.5"
+                  style={{ color: overlayControlTokens.controlDangerColor }}
+                />
               ) : (
                 <Volume2 className="h-3.5 w-3.5" />
               )
@@ -2616,5 +2655,6 @@ function DynamicIslandView({
       </AnimatePresence>
     </div>
     </IslandPinOpenContext.Provider>
+    </IslandAppearanceContext.Provider>
   );
 }

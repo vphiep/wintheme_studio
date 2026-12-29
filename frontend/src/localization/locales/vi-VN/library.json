@@ -3,7 +3,7 @@
   "subtitle": "Nhập playlist từ YouTube, Spotify và SoundCloud. WinTheme chỉ lưu thông tin bài hát và liên kết — nhạc phát trong ứng dụng của từng dịch vụ, và Dynamic Island sẽ hiển thị theo.",
   "import": {
     "title": "Nhập playlist",
-    "description": "Dán liên kết, thả tệp lối tắt Internet hoặc quét mã QR. Dịch vụ được nhận diện tự động.",
+    "description": "Dán liên kết playlist, thả tệp lối tắt Internet hoặc quét mã QR. Với Spotify, bạn cũng có thể chọn nhiều bài trong ứng dụng, sao chép rồi dán vào đây, không cần đăng nhập.",
     "placeholder": "Dán liên kết playlist YouTube, YouTube Music, Spotify hoặc SoundCloud",
     "paste": "Dán",
     "scan": "Quét QR",
@@ -12,6 +12,11 @@
     "dropHint": "Thả liên kết vào đây",
     "detecting": "Đang kiểm tra liên kết…",
     "detected": "Playlist {{provider}}",
+    "detectedList": "{{count}} bài hát {{provider}}",
+    "spotifyMadeHint": "Playlist này có vẻ do Spotify tạo nên ứng dụng khác không đọc được. Trong Spotify trên máy tính, mở playlist, bấm vào một bài, nhấn Ctrl+A rồi Ctrl+C, sau đó dán vào đây.",
+    "listName": "Tên playlist",
+    "listDefaultName": "Nhạc Spotify {{date}}",
+    "listNote": "Cách nhập này chỉ có tên bài và ảnh bìa, không có tên nghệ sĩ và thời lượng.",
     "detectedKind": {
       "track": "Bài hát {{provider}}",
       "album": "Album {{provider}}",
@@ -102,6 +107,15 @@
     "playbackNote": "Phát trong {{provider}}. WinTheme hiển thị trên Dynamic Island qua điều khiển media của Windows; bài hát đã nhập không được thêm vào hàng đợi tệp cục bộ.",
     "close": "Đóng"
   },
+  "account": {
+    "title": "Playlist trong tài khoản Spotify của bạn",
+    "description": "Chọn một playlist để xem trước rồi nhập, không cần dán liên kết.",
+    "refresh": "Tải lại",
+    "filter": "Lọc theo tên",
+    "empty": "Tài khoản này chưa có playlist nào nhập được.",
+    "noMatch": "Không có playlist nào khớp.",
+    "untitled": "Playlist không tên"
+  },
   "availability": {
     "available": "Khả dụng",
     "preview": "Chỉ nghe thử",
@@ -136,8 +150,8 @@
       "youtube_public_unlisted_only": "Chỉ đọc được playlist công khai và không công khai (unlisted).",
       "youtube_no_mixes": "Mix, Xem sau và Video đã thích không có trong API.",
       "spotify_sign_in": "Mọi yêu cầu Spotify đều cần bạn đăng nhập Spotify.",
-      "spotify_owned_or_collaborative_only": "Spotify chỉ chia sẻ danh sách bài của playlist bạn sở hữu hoặc cộng tác.",
-      "spotify_allowlist": "Cho đến khi Spotify cấp quyền mở rộng, chỉ tài khoản trong danh sách cho phép của ứng dụng mới đăng nhập được.",
+      "spotify_visible_playlists_only": "Đọc được playlist của bạn và playlist công khai của người dùng khác (dán liên kết). Playlist riêng tư của người khác thì không.",
+      "spotify_allowlist": "Ứng dụng Spotify hạng Personal chỉ dùng được cho tài khoản tạo ra nó và tối đa 5 người khác được thêm trong Spotify Dashboard.",
       "spotify_no_editorial": "Không hỗ trợ playlist biên tập hoặc thuật toán do Spotify tạo.",
       "soundcloud_app_credentials": "SoundCloud yêu cầu client secret, không thể đóng gói trong ứng dụng desktop. Hãy dùng thông tin ứng dụng SoundCloud của riêng bạn.",
       "soundcloud_public_sets_only": "Chỉ đọc được set công khai (và set riêng tư được chia sẻ bằng liên kết bí mật).",
@@ -153,6 +167,17 @@
     "spotifyConnected": "Đã đăng nhập: {{name}}",
     "spotifyConnectedNoName": "Đã đăng nhập",
     "spotifyDisconnect": "Đăng xuất",
-    "spotifyNotConfigured": "Bản build này không có Spotify Client ID. Không thể đăng nhập Spotify."
+    "spotifySetup": {
+      "intro": "Spotify yêu cầu mỗi ứng dụng có một Client ID. Tạo một lần là xong; tài khoản tạo cần có Spotify Premium.",
+      "create": "Tạo ứng dụng trong Spotify Dashboard. Tên và mô tả tùy ý, chọn Web API.",
+      "openDashboard": "Mở Spotify Dashboard",
+      "redirect": "Dán địa chỉ này vào ô Redirect URI:",
+      "copy": "Sao chép",
+      "copied": "Đã chép",
+      "paste": "Lưu ứng dụng, chép Client ID rồi dán vào đây:",
+      "saveAndSignIn": "Lưu & đăng nhập",
+      "note": "Không cần Client Secret. Bạn nhập mật khẩu trên trang của Spotify; WinTheme không thấy mật khẩu.",
+      "change": "Đổi Client ID"
+    }
   }
 }

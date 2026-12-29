@@ -220,6 +220,151 @@ pub fn query_dwm_window_attributes(hwnd_raw: isize, title: &str) -> DwmWindowAtt
     }
 }
 
+#[cfg(target_os = "windows")]
+mod win_dwm_ext {
+    use std::ffi::c_void;
+    #[repr(C)]
+    pub struct Margins {
+        pub cx_left_width: i32,
+        pub cx_right_width: i32,
+        pub cy_top_height: i32,
+        pub cy_bottom_height: i32,
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmExtendFrameIntoClientArea(hwnd: *mut c_void, p_mar_inset: *const Margins) -> i32;
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn run_dwm_frame_extension_contract() -> Result<serde_json::Value, String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS,
+        DWMWA_NCRENDERING_ENABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, RegisterClassW, ShowWindow,
+        UnregisterClassW, SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_POPUP,
+    };
+
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    let cls = w!("WinThemeHarnessDwmFrameWnd");
+    let fmt_hr = |res: &windows::core::Result<()>| -> String {
+        match res {
+            Ok(()) => "0x00000000".into(),
+            Err(e) => format!("0x{:08X} ({})", e.code().0 as u32, e.message()),
+        }
+    };
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: hinst.into(),
+            lpszClassName: cls,
+            ..Default::default()
+        });
+        let hwnd = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            cls,
+            w!("HarnessDwmFrame"),
+            WS_POPUP,
+            80,
+            80,
+            240,
+            64,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        )
+        .map_err(|e| format!("CreateWindowExW dwm: {e}"))?;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+        let margins = win_dwm_ext::Margins {
+            cx_left_width: -1,
+            cx_right_width: -1,
+            cy_top_height: -1,
+            cy_bottom_height: -1,
+        };
+        let extend_hr_raw = win_dwm_ext::DwmExtendFrameIntoClientArea(hwnd.0, &margins);
+        let extend_ok = extend_hr_raw >= 0;
+        let extend_hr_str = format!("0x{:08X}", extend_hr_raw as u32);
+        let corner_val = DWMWCP_DONOTROUND.0;
+        let set_corner_res = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner_val as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&corner_val) as u32,
+        );
+        let mut read_corner: u32 = 0;
+        let get_corner_res = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &mut read_corner as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let mut nc_enabled: u32 = 0;
+        let nc_res = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_ENABLED,
+            &mut nc_enabled as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let mut wr = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut wr);
+        let mut ext_r = RECT::default();
+        let ext_bounds_res = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut ext_r as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<RECT>() as u32,
+        );
+
+        let _ = DestroyWindow(hwnd);
+        let _ = UnregisterClassW(PCWSTR(cls.as_ptr()), Some(hinst.into()));
+
+        let bounds_match = ext_bounds_res.is_ok()
+            && ext_r.left == wr.left
+            && ext_r.top == wr.top
+            && ext_r.right == wr.right
+            && ext_r.bottom == wr.bottom;
+        let corner_ok = set_corner_res.is_ok() && get_corner_res.is_ok() && read_corner == 1;
+        let ok = extend_ok && corner_ok && bounds_match;
+
+        let details = serde_json::json!({
+            "extendFrameHr": extend_hr_str,
+            "setCornerPrefHr": fmt_hr(&set_corner_res),
+            "getCornerPrefHr": fmt_hr(&get_corner_res),
+            "cornerPreferenceReadback": read_corner,
+            "ncRenderingEnabledHr": fmt_hr(&nc_res),
+            "ncRenderingEnabled": nc_res.is_ok().then_some(nc_enabled != 0),
+            "extendedFrameBoundsHr": fmt_hr(&ext_bounds_res),
+            "windowRect": [wr.left, wr.top, wr.right, wr.bottom],
+            "extendedFrameBounds": ext_bounds_res.is_ok().then_some([ext_r.left, ext_r.top, ext_r.right, ext_r.bottom]),
+            "boundsMatch": bounds_match,
+            "ok": ok,
+        });
+        if ok {
+            Ok(details)
+        } else {
+            Err(format!("DWM frame extension contract mismatch: {details}"))
+        }
+    }
+}
+
 pub fn run_dwm_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<TestCaseResult> {
     let mut results = Vec::new();
     let t0 = Instant::now();
@@ -264,6 +409,42 @@ pub fn run_dwm_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Vec<Te
             "timing": timing,
         }),
     });
+
+    // Ephemeral Win32 DwmExtendFrameIntoClientArea & DWMWCP_DONOTROUND frame extension contract
+    let t_ext = Instant::now();
+    #[cfg(target_os = "windows")]
+    match run_dwm_frame_extension_contract() {
+        Ok(details) => {
+            logs.push("[dwm] DwmExtendFrameIntoClientArea(-1) & DWMWCP_DONOTROUND contract passed".into());
+            results.push(TestCaseResult {
+                id: "dwm.frame_extension_contract".into(),
+                suite: "dwm".into(),
+                name: "DWM Frame Extension (MARGINS=-1) & Corner Preference Contract".into(),
+                status: TestStatus::Pass,
+                duration_ms: t_ext.elapsed().as_millis() as u64,
+                summary: "DwmExtendFrameIntoClientArea(-1)=0x00000000, DWMWCP_DONOTROUND=1 verified, extended frame bounds match GetWindowRect".into(),
+                reason: None,
+                needed_to_complete: None,
+                artifacts: vec![],
+                details,
+            });
+        }
+        Err(err) => {
+            logs.push(format!("[dwm] frame extension contract failed: {err}"));
+            results.push(TestCaseResult {
+                id: "dwm.frame_extension_contract".into(),
+                suite: "dwm".into(),
+                name: "DWM Frame Extension (MARGINS=-1) & Corner Preference Contract".into(),
+                status: TestStatus::Fail,
+                duration_ms: t_ext.elapsed().as_millis() as u64,
+                summary: err.clone(),
+                reason: Some(err),
+                needed_to_complete: None,
+                artifacts: vec![],
+                details: serde_json::json!({}),
+            });
+        }
+    }
 
     // Live application DWM window attribute validation
     let t1 = Instant::now();

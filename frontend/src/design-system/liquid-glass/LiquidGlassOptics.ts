@@ -451,11 +451,11 @@ export function resolveLiquidGlassOptics(
     litRgb = mixRgb(baseRgb, [110, 112, 118], 0.16);
     shadeRgb = mixRgb(baseRgb, [10, 10, 12], 0.22);
   } else if (opticalProfile) {
-    // Milky / opalescent Liquid Glass: warm luminous alabaster base with whisper-level backdrop tint,
-    // soft pearlescent lit face, and creamy shaded depth (never muddy gray or flat white paint).
-    baseRgb = mixRgb(opticalProfile.baseRgb, envRgb, (canSee ? 0.04 : 0.06) * cfg.ambientTint);
-    litRgb = mixRgb(baseRgb, opticalProfile.pearlRgb ?? [255, 255, 252], 0.78);
-    shadeRgb = mixRgb(baseRgb, opticalProfile.shadeRgb ?? [232, 232, 227], 0.34 + thick * 0.16);
+    // Milky / opalescent Liquid Glass: warm luminous alabaster base with subtle wallpaper hue
+    // pickup, pearlescent lit face, and soft layered depth (translucent glass, not opaque frost).
+    baseRgb = mixRgb(opticalProfile.baseRgb, envRgb, (canSee ? 0.09 : 0.11) * cfg.ambientTint);
+    litRgb = mixRgb(baseRgb, opticalProfile.pearlRgb ?? [255, 254, 250], 0.68);
+    shadeRgb = mixRgb(baseRgb, opticalProfile.shadeRgb ?? [228, 226, 220], 0.34 + thick * 0.18);
   } else if (isLight) {
     const lightBase: [number, number, number] = canSee ? [248, 248, 250] : [242, 242, 245];
     baseRgb = mixRgb(lightBase, envRgb, (canSee ? 0.06 : 0.09) * cfg.ambientTint);
@@ -478,13 +478,14 @@ export function resolveLiquidGlassOptics(
   } else if (isFrosted) {
     bodyAlpha = clamp((env.solidAlpha ?? 0.86) + press * 0.03, 0.7, 0.96, 0.86);
   } else if (opticalProfile) {
-    // Milky opaline diffusion stays luminous (78–90%) across dark and bright wallpapers while
-    // letting blurred wallpaper tones and curved-rim refraction gently breathe through.
-    const liveAdjust = live ? -0.05 : 0;
+    // Milky opaline Liquid Glass: balanced translucency (42–72%) so diffused desktop shapes &
+    // wallpaper hues remain recognizable underneath while preserving its milky-glass identity.
+    const liveAdjust = live ? -0.04 : 0;
+    const userOpacityDelta = (cfg.opacity - 0.34) * 0.34;
     bodyAlpha = clamp(
-      opticalProfile.cssOpacity + liveAdjust + press * 0.025 + hover * 0.01,
-      0.74,
-      0.91,
+      opticalProfile.cssOpacity + liveAdjust + userOpacityDelta + press * 0.025 + hover * 0.015,
+      0.42,
+      0.72,
       opticalProfile.cssOpacity
     );
   } else {
@@ -527,17 +528,24 @@ export function resolveLiquidGlassOptics(
   const blurPx = isMatte
     ? 0
     : opticalProfile
-    ? Math.round(clamp(Math.max(cfg.blur, opticalProfile.cssBlurPx), 28, 45, opticalProfile.cssBlurPx) * (lowQ ? 0.65 : 1))
+    ? Math.round(
+        clamp(
+          opticalProfile.cssBlurPx + (cfg.blur - 18) * 0.45,
+          10,
+          32,
+          opticalProfile.cssBlurPx
+        ) * (lowQ ? 0.65 : 1)
+      )
     : live
     ? Math.round(clamp(cfg.blur * 0.42, 3, 12, 7) * (lowQ ? 0.6 : 1))
     : Math.round(cfg.blur * (lowQ ? 0.5 : 1));
   const saturation = opticalProfile
-    ? Math.round(114 + thick * 14)
+    ? Math.round(124 + thick * 18)
     : live
     ? Math.round(118 + thick * 20)
     : Math.round(124 + thick * 24);
   const brightness = opticalProfile
-    ? Number((1.05 + hover * 0.02).toFixed(2))
+    ? Number((1.07 + hover * 0.02).toFixed(2))
     : live
     ? Number((isLight ? 1.05 + (1 - MATERIAL_REF_LUM) * 0.03 : 0.98 - MATERIAL_REF_LUM * 0.3).toFixed(2))
     : Number((isLight ? 1.07 : 1.02).toFixed(2));
@@ -617,24 +625,24 @@ export function resolveLiquidGlassOptics(
     },
     lensRim: {
       enabled: lensRimEnabled,
-      blurPx: Math.max(2, Math.round(blurPx * (opticalProfile ? 0.28 : 0.24))),
+      blurPx: Math.max(2, Math.round(blurPx * (opticalProfile ? 0.26 : 0.24))),
       // Gentle bezel saturation boost keeps refraction lively without neon cyan artifacts.
-      saturation: Math.min(180, saturation + (opticalProfile ? 8 : live ? 12 : 20)),
-      brightness: Number((brightness + (opticalProfile ? 0.03 : live ? 0.04 : 0.07)).toFixed(2)),
+      saturation: Math.min(180, saturation + (opticalProfile ? 14 : live ? 12 : 20)),
+      brightness: Number((brightness + (opticalProfile ? 0.05 : live ? 0.04 : 0.07)).toFixed(2)),
       widthPx: Number((7 + thick * 7 + cfg.refraction * 4).toFixed(1)),
       causticAlpha: clamp(
-        cfg.refraction * (0.28 + hover * 0.14) * (opticalProfile?.refractionScale ?? 1),
+        cfg.refraction * (0.28 + hover * 0.14) * (opticalProfile ? (opticalProfile.refractionScale ?? 1) * 1.15 : 1),
         0,
-        0.55,
+        0.58,
         0.22
       ),
     },
     innerShadow: {
-      color: opticalProfile ? 'rgb(64, 66, 72)' : isLight ? 'rgb(36, 38, 42)' : 'rgb(8, 8, 10)',
+      color: opticalProfile ? 'rgb(52, 54, 62)' : isLight ? 'rgb(36, 38, 42)' : 'rgb(8, 8, 10)',
       alpha: isMatte
         ? 0
         : opticalProfile
-        ? clamp(cfg.innerShadowIntensity * 0.09, 0, 0.14, 0.07)
+        ? clamp(cfg.innerShadowIntensity * 0.11, 0, 0.16, 0.08)
         : clamp(cfg.innerShadowIntensity * (isLight ? 0.14 : 0.34), 0, 0.55, 0.16),
       width: 4 + thick * 8,
       blur: lowQ || isMatte ? 0 : 2.5 + thick * 3.5,
@@ -645,16 +653,16 @@ export function resolveLiquidGlassOptics(
       rx: 0.44 + thick * 0.12,
       ry: 0.38,
       color: rgb(highlightRgb),
-      alpha: isMatte ? 0.03 : clamp(s * (isLight ? 0.62 : 0.32), 0, 0.72, 0.24),
-      sheenAlpha: isMatte ? 0 : clamp(s * (isLight ? 0.36 : 0.18), 0, 0.48, 0.14),
+      alpha: isMatte ? 0.03 : clamp(s * (opticalProfile ? 0.68 : isLight ? 0.62 : 0.32), 0, 0.78, 0.24),
+      sheenAlpha: isMatte ? 0 : clamp(s * (opticalProfile ? 0.42 : isLight ? 0.36 : 0.18), 0, 0.52, 0.14),
     },
     edge: {
       color: rgb(highlightRgb),
       litAlpha: clamp(e * (isLight ? 0.98 : 0.88), 0, 1, 0.72),
-      falloffAlpha: clamp(e * (isLight ? 0.34 : 0.24), 0, 0.5, 0.22),
+      falloffAlpha: clamp(e * (opticalProfile ? 0.40 : isLight ? 0.34 : 0.24), 0, 0.55, 0.22),
       // Strong opposite-corner Fresnel bounce characteristic of Apple Liquid Glass.
-      farAlpha: clamp(e * (isLight ? 0.68 : 0.56), 0, 0.85, 0.42),
-      innerGlowAlpha: lowQ || isMatte ? 0 : clamp(e * (isLight ? 0.52 : 0.34), 0, 0.6, 0.24),
+      farAlpha: clamp(e * (opticalProfile ? 0.76 : isLight ? 0.68 : 0.56), 0, 0.90, 0.42),
+      innerGlowAlpha: lowQ || isMatte ? 0 : clamp(e * (opticalProfile ? 0.58 : isLight ? 0.52 : 0.34), 0, 0.68, 0.24),
       innerGlowWidth: 3.5 + thick * 5.5,
     },
     dispersion: {

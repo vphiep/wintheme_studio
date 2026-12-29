@@ -3,7 +3,7 @@
   "subtitle": "Import playlists from YouTube, Spotify and SoundCloud. WinTheme saves track info and links only — music plays in each service's own app, and the Dynamic Island follows along.",
   "import": {
     "title": "Import a playlist",
-    "description": "Paste a link, drop an Internet shortcut, or scan a QR code. The service is detected automatically.",
+    "description": "Paste a playlist link, drop an Internet shortcut, or scan a QR code. For Spotify you can also select several songs in its app, copy them and paste them here, without signing in.",
     "placeholder": "Paste a YouTube, YouTube Music, Spotify or SoundCloud playlist link",
     "paste": "Paste",
     "scan": "Scan QR",
@@ -12,6 +12,11 @@
     "dropHint": "Drop the link here",
     "detecting": "Checking link…",
     "detected": "{{provider}} playlist",
+    "detectedList": "{{count}} {{provider}} songs",
+    "spotifyMadeHint": "This playlist looks like one made by Spotify, which other apps can't read. In Spotify on your computer, open the playlist, click a song, press Ctrl+A then Ctrl+C, and paste here.",
+    "listName": "Playlist name",
+    "listDefaultName": "Spotify songs {{date}}",
+    "listNote": "Songs imported this way have a title and cover only, without artist and length.",
     "detectedKind": {
       "track": "{{provider}} track",
       "album": "{{provider}} album",
@@ -102,6 +107,15 @@
     "playbackNote": "Plays in {{provider}}. WinTheme shows it in the Dynamic Island through Windows media controls; imported tracks aren't added to the local-file queue.",
     "close": "Close"
   },
+  "account": {
+    "title": "Playlists in your Spotify account",
+    "description": "Pick one to preview and import it. No link needed.",
+    "refresh": "Refresh",
+    "filter": "Filter by name",
+    "empty": "This account has no playlists that can be imported.",
+    "noMatch": "No playlist matches.",
+    "untitled": "Untitled playlist"
+  },
   "availability": {
     "available": "Available",
     "preview": "Preview only",
@@ -136,8 +150,8 @@
       "youtube_public_unlisted_only": "Only public and unlisted playlists can be read.",
       "youtube_no_mixes": "Mixes, Watch Later and Liked videos aren't available through the API.",
       "spotify_sign_in": "Every Spotify request needs your Spotify sign-in.",
-      "spotify_owned_or_collaborative_only": "Spotify only shares track lists of playlists you own or collaborate on.",
-      "spotify_allowlist": "Until Spotify grants extended access, only accounts on the app's allowlist can sign in.",
+      "spotify_visible_playlists_only": "Reads your own playlists and other people's public ones (paste the link). Other people's private playlists aren't available.",
+      "spotify_allowlist": "A Personal-tier Spotify app works for the account that created it and up to 5 others added in the Spotify Dashboard.",
       "spotify_no_editorial": "Spotify-made editorial and algorithmic playlists aren't available.",
       "soundcloud_app_credentials": "SoundCloud requires a client secret that can't be shipped in a desktop app. Use your own SoundCloud app credentials.",
       "soundcloud_public_sets_only": "Only public sets (and private sets shared with their secret link) can be read.",
@@ -153,6 +167,17 @@
     "spotifyConnected": "Signed in as {{name}}",
     "spotifyConnectedNoName": "Signed in",
     "spotifyDisconnect": "Sign out",
-    "spotifyNotConfigured": "This build has no Spotify Client ID. Spotify sign-in is unavailable."
+    "spotifySetup": {
+      "intro": "Spotify requires every app to have a Client ID. You create it once, from an account with Spotify Premium.",
+      "create": "Create an app in the Spotify Dashboard. Any name and description will do; choose Web API.",
+      "openDashboard": "Open Spotify Dashboard",
+      "redirect": "Paste this address into Redirect URIs:",
+      "copy": "Copy",
+      "copied": "Copied",
+      "paste": "Save the app, then copy its Client ID and paste it here:",
+      "saveAndSignIn": "Save & sign in",
+      "note": "No Client Secret needed. You type your password on Spotify's own page; WinTheme never sees it.",
+      "change": "Change Client ID"
+    }
   }
 }

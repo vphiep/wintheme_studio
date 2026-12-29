@@ -49,6 +49,8 @@ pub struct DynamicIslandConfig {
     pub material: GlassMaterialVariant,
     #[serde(default = "default_theme_id")]
     pub theme_id: String,
+    #[serde(default = "default_cosmic_animation_mode")]
+    pub cosmic_animation_mode: String,
     #[serde(default = "default_quick_active_color")]
     pub quick_active_color: String,
     pub monitor_index: usize,
@@ -70,6 +72,10 @@ pub struct DynamicIslandConfig {
     /// Glow the island's edge in the artwork's colour, pulsing with the music's beat.
     #[serde(default = "default_true")]
     pub music_edge_glow_enabled: bool,
+    /// Look up a sharper cover when the player only offers a small thumbnail
+    /// (`services/hires_artwork.rs`).
+    #[serde(default = "default_true")]
+    pub hires_artwork_enabled: bool,
     /// Best-effort: hide the legacy Windows volume/brightness OSD while the island HUD is active.
     #[serde(default)]
     pub hide_windows_osd: bool,
@@ -513,6 +519,10 @@ fn default_theme_id() -> String {
     "liquid-glass".into()
 }
 
+fn default_cosmic_animation_mode() -> String {
+    "2.5d".into()
+}
+
 fn default_quick_active_color() -> String {
     "#C4B5FD".into()
 }
@@ -524,6 +534,7 @@ impl Default for DynamicIslandConfig {
             overlay_window_open: false,
             material: GlassMaterialVariant::Dark,
             theme_id: default_theme_id(),
+            cosmic_animation_mode: default_cosmic_animation_mode(),
             quick_active_color: default_quick_active_color(),
             monitor_index: 0,
             anchor: IslandHorizontalAnchor::Center,
@@ -535,6 +546,7 @@ impl Default for DynamicIslandConfig {
             system_hud_enabled: true,
             system_alerts_enabled: true,
             music_edge_glow_enabled: true,
+            hires_artwork_enabled: true,
             hide_windows_osd: false,
             appearance_mode: IslandAppearanceMode::Adaptive,
             enable_hover_expansion: true,
@@ -644,6 +656,9 @@ pub struct BrowserMediaContext {
     pub favicon_data_url: Option<String>,
     #[serde(default)]
     pub has_media_artwork: Option<bool>,
+    /// Largest cover the page published through the Media Session API.
+    #[serde(default)]
+    pub artwork_url: Option<String>,
     #[serde(default)]
     pub is_audible: Option<bool>,
     #[serde(default)]
@@ -823,6 +838,16 @@ pub struct AudioSpectrumFrame {
     pub spectrum: Vec<f32>,
     #[serde(default)]
     pub waveform: Vec<f32>,
+    /// The 24 bands as they were heard: loudness in decibels (0 = -80 dB, 1 = full scale) with no
+    /// gain, no sensitivity and no smoothing, so they never flatten out on loud music.
+    /// Sent to the fullscreen player only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub levels: Vec<f32>,
+    /// Height of the leading tone (0 = E3, 1 = E6) and how clearly it stands out (0..1).
+    #[serde(default)]
+    pub melody: f32,
+    #[serde(default)]
+    pub melody_clarity: f32,
 }
 
 impl Default for AudioSpectrumFrame {
@@ -841,6 +866,9 @@ impl Default for AudioSpectrumFrame {
             energy: 0.0,
             spectrum: vec![0.0; 24],
             waveform: vec![0.0; 32],
+            levels: Vec::new(),
+            melody: 0.0,
+            melody_clarity: 0.0,
         }
     }
 }
@@ -1207,6 +1235,7 @@ mod tests {
         let parsed: DynamicIslandConfig =
             serde_json::from_str(legacy_cfg_json).expect("legacy config deserializes");
         assert_eq!(parsed.theme_id, "liquid-glass");
+        assert_eq!(parsed.cosmic_animation_mode, "2.5d");
         assert_eq!(parsed.quick_active_color, "#C4B5FD");
         assert_eq!(parsed.appearance_mode, IslandAppearanceMode::Adaptive);
         assert!(parsed.enable_hover_expansion);

@@ -19,6 +19,14 @@ pub struct DxgiOutputInfo {
     pub refresh_rate_hz: u32,
     pub duplicate_output_ok: bool,
     pub duplicate_output_hr: String,
+    #[serde(default)]
+    pub duplicate_output1_ok: bool,
+    #[serde(default)]
+    pub duplicate_output1_hr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_image_in_system_memory: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplication_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +39,10 @@ pub struct DxgiAdapterInfo {
     pub dedicated_vram_mb: u64,
     pub shared_system_mem_mb: u64,
     pub is_software_warp: bool,
+    #[serde(default)]
+    pub d3d11_feature_level: String,
+    #[serde(default)]
+    pub d3d11_create_hr: String,
     pub outputs: Vec<DxgiOutputInfo>,
 }
 
@@ -57,13 +69,14 @@ fn query_output_refresh_hz(device_name_wide: &[u16]) -> u32 {
 pub fn enumerate_dxgi_topology(probe_duplication: bool) -> Result<Vec<DxgiAdapterInfo>, String> {
     use windows::core::Interface;
     use windows::Win32::Graphics::Direct3D::{
-        D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+        D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
     };
     use windows::Win32::Graphics::Direct3D11::{
         D3D11CreateDevice, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
     };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1, DXGI_ADAPTER_FLAG_SOFTWARE,
+        CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5, DXGI_ADAPTER_FLAG_SOFTWARE,
     };
 
     unsafe {
@@ -85,9 +98,11 @@ pub fn enumerate_dxgi_topology(probe_duplication: bool) -> Result<Vec<DxgiAdapte
             let is_software = (desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0;
 
             let mut d3d_dev = None;
+            let mut achieved_fl = D3D_FEATURE_LEVEL(0);
+            let mut d3d11_create_hr = "skipped".to_string();
             if probe_duplication && !is_software {
                 let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
-                let _ = D3D11CreateDevice(
+                match D3D11CreateDevice(
                     &adapter,
                     D3D_DRIVER_TYPE_UNKNOWN,
                     windows::Win32::Foundation::HMODULE::default(),
@@ -95,10 +110,22 @@ pub fn enumerate_dxgi_topology(probe_duplication: bool) -> Result<Vec<DxgiAdapte
                     Some(&levels),
                     D3D11_SDK_VERSION,
                     Some(&mut d3d_dev),
+                    Some(&mut achieved_fl),
                     None,
-                    None,
-                );
+                ) {
+                    Ok(()) => d3d11_create_hr = "0x00000000".into(),
+                    Err(e) => {
+                        d3d11_create_hr =
+                            format!("0x{:08X} ({})", e.code().0 as u32, e.message());
+                    }
+                }
             }
+            let d3d11_feature_level = match achieved_fl {
+                fl if fl == D3D_FEATURE_LEVEL_11_1 => "11_1".into(),
+                fl if fl == D3D_FEATURE_LEVEL_11_0 => "11_0".into(),
+                D3D_FEATURE_LEVEL(0) => "none".into(),
+                D3D_FEATURE_LEVEL(v) => format!("0x{v:X}"),
+            };
 
             let mut outputs = Vec::new();
             let mut out_idx: u32 = 0;
@@ -113,25 +140,79 @@ pub fn enumerate_dxgi_topology(probe_duplication: bool) -> Result<Vec<DxgiAdapte
                     let r = od.DesktopCoordinates;
                     let hz = query_output_refresh_hz(&od.DeviceName);
 
-                    let (dup_ok, dup_hr) = if !probe_duplication {
-                        (false, "skipped".into())
-                    } else if let Some(ref dev) = d3d_dev {
-                        match output.cast::<IDXGIOutput1>() {
-                            Ok(out1) => match out1.DuplicateOutput(dev) {
-                                Ok(_dupl) => (true, "0x00000000".into()),
-                                Err(e) => (
-                                    false,
-                                    format!("0x{:08X} ({})", e.code().0 as u32, e.message()),
-                                ),
-                            },
-                            Err(e) => (
-                                false,
-                                format!("IDXGIOutput1 cast 0x{:08X}", e.code().0 as u32),
-                            ),
+                    let mut dup_ok = false;
+                    let mut dup_hr = "skipped".to_string();
+                    let mut dup1_ok = false;
+                    let mut dup1_hr = "skipped".to_string();
+                    let mut in_sys_mem = None;
+                    let mut dup_mode = None;
+
+                    if probe_duplication {
+                        if let Some(ref dev) = d3d_dev {
+                            if let Ok(out5) = output.cast::<IDXGIOutput5>() {
+                                let fmts = [DXGI_FORMAT_B8G8R8A8_UNORM];
+                                match out5.DuplicateOutput1(dev, 0, &fmts) {
+                                    Ok(dupl) => {
+                                        let dd = dupl.GetDesc();
+                                        in_sys_mem = Some(dd.DesktopImageInSystemMemory.as_bool());
+                                        dup_mode = Some(format!(
+                                            "{}x{} fmt={:?} rot={}",
+                                            dd.ModeDesc.Width,
+                                            dd.ModeDesc.Height,
+                                            dd.ModeDesc.Format.0,
+                                            dd.Rotation.0
+                                        ));
+                                        dup1_ok = true;
+                                        dup1_hr = "0x00000000".into();
+                                        drop(dupl);
+                                    }
+                                    Err(e) => {
+                                        dup1_hr = format!(
+                                            "0x{:08X} ({})",
+                                            e.code().0 as u32,
+                                            e.message()
+                                        );
+                                    }
+                                }
+                            } else {
+                                dup1_hr = "IDXGIOutput5-unsupported".into();
+                            }
+
+                            match output.cast::<IDXGIOutput1>() {
+                                Ok(out1) => match out1.DuplicateOutput(dev) {
+                                    Ok(dupl) => {
+                                        if in_sys_mem.is_none() {
+                                            let dd = dupl.GetDesc();
+                                            in_sys_mem =
+                                                Some(dd.DesktopImageInSystemMemory.as_bool());
+                                            dup_mode = Some(format!(
+                                                "{}x{} fmt={:?} rot={}",
+                                                dd.ModeDesc.Width,
+                                                dd.ModeDesc.Height,
+                                                dd.ModeDesc.Format.0,
+                                                dd.Rotation.0
+                                            ));
+                                        }
+                                        dup_ok = true;
+                                        dup_hr = "0x00000000".into();
+                                    }
+                                    Err(e) => {
+                                        dup_hr = format!(
+                                            "0x{:08X} ({})",
+                                            e.code().0 as u32,
+                                            e.message()
+                                        );
+                                    }
+                                },
+                                Err(e) => {
+                                    dup_hr = format!("IDXGIOutput1 cast 0x{:08X}", e.code().0 as u32);
+                                }
+                            }
+                        } else {
+                            dup_hr = "no-d3d11-device".into();
+                            dup1_hr = "no-d3d11-device".into();
                         }
-                    } else {
-                        (false, "no-d3d11-device".into())
-                    };
+                    }
 
                     outputs.push(DxgiOutputInfo {
                         device_name,
@@ -141,8 +222,12 @@ pub fn enumerate_dxgi_topology(probe_duplication: bool) -> Result<Vec<DxgiAdapte
                         attached_to_desktop: od.AttachedToDesktop.as_bool(),
                         rotation: od.Rotation.0 as u32,
                         refresh_rate_hz: hz,
-                        duplicate_output_ok: dup_ok,
+                        duplicate_output_ok: dup_ok || dup1_ok,
                         duplicate_output_hr: dup_hr,
+                        duplicate_output1_ok: dup1_ok,
+                        duplicate_output1_hr: dup1_hr,
+                        desktop_image_in_system_memory: in_sys_mem,
+                        duplication_mode: dup_mode,
                     });
                 }
                 out_idx += 1;
@@ -156,6 +241,8 @@ pub fn enumerate_dxgi_topology(probe_duplication: bool) -> Result<Vec<DxgiAdapte
                 dedicated_vram_mb: (desc.DedicatedVideoMemory as u64) / (1024 * 1024),
                 shared_system_mem_mb: (desc.SharedSystemMemory as u64) / (1024 * 1024),
                 is_software_warp: is_software,
+                d3d11_feature_level,
+                d3d11_create_hr,
                 outputs,
             });
             idx += 1;

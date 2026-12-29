@@ -148,6 +148,16 @@
     return elements.find((el) => el.readyState > 0) || elements[0];
   }
 
+  /** Largest cover the page published (Windows itself only receives a 150 px copy). */
+  function detectArtworkUrl(meta) {
+    const area = (img) =>
+      Math.max(0, ...String(img?.sizes || '').split(/\s+/).map((s) => (parseInt(s, 10) || 0) ** 2));
+    const best = Array.from(meta?.artwork || [])
+      .filter((img) => typeof img?.src === 'string' && img.src.startsWith('https://') && img.src.length < 1024)
+      .reduce((top, img) => (!top || area(img) >= area(top) ? img : top), null);
+    return best ? best.src : null;
+  }
+
   function collectSnapshot() {
     const el = pickActiveMediaElement();
     if (!el) return null;
@@ -181,6 +191,7 @@
       site_name: detectSiteName(adapterHint),
       favicon_url: detectFaviconUrl(),
       has_media_artwork: Boolean(meta?.artwork && meta.artwork.length > 0),
+      artwork_url: detectArtworkUrl(meta),
       is_audible: isAudible,
       has_video_element: isVideo,
       video_width: isVideo ? el.videoWidth || el.clientWidth || 0 : 0,

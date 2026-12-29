@@ -39,12 +39,14 @@ impl ProviderKind {
     }
 }
 
-/// What a recognised URL points at. Only `Playlist` is importable; the rest are recognised so
+/// What a recognised URL points at. Only `Playlist` and `TrackList` are importable; the rest are recognised so
 /// the UI can explain why they can't be imported instead of failing with "unsupported URL".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceKind {
     Playlist,
+    /// Several song links pasted together, imported as one playlist.
+    TrackList,
     Track,
     Album,
     Profile,
@@ -77,6 +79,9 @@ pub struct DetectedResource {
     pub canonical_url: String,
     pub importable: bool,
     pub access: ProviderAccess,
+    /// Songs in a pasted list (`TrackList` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +177,17 @@ impl TrackAvailability {
     pub fn is_playable(self) -> bool {
         matches!(self, Self::Available | Self::Preview)
     }
+}
+
+/// A playlist in the signed-in user's own library at the provider, offered for import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountPlaylist {
+    pub id: String,
+    pub title: String,
+    pub owner: Option<String>,
+    pub artwork_url: Option<String>,
+    pub total_tracks: Option<u32>,
+    pub source_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

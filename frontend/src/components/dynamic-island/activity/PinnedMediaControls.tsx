@@ -1,12 +1,14 @@
 import { Maximize2, Pin, PinOff, RefreshCw } from 'lucide-react';
 import { tauriClient } from '../../../services/tauriClient';
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, type MotionStyle } from 'framer-motion';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { useForegroundTransition, useGlassSurface } from '../../../design-system/liquid-glass';
 import { useI18n } from '../../../localization';
-import type { IslandPinnedMediaSettings, MediaSessionInfo } from '../../../types/liquidGlass';
+import type { IslandPinnedMediaSettings, IslandThemeId, MediaSessionInfo } from '../../../types/liquidGlass';
+import { useIslandAppearanceContext } from '../islandAppearanceContext';
+import { resolveAccessoryThemeOverrides } from '../islandThemes';
 import {
   MEDIA_PROVIDER_LABEL,
   createMediaPin,
@@ -41,6 +43,7 @@ interface PinMediaButtonProps {
   className?: string;
   /** Where the scope menu opens; 'down' for controls at the top of a clipped surface. */
   placement?: 'up' | 'down';
+  themeId?: IslandThemeId;
   tone?: 'dark' | 'light' | 'adaptive';
   isDesktopOverlay?: boolean;
 }
@@ -53,18 +56,29 @@ export function PinMediaButton({
   onActivity,
   className = '',
   placement = 'up',
+  themeId,
   tone,
   isDesktopOverlay,
 }: PinMediaButtonProps) {
   const { t } = useI18n();
   const { reducedMotion } = useMotionEngine();
+  const appearanceCtx = useIslandAppearanceContext();
   const resolvedOverlay =
     isDesktopOverlay ??
     (typeof window !== 'undefined' &&
       new URLSearchParams(window.location.search).get('window') === 'dynamic-island');
+  const effectiveThemeId = themeId ?? appearanceCtx?.themeId;
+  const effectiveTone = tone ?? appearanceCtx?.tone;
+  const themeOverride = resolveAccessoryThemeOverrides(effectiveThemeId, {
+    tone: effectiveTone,
+    accentHex: appearanceCtx?.accentHex,
+  });
+  const ctrl = themeOverride.controlTokens;
   const menuGlass = useGlassSurface({
     role: 'context-menu',
-    appearance: tone && tone !== 'adaptive' ? tone : undefined,
+    appearance:
+      themeOverride.toneOverride ??
+      (effectiveTone && effectiveTone !== 'adaptive' ? effectiveTone : undefined),
     borderRadius: 12,
     isDesktopOverlay: resolvedOverlay,
   });
@@ -186,6 +200,7 @@ export function PinMediaButton({
                 data-pin-menu
                 data-island-portal
                 data-island-hit
+                data-island-theme={ctrl.themeId}
                 data-foreground-scheme={menuGlass.appearanceInfo.foregroundScheme}
                 data-glass-material={menuGlass.family}
                 data-glass-backend={menuGlass.backend}
@@ -210,8 +225,10 @@ export function PinMediaButton({
                 }
                 transition={{ duration: reducedMotion ? 0.01 : 0.14 }}
                 style={{
-                  ...menuGlass.surfaceStyle,
-                  color: 'var(--foreground-primary)',
+                  ...(menuGlass.surfaceStyle as MotionStyle),
+                  ...(themeOverride.style as MotionStyle),
+                  ...(ctrl.cssVars as MotionStyle),
+                  color: ctrl.controlText,
                   ...(anchor
                     ? {
                         position: 'fixed',
@@ -222,13 +239,21 @@ export function PinMediaButton({
                       }
                     : {}),
                 }}
-                className="lg-surface z-[9999] w-56 rounded-xl text-fg-primary"
+                className="lg-surface island-adaptive-control z-[9999] w-56 overflow-hidden rounded-xl text-fg-primary"
               >
-                {menuGlass.renderSpecularLayer && (
-                  <div aria-hidden className="lg-specular-layer" style={menuGlass.specularStyle} />
+                {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
+                  <div
+                    aria-hidden
+                    className="lg-specular-layer"
+                    style={{ background: ctrl.controlHighlightBackground, borderRadius: 'inherit' }}
+                  />
                 )}
-                {menuGlass.renderEdgeRing && (
-                  <div aria-hidden className="lg-edge-ring" style={menuGlass.edgeRingStyle} />
+                {menuGlass.renderEdgeRing && !ctrl.isMatte && (
+                  <div
+                    aria-hidden
+                    className="lg-edge-ring"
+                    style={{ ...menuGlass.edgeRingStyle, borderColor: ctrl.controlBorder }}
+                  />
                 )}
                 <div
                   className="relative z-10 overflow-y-auto p-1"

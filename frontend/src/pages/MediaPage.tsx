@@ -7,6 +7,7 @@ import { useMediaClassification } from '../media/useMediaClassification';
 import { useAppStore } from '../stores/useAppStore';
 import type { DefaultMediaPresentation } from '../types/liquidGlass';
 import { SideHudPill } from '../components/dynamic-island/SideHudPill';
+import { getIslandTheme } from '../components/dynamic-island/islandThemes';
 import type { ActiveIslandHud } from '../components/dynamic-island/notch/useIslandHud';
 import { hudVisibleMs } from '../components/dynamic-island/notch/islandHudQueue';
 import { PlaybackQueuePanel } from '../components/queue/PlaybackQueuePanel';
@@ -175,13 +176,22 @@ export function MediaPage() {
                 {t('studio:media.hudPreviewDesc')}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div
+              className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 px-3 py-2"
+              style={{ background: getIslandTheme(cfg.theme_id).previewBackdrop }}
+            >
               <SideHudPill
+                kind="volume"
                 icon={<Volume2 className="h-3.5 w-3.5" />}
                 value={hudVolume}
                 label={t('dynamic-island:systemStatus.volume')}
                 tintHex={appearance?.accent_color ?? '#38BDF8'}
                 themeId={cfg.theme_id}
+                isLightSurface={
+                  getIslandTheme(cfg.theme_id).polarity === 'light' ||
+                  ((appearance?.app_mode ?? 'dark') !== 'dark' &&
+                    getIslandTheme(cfg.theme_id).polarity === 'auto')
+                }
                 onIconClick={() => triggerPreviewHud({ kind: 'volume', value: hudVolume, muted: hudVolume === 0 })}
                 onChange={(v) => {
                   setHudVolume(v);
@@ -189,11 +199,17 @@ export function MediaPage() {
                 }}
               />
               <SideHudPill
+                kind="brightness"
                 icon={<Sun className="h-3.5 w-3.5" />}
                 value={hudBrightness}
                 label={t('dynamic-island:systemStatus.brightness')}
                 tintHex={appearance?.accent_color ?? '#38BDF8'}
                 themeId={cfg.theme_id}
+                isLightSurface={
+                  getIslandTheme(cfg.theme_id).polarity === 'light' ||
+                  ((appearance?.app_mode ?? 'dark') !== 'dark' &&
+                    getIslandTheme(cfg.theme_id).polarity === 'auto')
+                }
                 onIconClick={() => triggerPreviewHud({ kind: 'brightness', value: hudBrightness, muted: false })}
                 onChange={(v) => {
                   setHudBrightness(v);
@@ -293,6 +309,14 @@ export function MediaPage() {
               }
               label={t('dynamic-island:notch.musicGlow')}
               description={t('dynamic-island:notch.musicGlowDesc')}
+            />
+            <StudioToggle
+              checked={cfg.hires_artwork_enabled !== false}
+              onChange={(checked) =>
+                void updateIslandConfig({ ...cfg, hires_artwork_enabled: checked })
+              }
+              label={t('dynamic-island:notch.hiresArtwork')}
+              description={t('dynamic-island:notch.hiresArtworkDesc')}
             />
           </div>
         </StudioSection>

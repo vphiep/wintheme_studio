@@ -9,7 +9,8 @@ use crate::models::queue::SpotifyAuthStatus;
 use crate::services::music_import::credentials::CredentialStatus;
 use crate::services::music_import::error::{ImportError, ImportErrorCode, ImportResult};
 use crate::services::music_import::model::{
-    DetectedResource, ImportPreview, ImportProgress, ImportedPlaylist, ImportedTrack, LibraryQuery,
+    AccountPlaylist, DetectedResource, ImportPreview, ImportProgress, ImportedPlaylist, ImportedTrack,
+    LibraryQuery, ProviderKind,
 };
 use crate::services::music_import::ProviderOverview;
 use crate::AppState;
@@ -68,8 +69,9 @@ pub async fn music_import_commit(
     app: AppHandle,
     state: State<'_, AppState>,
     job_id: String,
+    title: Option<String>,
 ) -> ImportResult<ImportedPlaylist> {
-    let saved = state.music_import.commit(&state.db, &job_id)?;
+    let saved = state.music_import.commit(&state.db, &job_id, title.as_deref())?;
     library_changed(&app);
     Ok(saved)
 }
@@ -104,6 +106,35 @@ pub async fn music_import_set_soundcloud_credentials(
         .credentials()
         .set_soundcloud_client(client_id, client_secret)?;
     Ok(settings(&state))
+}
+
+/// Playlists in the signed-in user's own library, to import without pasting links.
+#[tauri::command]
+pub async fn music_import_account_playlists(
+    app: AppHandle,
+    provider: ProviderKind,
+) -> ImportResult<Vec<AccountPlaylist>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app
+            .try_state::<AppState>()
+            .ok_or_else(|| ImportError::new(ImportErrorCode::Storage, "App state unavailable"))?;
+        st.music_import.account_playlists(provider)
+    })
+    .await
+    .map_err(worker_failed)?
+}
+
+/// Opens the page where a provider's app credentials are created. The addresses are fixed here:
+/// the UI names a provider, never a URL.
+#[tauri::command]
+pub async fn music_import_open_setup(provider: ProviderKind) -> ImportResult<()> {
+    let url = match provider {
+        ProviderKind::Spotify => "https://developer.spotify.com/dashboard",
+        ProviderKind::Youtube => "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+        ProviderKind::Soundcloud => "https://soundcloud.com/you/apps",
+    };
+    crate::platform::winhttp::open_external_url(url)?;
+    Ok(())
 }
 
 /// Extracts the target of a dropped Windows Internet Shortcut (`.url`) file.

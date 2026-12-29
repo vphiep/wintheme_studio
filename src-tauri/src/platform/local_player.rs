@@ -296,8 +296,18 @@ pub fn resolve_track_artwork(artwork_key: &str, file_path: Option<&str>) -> Opti
         return cached;
     }
 
+    let resolved = file_path.and_then(|fp| read_file_cover(fp, 140, 600_000)).map(|bytes| {
+        let mime = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) { "image/jpeg" } else { "image/png" };
+        format!("data:{mime};base64,{}", encode_base64(&bytes))
+    });
+    cache_artwork(artwork_key, resolved.clone());
+    resolved
+}
+
+/// Encoded cover embedded in an audio file, at about `size_px`.
+pub fn read_file_cover(fp: &str, size_px: u32, max_bytes: u32) -> Option<Vec<u8>> {
     #[cfg(target_os = "windows")]
-    let resolved = file_path.and_then(|fp| {
+    {
         use windows::core::HSTRING;
         use windows::Storage::FileProperties::{ThumbnailMode, ThumbnailOptions};
         use windows::Storage::StorageFile;
@@ -310,12 +320,12 @@ pub fn resolve_track_artwork(artwork_key: &str, file_path: Option<&str>) -> Opti
         let file = winrt_timeout(&StorageFile::GetFileFromPathAsync(&hpath).ok()?, 600)?;
         let thumb = winrt_timeout(
             &file
-                .GetThumbnailAsync(ThumbnailMode::MusicView, 140, ThumbnailOptions::UseCurrentScale)
+                .GetThumbnailAsync(ThumbnailMode::MusicView, size_px, ThumbnailOptions::UseCurrentScale)
                 .ok()?,
             700,
         )?;
         let size = thumb.Size().ok()? as u32;
-        if size == 0 || size > 600_000 {
+        if size == 0 || size > max_bytes {
             return None;
         }
         let input = thumb.GetInputStreamAt(0).ok()?;
@@ -323,22 +333,13 @@ pub fn resolve_track_artwork(artwork_key: &str, file_path: Option<&str>) -> Opti
         winrt_timeout(&reader.LoadAsync(size).ok()?, 500)?;
         let mut bytes = vec![0u8; size as usize];
         reader.ReadBytes(&mut bytes).ok()?;
-        let mime = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-            "image/jpeg"
-        } else {
-            "image/png"
-        };
-        Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
-    });
-
+        Some(bytes)
+    }
     #[cfg(not(target_os = "windows"))]
-    let resolved: Option<String> = {
-        let _ = file_path;
+    {
+        let _ = (fp, size_px, max_bytes);
         None
-    };
-
-    cache_artwork(artwork_key, resolved.clone());
-    resolved
+    }
 }
 
 #[derive(Debug, Clone, Default)]

@@ -2,6 +2,7 @@ pub mod app_icon_service;
 pub mod app_identity_service;
 pub mod app_state_manager;
 pub mod external_queue;
+pub mod hires_artwork;
 pub mod island_service;
 pub mod music_import;
 pub mod notification_manager;

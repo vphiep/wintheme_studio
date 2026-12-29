@@ -13,11 +13,14 @@ test('the original ambient wash is the default backdrop', () => {
   assert.equal(parseBackdrop(null), 'ambient');
   assert.equal(parseBackdrop('nonsense'), 'ambient');
   assert.equal(parseBackdrop('artwork'), 'artwork');
+  assert.equal(parseBackdrop('fluid'), 'fluid');
 });
 
 test('ambient keeps the original look whatever the blur setting', () => {
   assert.deepEqual(backdropLook('ambient', 0, false), { opacity: 0.55, scale: 1.25, filter: 'blur(90px) saturate(1.5)' });
   assert.equal(backdropLook('ambient', 40, true).opacity, 0.42);
+  // Without WebGL the fluid backdrop shows the same wash.
+  assert.deepEqual(backdropLook('fluid', 40, false), backdropLook('ambient', 0, false));
 });
 
 test('artwork backdrop follows the blur slider', () => {

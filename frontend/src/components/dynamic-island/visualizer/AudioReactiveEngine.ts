@@ -81,6 +81,18 @@ function avgSlice(arr: readonly number[] | undefined, from: number, to: number):
 /** Noise-floor multiplier used when no media session vouches for playback. */
 export const UNHINTED_FLOOR_SCALE = 2.5;
 
+/** Whether the frame is music to react to: louder than the noise floor, or vouched for. */
+export function isAudible(
+  frame: AudioSpectrumFrame | undefined,
+  isMediaPlaying: boolean,
+  config: Pick<LightingStudioConfig, 'audio_reactivity_enabled' | 'noise_threshold'>
+): frame is AudioSpectrumFrame {
+  if (!config.audio_reactivity_enabled || !frame) return false;
+  const floor = Math.max(0.002, config.noise_threshold ?? 0.015);
+  const level = clamp01(frame.amplitude);
+  return isMediaPlaying ? frame.playing || level >= floor : level >= floor * UNHINTED_FLOOR_SCALE;
+}
+
 export function stepAudioReactiveState(
   target: AudioReactiveData,
   incoming: AudioSpectrumFrame | undefined,
@@ -102,13 +114,8 @@ export function stepAudioReactiveState(
   dt = 1 / 60
 ): void {
   const safeDt = Math.max(1 / 240, Math.min(0.05, Number.isFinite(dt) ? dt : 1 / 60));
-  const active = Boolean(config.audio_reactivity_enabled && incoming);
-
-  const baseFloor = Math.max(0.002, config.noise_threshold ?? 0.015);
-  const rawRms = active ? clamp01(incoming!.amplitude) : 0;
-  const aboveFloor = isMediaPlaying
-    ? active && (incoming!.playing || rawRms >= baseFloor)
-    : active && rawRms >= baseFloor * UNHINTED_FLOOR_SCALE;
+  const aboveFloor = isAudible(incoming, isMediaPlaying, config);
+  const rawRms = config.audio_reactivity_enabled && incoming ? clamp01(incoming.amplitude) : 0;
 
   const sens = Math.max(0.2, config.audio_sensitivity ?? 1.0);
   const bassGain = sens * (config.bass_sensitivity ?? 1.15);

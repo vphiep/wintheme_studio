@@ -44,18 +44,25 @@ fn invalid(msg: &str) -> ImportError {
     ImportError::new(ImportErrorCode::InvalidUrl, msg)
 }
 
-/// Picks the first link-looking token from pasted text ("Listen: https://… 🎧") or a QR payload.
+/// Link-looking tokens of pasted text ("Listen: https://… 🎧"), in order.
+pub fn link_tokens(input: &str) -> impl Iterator<Item = &str> {
+    input
+        .split(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"')
+        .map(|token| token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ';' | '\'')))
+        .filter(|token| {
+            let lower = token.to_ascii_lowercase();
+            lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("spotify:")
+        })
+}
+
+/// Picks the first link-looking token from pasted text or a QR payload.
 pub fn extract_candidate(input: &str) -> Option<String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return None;
     }
-    for token in trimmed.split(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"') {
-        let token = token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ';' | '\''));
-        let lower = token.to_ascii_lowercase();
-        if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("spotify:") {
-            return Some(token.to_string());
-        }
+    if let Some(token) = link_tokens(trimmed).next() {
+        return Some(token.to_string());
     }
     // Scheme-less links such as `open.spotify.com/playlist/…`.
     let first = trimmed.split_whitespace().next()?;

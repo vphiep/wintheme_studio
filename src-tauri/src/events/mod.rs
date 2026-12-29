@@ -68,6 +68,9 @@ fn quantized_spectrum(frame: &AudioSpectrumFrame) -> AudioSpectrumFrame {
         energy: quantize(frame.energy),
         spectrum: frame.spectrum.iter().copied().map(quantize).collect(),
         waveform: frame.waveform.iter().copied().map(quantize).collect(),
+        levels: frame.levels.iter().copied().map(quantize).collect(),
+        melody: quantize(frame.melody),
+        melody_clarity: quantize(frame.melody_clarity),
     }
 }
 
@@ -102,6 +105,11 @@ fn is_window_audio_subscribed(window_label: &str) -> bool {
         .unwrap_or(true)
 }
 
+pub fn fullscreen_player_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("media-fullscreen")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
 /// Returns true when at least one non-dormant, visible window actually wants audio-reactive visuals.
 pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
     if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible()
@@ -129,7 +137,9 @@ pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
 }
 
 pub fn emit_audio_spectrum(app: &AppHandle, frame: &AudioSpectrumFrame) {
-    let payload = quantized_spectrum(frame);
+    let mut payload = quantized_spectrum(frame);
+    // Only the fullscreen player reads the raw levels.
+    let levels = std::mem::take(&mut payload.levels);
     if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible()
         && is_window_audio_subscribed(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
     {
@@ -150,6 +160,7 @@ pub fn emit_audio_spectrum(app: &AppHandle, frame: &AudioSpectrumFrame) {
     }
     if let Some(fs) = app.get_webview_window("media-fullscreen") {
         if fs.is_visible().unwrap_or(false) {
+            payload.levels = levels;
             let _ = app.emit_to("media-fullscreen", EVENT_AUDIO_SPECTRUM, &payload);
         }
     }

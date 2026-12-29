@@ -249,6 +249,128 @@ fn probe_gdi_primitives(x: i32, y: i32, w: i32, h: i32) -> serde_json::Value {
     }
 }
 
+#[cfg(target_os = "windows")]
+static GDI_PRINT_FRAME_COLOR: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x00E07020); // COLORREF BGR: blue-teal
+
+#[cfg(target_os = "windows")]
+fn run_gdi_printwindow_and_stale_probe() -> Result<serde_json::Value, String> {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, InvalidateRect,
+        UpdateWindow, PAINTSTRUCT,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
+        RegisterClassW, ShowWindow, TranslateMessage, UnregisterClassW, MSG, PM_REMOVE,
+        SW_SHOWNOACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+
+    let pump = || unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    };
+
+    const W: i32 = 96;
+    const H: i32 = 48;
+
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_PAINT {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            if !hdc.is_invalid() {
+                let col = GDI_PRINT_FRAME_COLOR.load(Ordering::Relaxed);
+                let brush = CreateSolidBrush(COLORREF(col));
+                let rc = RECT { left: 0, top: 0, right: W, bottom: H };
+                let _ = FillRect(hdc, &rc, brush);
+                let _ = DeleteObject(brush.into());
+            }
+            let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    let cls = w!("WinThemeHarnessGdiPrintWnd");
+    unsafe {
+        let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: hinst.into(),
+            lpszClassName: cls,
+            ..Default::default()
+        });
+        GDI_PRINT_FRAME_COLOR.store(0x00E07020, Ordering::SeqCst);
+        let hwnd = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            cls,
+            w!("HarnessGdiPrint"),
+            WS_POPUP,
+            40,
+            40,
+            W,
+            H,
+            None,
+            None,
+            Some(hinst.into()),
+            None,
+        )
+        .map_err(|e| format!("CreateWindowExW gdi print: {e}"))?;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        let _ = UpdateWindow(hwnd);
+        pump();
+        std::thread::sleep(Duration::from_millis(40));
+        pump();
+
+        let f1 = capture_hwnd_print_window_rgba(hwnd.0 as isize, W, H)?;
+        let h1 = analyze_rgba_pixels(&f1, W as u32, H as u32);
+
+        GDI_PRINT_FRAME_COLOR.store(0x0024B8F2, Ordering::SeqCst); // distinct amber/gold
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        let _ = UpdateWindow(hwnd);
+        pump();
+        std::thread::sleep(Duration::from_millis(40));
+        pump();
+
+        let f2 = capture_hwnd_print_window_rgba(hwnd.0 as isize, W, H)?;
+        let h2 = analyze_rgba_pixels(&f2, W as u32, H as u32);
+
+        let null_hwnd_rejected = capture_hwnd_print_window_rgba(0, W, H).is_err();
+        let zero_dim_rejected = capture_hwnd_print_window_rgba(hwnd.0 as isize, 0, H).is_err();
+
+        let _ = DestroyWindow(hwnd);
+        let _ = UnregisterClassW(PCWSTR(cls.as_ptr()), Some(hinst.into()));
+
+        let hash_changed = h1.hash != h2.hash;
+        let ok = !h1.all_black && !h2.all_black && hash_changed && null_hwnd_rejected && zero_dim_rejected;
+        let payload = serde_json::json!({
+            "frame1": h1,
+            "frame2": h2,
+            "staleDetectionHashChanged": hash_changed,
+            "nullHwndRejected": null_hwnd_rejected,
+            "zeroDimRejected": zero_dim_rejected,
+        });
+        if ok {
+            Ok(payload)
+        } else {
+            Err(format!("GDI PrintWindow / stale-frame check failed: {payload}"))
+        }
+    }
+}
+
 pub fn run_gdi_suite(
     env: &EnvironmentContext,
     artifact_dir: &Path,
@@ -377,6 +499,42 @@ pub fn run_gdi_suite(
                 "bytes": pkt.len(),
             }),
         });
+    }
+
+    // 2. Direct PrintWindow + Stale-Frame + Invalid-Capture Rejection validation
+    let t_pw = Instant::now();
+    #[cfg(target_os = "windows")]
+    match run_gdi_printwindow_and_stale_probe() {
+        Ok(details) => {
+            logs.push("[gdi] PrintWindow(PW_RENDERFULLCONTENT) non-black capture, stale-frame hash flip & invalid target rejection passed".into());
+            results.push(TestCaseResult {
+                id: "gdi.printwindow_and_stale_detection".into(),
+                suite: "gdi".into(),
+                name: "GDI PrintWindow Capture, Stale-Frame & Invalid Target Validation".into(),
+                status: TestStatus::Pass,
+                duration_ms: t_pw.elapsed().as_millis() as u64,
+                summary: "PrintWindow(PW_RENDERFULLCONTENT) non-black across 2 distinct repaints, stale hash flip=true, null/zero rejected".into(),
+                reason: None,
+                needed_to_complete: None,
+                artifacts: vec![],
+                details,
+            });
+        }
+        Err(err) => {
+            logs.push(format!("[gdi] PrintWindow probe failed: {err}"));
+            results.push(TestCaseResult {
+                id: "gdi.printwindow_and_stale_detection".into(),
+                suite: "gdi".into(),
+                name: "GDI PrintWindow Capture, Stale-Frame & Invalid Target Validation".into(),
+                status: TestStatus::Fail,
+                duration_ms: t_pw.elapsed().as_millis() as u64,
+                summary: err.clone(),
+                reason: Some(err),
+                needed_to_complete: None,
+                artifacts: vec![],
+                details: serde_json::json!({}),
+            });
+        }
     }
 
     results

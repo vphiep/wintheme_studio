@@ -43,14 +43,14 @@ fn send_nchittest(hwnd_raw: isize, screen_x: i32, screen_y: i32) -> Option<isize
 #[cfg(target_os = "windows")]
 fn run_ephemeral_overlay_contract_check() -> Result<serde_json::Value, String> {
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetWindowLongPtrW,
         RegisterClassW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        ShowWindow, UnregisterClassW, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT, LWA_ALPHA,
-        SW_SHOW, SW_SHOWNOACTIVATE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        ShowWindow, UnregisterClassW, WindowFromPoint, GWL_EXSTYLE, HTCLIENT, HTTRANSPARENT,
+        LWA_ALPHA, SW_SHOW, SW_SHOWNOACTIVATE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     unsafe extern "system" fn overlay_proc(
@@ -150,12 +150,16 @@ fn run_ephemeral_overlay_contract_check() -> Result<serde_json::Value, String> {
         let has_topmost = (read_ex & WS_EX_TOPMOST.0) != 0;
 
         let ht_pass_through = send_nchittest(ov_hwnd.0 as isize, 200, 140);
+        let wfp_pass_through = WindowFromPoint(POINT { x: 200, y: 140 });
+        let click_through_reached_bg = wfp_pass_through == bg_hwnd && wfp_pass_through != ov_hwnd;
 
         // Toggle interactive (remove WS_EX_TRANSPARENT while preserving WS_EX_NOACTIVATE)
         HARNESS_CLICK_THROUGH.store(false, Ordering::SeqCst);
         let next_ex = read_ex & !(WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0);
         let _ = SetWindowLongPtrW(ov_hwnd, GWL_EXSTYLE, next_ex as isize);
         let ht_interactive = send_nchittest(ov_hwnd.0 as isize, 200, 140);
+        let wfp_interactive = WindowFromPoint(POINT { x: 200, y: 140 });
+        let interactive_hit_overlay = wfp_interactive == ov_hwnd;
 
         let _ = DestroyWindow(ov_hwnd);
         let _ = DestroyWindow(bg_hwnd);
@@ -180,6 +184,18 @@ fn run_ephemeral_overlay_contract_check() -> Result<serde_json::Value, String> {
         if !no_focus_steal {
             return Err("SW_SHOWNOACTIVATE overlay stole foreground activation from background window".into());
         }
+        if !click_through_reached_bg {
+            return Err(format!(
+                "WindowFromPoint in pass-through mode did not pass through overlay to background window (got 0x{:X}, bg=0x{:X}, ov=0x{:X})",
+                wfp_pass_through.0 as usize, bg_hwnd.0 as usize, ov_hwnd.0 as usize
+            ));
+        }
+        if !interactive_hit_overlay {
+            return Err(format!(
+                "WindowFromPoint in interactive mode did not resolve to overlay window (got 0x{:X}, ov=0x{:X})",
+                wfp_interactive.0 as usize, ov_hwnd.0 as usize
+            ));
+        }
 
         Ok(serde_json::json!({
             "hasNoActivate": has_noactivate,
@@ -188,6 +204,8 @@ fn run_ephemeral_overlay_contract_check() -> Result<serde_json::Value, String> {
             "noFocusSteal": no_focus_steal,
             "htPassThrough": ht_pass_through,
             "htInteractive": ht_interactive,
+            "windowFromPointClickThroughToBg": click_through_reached_bg,
+            "windowFromPointInteractiveHitOverlay": interactive_hit_overlay,
         }))
     }
 }
@@ -241,18 +259,31 @@ pub fn run_hittest_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Ve
         let corner_y = isl.window_rect.top + 2;
 
         #[cfg(target_os = "windows")]
-        let (ht_center, ht_corner) = (
-            send_nchittest(isl.hwnd_raw, cx, cy),
-            send_nchittest(isl.hwnd_raw, corner_x, corner_y),
-        );
+        let (ht_center, ht_corner, wfp_center, wfp_corner) = {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
+            let wc = unsafe { WindowFromPoint(POINT { x: cx, y: cy }) }.0 as isize;
+            let wm = unsafe { WindowFromPoint(POINT { x: corner_x, y: corner_y }) }.0 as isize;
+            (
+                send_nchittest(isl.hwnd_raw, cx, cy),
+                send_nchittest(isl.hwnd_raw, corner_x, corner_y),
+                Some(format!("0x{:X}", wc as usize)),
+                Some(format!("0x{:X}", wm as usize)),
+            )
+        };
         #[cfg(not(target_os = "windows"))]
-        let (ht_center, ht_corner): (Option<isize>, Option<isize>) = (None, None);
+        let (ht_center, ht_corner, wfp_center, wfp_corner): (
+            Option<isize>,
+            Option<isize>,
+            Option<String>,
+            Option<String>,
+        ) = (None, None, None, None);
 
         let noactivate_ok = isl.noactivate;
         let pass_ok = noactivate_ok && ht_center.is_some();
         logs.push(format!(
-            "[hittest] live Island {} noactivate={}, transparent={}, ht_center={:?}, ht_corner={:?}",
-            isl.hwnd, isl.noactivate, isl.transparent, ht_center, ht_corner
+            "[hittest] live Island {} noactivate={}, transparent={}, ht_center={:?}, ht_corner={:?}, wfp_center={:?}, wfp_corner={:?}",
+            isl.hwnd, isl.noactivate, isl.transparent, ht_center, ht_corner, wfp_center, wfp_corner
         ));
         results.push(TestCaseResult {
             id: "hittest.live_island_readonly".into(),
@@ -274,6 +305,8 @@ pub fn run_hittest_suite(env: &EnvironmentContext, logs: &mut Vec<String>) -> Ve
                 "layered": isl.layered,
                 "htCenter": ht_center,
                 "htMarginCorner": ht_corner,
+                "windowFromPointCenter": wfp_center,
+                "windowFromPointMarginCorner": wfp_corner,
             }),
         });
     } else {

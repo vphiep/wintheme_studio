@@ -1,20 +1,17 @@
 import { useState } from 'react';
-import { RotateCcw, SlidersHorizontal } from 'lucide-react';
-import {
-  extractMaterialQuickAdjustFromTheme,
-  MATERIAL_QUICK_ADJUST_PRESETS,
-  matchMaterialPreset,
-  useLiquidGlass,
-} from '../design-system/liquid-glass';
+import { Layers, RotateCcw, Sun, Volume2, Waves } from 'lucide-react';
+import { useLiquidGlass } from '../design-system/liquid-glass';
 import { LiquidGlassMaterialQuickAdjust } from '../components/glass';
 import { useI18n } from '../localization';
 import { useAppStore } from '../stores/useAppStore';
 import type {
+  CosmicFluidAnimationMode,
   DynamicIslandMode,
   GlassMaterialVariant,
   IslandAppearanceMode,
   IslandThemeId,
 } from '../types/liquidGlass';
+import { normalizeCosmicAnimationMode } from '../components/dynamic-island/artwork/cosmicFluidModel';
 import {
   StudioAdvancedSection,
   StudioBadge,
@@ -29,7 +26,7 @@ import {
 import { IslandFeaturePreview } from '../components/studio/IslandFeaturePreview';
 import { IslandThemePicker } from '../components/dynamic-island/IslandThemePicker';
 import { getIslandTheme, isDarkMatteTheme } from '../components/dynamic-island/islandThemes';
-import { IslandGlassMaterialPanel } from '../components/dynamic-island/IslandGlassMaterialPanel';
+import { MaterialAppearanceQuickAdjust } from '../components/dynamic-island/MaterialAppearanceQuickAdjust';
 import { EntranceAnimationPanel } from '../components/dynamic-island/EntranceAnimationPanel';
 import {
   DEFAULT_QUICK_ACTIVE_COLOR,
@@ -50,34 +47,6 @@ const MATERIAL_VARIANTS: Array<{ value: GlassMaterialVariant; label: string }> =
   { value: 'dark', label: 'Dark Glass' },
   { value: 'light', label: 'Light Glass' },
 ];
-
-function MaterialQuickAdjustSummaryRow({ onOpen }: { onOpen: () => void }) {
-  const { theme: glassTheme } = useLiquidGlass();
-  const quickAdjustSummary = extractMaterialQuickAdjustFromTheme(glassTheme);
-  const quickAdjustPresetId = matchMaterialPreset(quickAdjustSummary);
-  const quickAdjustPresetLabel =
-    MATERIAL_QUICK_ADJUST_PRESETS.find((p) => p.id === quickAdjustPresetId)?.label ?? 'Custom';
-
-  return (
-    <StudioRow
-      label="Liquid Glass · Material"
-      description={`Interactive clarity, opacity & blur pad — ${quickAdjustPresetLabel} · Clarity ${Math.round(quickAdjustSummary.x * 100)}% · Opacity ${Math.round(quickAdjustSummary.y * 100)}% · Blur ${Math.round(quickAdjustSummary.blur * 100)}%`}
-      control={
-        <div className="flex items-center gap-2">
-          <StudioBadge active label={quickAdjustPresetLabel} />
-          <StudioButton
-            size="sm"
-            data-testid="open-material-quick-adjust"
-            onClick={onOpen}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Quick Adjust
-          </StudioButton>
-        </div>
-      }
-    />
-  );
-}
 
 function AdvancedLiquidGlassQualitySection() {
   const { t } = useI18n();
@@ -230,6 +199,7 @@ export function AppearancePage() {
   const [hoveredThemeId, setHoveredThemeId] = useState<IslandThemeId | null>(null);
   const [previewMode, setPreviewMode] = useState<DynamicIslandMode>('media');
   const [showPreviewControls, setShowPreviewControls] = useState(true);
+  const [previewHudKind, setPreviewHudKind] = useState<'volume' | 'brightness' | null>(null);
   const [materialQuickAdjustOpen, setMaterialQuickAdjustOpen] = useState(false);
 
   if (!islandState) return null;
@@ -237,6 +207,10 @@ export function AppearancePage() {
   const darkMode = (appearance?.app_mode ?? 'dark') === 'dark';
   const activeTheme = getIslandTheme(hoveredThemeId ?? cfg.theme_id ?? 'liquid-glass');
   const darkThemeSelected = isDarkMatteTheme(activeTheme.id);
+  const cosmicFluidSelected = (cfg.theme_id ?? 'liquid-glass') === 'cosmic-fluid';
+  const cosmicAnimationMode: CosmicFluidAnimationMode = normalizeCosmicAnimationMode(
+    cfg.cosmic_animation_mode
+  );
 
   const resetDimensions = () => {
     void updateIslandConfig({
@@ -274,6 +248,92 @@ export function AppearancePage() {
                 theme_id: themeId,
               })
             }
+          />
+
+          {/* Cosmic Fluid Animation Mode selector (preserves Liquid Glass material & defaults to 2.5D Parallax) */}
+          {cosmicFluidSelected && (
+            <div
+              data-testid="cosmic-animation-mode-section"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--app-bg)]/85 p-3.5 transition"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Waves className="h-3.5 w-3.5 text-amber-400" />
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      {t('dynamic-island:themes.cosmicAnimation.title')}
+                    </span>
+                    <StudioBadge
+                      active
+                      label={
+                        cosmicAnimationMode === '3d-fluid'
+                          ? t('dynamic-island:themes.cosmicAnimation.mode3dLabel')
+                          : t('dynamic-island:themes.cosmicAnimation.mode25dLabel')
+                      }
+                    />
+                  </div>
+                  <p className="text-[11px] leading-snug text-[var(--text-secondary)]">
+                    {cosmicAnimationMode === '3d-fluid'
+                      ? t('dynamic-island:themes.cosmicAnimation.mode3dDesc')
+                      : t('dynamic-island:themes.cosmicAnimation.mode25dDesc')}
+                  </p>
+                </div>
+
+                <div
+                  role="radiogroup"
+                  aria-label={t('dynamic-island:themes.cosmicAnimation.title')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-1)] p-1"
+                >
+                  {(
+                    [
+                      {
+                        id: '2.5d' as const,
+                        label: t('dynamic-island:themes.cosmicAnimation.mode25dLabel'),
+                        Icon: Layers,
+                      },
+                      {
+                        id: '3d-fluid' as const,
+                        label: t('dynamic-island:themes.cosmicAnimation.mode3dLabel'),
+                        Icon: Waves,
+                      },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const selected = cosmicAnimationMode === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        data-cosmic-mode-option={id}
+                        onClick={() => {
+                          if (selected) return;
+                          void updateIslandConfig({
+                            ...cfg,
+                            cosmic_animation_mode: id,
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${
+                          selected
+                            ? 'bg-[var(--text-primary)] text-[var(--app-bg)] shadow-sm'
+                            : 'text-[var(--text-secondary)] hover:bg-[var(--surface-2)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* User-facing Material Appearance quick adjust directly under Surface Profile */}
+          <MaterialAppearanceQuickAdjust
+            config={cfg}
+            onChange={(next) => void updateIslandConfig(next)}
+            onOpenInteractivePad={() => setMaterialQuickAdjustOpen(true)}
           />
 
           {darkThemeSelected && (
@@ -327,6 +387,13 @@ export function AppearancePage() {
               : null
           }
           showControlsPreview={showPreviewControls}
+          systemHudOverride={
+            previewHudKind === 'volume'
+              ? { kind: 'volume', value: 72, muted: false, seq: 1 }
+              : previewHudKind === 'brightness'
+              ? { kind: 'brightness', value: 80, muted: false, seq: 2 }
+              : null
+          }
           configPatch={{ theme_id: hoveredThemeId ?? cfg.theme_id ?? 'liquid-glass' }}
           minHeightClassName={previewMode === 'expanded' || previewMode === 'media' ? 'min-h-[340px]' : 'min-h-[210px]'}
           toolbarLeft={
@@ -357,6 +424,34 @@ export function AppearancePage() {
                 }`}
               >
                 {t('dynamic-island:smart.recenter')} &amp; HUD
+              </button>
+              <button
+                type="button"
+                data-testid="preview-hud-volume"
+                aria-pressed={previewHudKind === 'volume'}
+                onClick={() => setPreviewHudKind((k) => (k === 'volume' ? null : 'volume'))}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                  previewHudKind === 'volume'
+                    ? 'border-white/70 bg-white/15 text-white'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                <Volume2 className="h-3 w-3" />
+                {t('dynamic-island:notch.volume')}
+              </button>
+              <button
+                type="button"
+                data-testid="preview-hud-brightness"
+                aria-pressed={previewHudKind === 'brightness'}
+                onClick={() => setPreviewHudKind((k) => (k === 'brightness' ? null : 'brightness'))}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                  previewHudKind === 'brightness'
+                    ? 'border-white/70 bg-white/15 text-white'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--text-secondary)] hover:text-white'
+                }`}
+              >
+                <Sun className="h-3 w-3" />
+                {t('dynamic-island:notch.brightness')}
               </button>
             </div>
           }
@@ -448,8 +543,6 @@ export function AppearancePage() {
               </div>
             }
           />
-
-          <MaterialQuickAdjustSummaryRow onOpen={() => setMaterialQuickAdjustOpen(true)} />
 
           <StudioRow
             label={t('dynamic-island:placement.material')}
@@ -634,21 +727,14 @@ export function AppearancePage() {
           </StudioSection>
         </div>
 
-        {/* Liquid Glass optics (incl. live desktop lensing) and entrance animations. Entrance
-            previews replay on the real overlay island via ISLAND_REPLAY_ENTRANCE_EVENT. */}
-        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
-          <IslandGlassMaterialPanel
-            config={cfg}
-            onChange={(next) => void updateIslandConfig(next)}
-          />
-          <EntranceAnimationPanel
-            config={cfg}
-            lighting={workspace?.lighting}
-            state={islandState}
-            onChange={(next) => void updateIslandConfig(next)}
-            onPreview={() => undefined}
-          />
-        </div>
+        {/* Entrance animations (replays on the real overlay island via ISLAND_REPLAY_ENTRANCE_EVENT). */}
+        <EntranceAnimationPanel
+          config={cfg}
+          lighting={workspace?.lighting}
+          state={islandState}
+          onChange={(next) => void updateIslandConfig(next)}
+          onPreview={() => undefined}
+        />
       </StudioAdvancedSection>
 
       <LiquidGlassMaterialQuickAdjust

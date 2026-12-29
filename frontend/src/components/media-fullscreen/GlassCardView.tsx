@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { MOTION_GRID_MS } from '../../animations/framePacing';
 import {
   Heart,
   LayoutTemplate,
@@ -35,14 +36,15 @@ function EqualizerMark({ color, playing, reducedMotion }: { color: string; playi
   return (
     <span aria-hidden className="flex h-5 items-end gap-[3px]">
       <style>{'@keyframes fs-eq { 0%,100% { transform: scaleY(0.35) } 50% { transform: scaleY(1) } }'}</style>
-      {[0.9, 0.55, 1.1, 0.7].map((d, i) => (
+      {/* Half a bounce, in ticks of the 30 Hz motion grid (framePacing.ts), one step per tick. */}
+      {[14, 8, 16, 10].map((ticks, i) => (
         <span
           key={i}
           className="h-full w-[3px] origin-bottom rounded-full"
           style={{
             background: color,
             transform: playing ? undefined : 'scaleY(0.35)',
-            animation: playing && !reducedMotion ? `fs-eq ${d}s ease-in-out ${i * 0.12}s infinite` : undefined,
+            animation: playing && !reducedMotion ? `fs-eq ${ticks * 2 * MOTION_GRID_MS}ms steps(${ticks}) ${i * 4 * MOTION_GRID_MS}ms infinite` : undefined,
           }}
         />
       ))}

@@ -267,6 +267,21 @@ impl MusicProvider for SoundcloudProvider {
         })
     }
 
+    fn search_track_artwork(&self, ctx: &ImportContext<'_>, query: &str) -> ImportResult<Vec<String>> {
+        if self.credentials.soundcloud_client().is_none() {
+            return Ok(Vec::new());
+        }
+        let url = format!("https://api.soundcloud.com/tracks?limit=10&q={}", percent_encode(query));
+        let (status, body) = self.get(ctx, &url)?;
+        if status != 200 {
+            return Err(unexpected_status(ProviderKind::Soundcloud, status));
+        }
+        let v = parse_json(&body, ProviderKind::Soundcloud)?;
+        // A plain array, or `{ collection }` when the API paginates.
+        let items = v.as_array().or_else(|| v["collection"].as_array());
+        Ok(items.map(|tracks| tracks.iter().filter_map(artwork).collect()).unwrap_or_default())
+    }
+
     fn validate_access(&self) -> ProviderAccess {
         if self.credentials.soundcloud_client().is_some() {
             ProviderAccess::ready()

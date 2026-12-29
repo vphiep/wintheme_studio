@@ -6,7 +6,26 @@ use crate::models::liquid_glass::{
     BrowserMediaContext, MediaSessionInfo, MediaSessionSummary, SmtcPlaybackType,
 };
 
-static CACHED_ARTWORK: Mutex<Option<(String, Option<Vec<u8>>, Option<String>)>> = Mutex::new(None);
+/// Thumbnail of the current track, read once and reused until the track changes.
+struct CachedThumbnail {
+    track_id: String,
+    bytes: Option<Vec<u8>>,
+    data_url: Option<String>,
+    first_seen: Instant,
+}
+
+static CACHED_ARTWORK: Mutex<Option<CachedThumbnail>> = Mutex::new(None);
+
+/// Players publish the new title first and its cover a moment later (until then the session still
+/// carries the previous cover, or none): re-read the thumbnail for this long after a change.
+const THUMBNAIL_SETTLE: std::time::Duration = std::time::Duration::from_millis(4000);
+
+/// Encoded thumbnail the media session gave for `track_id`, if that is still the current track.
+pub fn thumbnail_bytes(track_id: &str) -> Option<Vec<u8>> {
+    let guard = CACHED_ARTWORK.lock().ok()?;
+    guard.as_ref().filter(|c| c.track_id == track_id)?.bytes.clone()
+}
+
 static SELECTED_SESSION_ID: Mutex<Option<String>> = Mutex::new(None);
 static IN_MEMORY_BROWSER_CTX: Mutex<Option<(BrowserMediaContext, f64)>> = Mutex::new(None);
 static PROCESS_EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -797,16 +816,15 @@ impl MediaSessionPlatform {
             .unwrap_or(1.0);
 
         let track_id = format!("{active_session_id}::{title}::{artist}::{album}");
-        let cached_art = CACHED_ARTWORK.lock().ok().and_then(|g| {
+        let previous = CACHED_ARTWORK.lock().ok().and_then(|g| {
             g.as_ref()
-                .and_then(|(k, raw_bytes, art)| {
-                    if k == &track_id {
-                        Some((raw_bytes.clone(), art.clone()))
-                    } else {
-                        None
-                    }
-                })
+                .filter(|c| c.track_id == track_id)
+                .map(|c| (c.bytes.clone(), c.data_url.clone(), c.first_seen))
         });
+        let first_seen = previous.as_ref().map_or_else(Instant::now, |p| p.2);
+        let cached_art = previous
+            .filter(|_| first_seen.elapsed() >= THUMBNAIL_SETTLE)
+            .map(|(bytes, art, _)| (bytes, art));
 
         let (raw_thumb_bytes, artwork_data_url) = match cached_art {
             Some((bytes, art)) => (bytes, art),
@@ -840,7 +858,12 @@ impl MediaSessionPlatform {
                     format!("data:{mime};base64,{b64}")
                 });
                 if let Ok(mut g) = CACHED_ARTWORK.lock() {
-                    *g = Some((track_id.clone(), extracted_bytes.clone(), data_url.clone()));
+                    *g = Some(CachedThumbnail {
+                        track_id: track_id.clone(),
+                        bytes: extracted_bytes.clone(),
+                        data_url: data_url.clone(),
+                        first_seen,
+                    });
                 }
                 (extracted_bytes, data_url)
             }

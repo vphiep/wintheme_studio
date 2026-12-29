@@ -112,6 +112,8 @@
   "notch": {
     "musicGlow": "Viền phát sáng theo nhạc",
     "musicGlowDesc": "Viền Island phát sáng theo màu ảnh bìa và nhịp nhạc khi đang phát.",
+    "hiresArtwork": "Ảnh bìa sắc nét",
+    "hiresArtworkDesc": "Windows chỉ chia sẻ ảnh bìa nhỏ (100–300 px). Tìm ảnh gốc của bài hát từ app nhạc trên Spotify, SoundCloud, iTunes và Deezer theo tên bài và nghệ sĩ.",
     "privacyMic": "Micro",
     "privacyCamera": "Camera",
     "alertsTitle": "Thông báo trạng thái hệ thống",
@@ -477,24 +479,27 @@
     "themeGlassShort": "Liquid Glass",
     "backdrop": "Hình nền",
     "backdropAmbient": "Màu dịu",
+    "backdropFluid": "Dòng màu",
     "backdropArtwork": "Ảnh bìa",
     "backdropBlur": "Độ mờ nền",
     "backdropBlurHint": "Chọn nền Ảnh bìa để chỉnh độ mờ.",
-    "backdropFooter": "Màu dịu là nền gốc (dải màu loang từ ảnh bìa); Ảnh bìa hiển thị ảnh bài hát phía sau trình phát.",
+    "backdropFooter": "Màu dịu là nền gốc (dải màu loang từ ảnh bìa); Dòng màu làm ảnh bìa tan thành các mảng màu lớn uốn lượn chậm rãi; Ảnh bìa hiển thị chính ảnh bài hát phía sau trình phát.",
     "lightingRow": "Sóng ánh sáng theo nhạc",
     "lightingOffShort": "Tắt",
     "lightingSoftShort": "Dịu",
     "lightingVividShort": "Rực rỡ",
-    "vizModeRow": "Kiểu Visualizer 3D riêng",
-    "vizModeHint": "Chọn hiệu ứng quanh 4 viền màn hình hoặc sân khấu 3D (G)",
+    "vizModeRow": "Visualizer 3D",
+    "vizModeHint": "Cảnh 3D phía sau trình phát (phím G để đổi)",
     "vizModes": {
-      "edge_plasma": "4-Viền Plasma",
-      "edge_spectrum": "4-Viền Phổ âm",
-      "edge_particles": "4-Viền Hạt sáng",
-      "stage_vortex": "Xoáy 3D",
+      "silk": "Dải lụa",
+      "nebula": "Tinh vân",
+      "hole": "Hố đen",
+      "horizon": "Chân trời",
+      "warp": "Xuyên không",
+      "aura": "Viền sáng",
       "studio_sync": "Studio Island"
     },
-    "lightingFooter": "Các chế độ 4-viền chạy toàn màn quanh khung hình; Studio Island lấy từ cài đặt Lighting Studio.",
+    "lightingFooter": "Mọi cảnh đều lấy màu từ ảnh bìa và chuyển động theo nhạc; Studio Island lấy từ cài đặt Lighting Studio.",
     "lightingUnavailable": "Chưa đọc được cài đặt Lighting Studio."
   },
   "smart": {
@@ -639,7 +644,23 @@
       "opaline-milk": {
         "title": "Opaline Milk",
         "description": "Kính lỏng trắng sữa phát sáng dịu nhẹ với tán xạ kem mịn, khúc xạ tinh tế và ánh phản chiếu ngọc trai."
+      },
+      "cosmic-fluid": {
+        "title": "Cosmic Fluid",
+        "description": "Dải chất lỏng vũ trụ vàng cam rực rỡ chuyển động sống động trên nền xanh đêm sâu bên trong lớp kính lỏng khúc xạ."
+      },
+      "starry-night-3d": {
+        "title": "The Starry Night",
+        "description": "Bầu trời đêm xoáy nước của Vincent van Gogh sống dậy thành bề mặt chất lỏng 3D giữ nguyên tác phẩm gốc."
       }
+    },
+    "cosmicAnimation": {
+      "title": "Chế độ Chuyển động",
+      "subtitle": "Chọn kiểu hoạt ảnh cho Cosmic Fluid trong lớp Liquid Glass mà không làm thay đổi thiết lập vật liệu.",
+      "mode25dLabel": "2.5D Parallax",
+      "mode25dDesc": "Tách lớp tác phẩm gốc với hiệu ứng chiều sâu theo chuột và dòng chảy mượt mà.",
+      "mode3dLabel": "3D Fluid",
+      "mode3dDesc": "Các bề mặt sóng chất lỏng 3D uốn lượn chéo với chiều sâu khối, phản quang đỉnh sóng và góc nhìn 3D tinh tế."
     }
   },
   "calendar": {

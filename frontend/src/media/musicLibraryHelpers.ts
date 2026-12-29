@@ -130,6 +130,45 @@ export function newJobId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const SPOTIFY_SONG =
+  /^(?:https?:\/\/(?:open|play)\.spotify\.com\/(?:intl-[a-z-]+\/)?|spotify:)(?:track|episode)[/:]([A-Za-z0-9]{22})/i;
+const SPOTIFY_PLAYLIST = /^(?:https?:\/\/(?:open|play)\.spotify\.com\/\S*|spotify:)playlist[/:]/i;
+
+/** Songs per pasted list (`MAX_LISTED_TRACKS` in the backend). */
+export const MAX_LISTED_TRACKS = 500;
+
+/**
+ * What pasted or dropped text puts in the import box: every link when several songs were copied
+ * in Spotify (Ctrl+A, Ctrl+C in a playlist), otherwise the first link.
+ */
+export function pastedImportText(text: string | null | undefined): string {
+  const tokens = (text ?? '').split(/[\s<>"]+/);
+  const songs = tokens.filter((token) => SPOTIFY_SONG.test(token));
+  const different = new Set(songs.map((song) => SPOTIFY_SONG.exec(song)?.[1]));
+  if (different.size < 2 || tokens.some((token) => SPOTIFY_PLAYLIST.test(token))) {
+    return firstMeaningfulText(text);
+  }
+  // One line: a text input drops line breaks, which would glue the links together.
+  return songs.join(' ');
+}
+
+/** Library entries made from a pasted song list have no playlist page to open or sync with. */
+export function isTrackList(playlist: { provider_resource_id: string }): boolean {
+  return playlist.provider_resource_id.startsWith('tracks-');
+}
+
+/**
+ * Playlists Spotify makes itself (editorial and personal mixes) start like this. It is a habit,
+ * not a documented rule, so it only decides which hint is shown.
+ */
+export function looksSpotifyMade(detected: { provider: string; kind: string; resource_id: string }): boolean {
+  return (
+    detected.provider === 'spotify' &&
+    detected.kind === 'playlist' &&
+    detected.resource_id.startsWith('37i9dQZF1')
+  );
+}
+
 /** First non-empty line of pasted/dropped text (clipboard often carries title + URL lines). */
 export function firstMeaningfulText(text: string | null | undefined): string {
   if (!text) return '';

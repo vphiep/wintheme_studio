@@ -1,5 +1,6 @@
 import { Disc3, Hourglass } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { spinTiming } from '../../../animations/framePacing';
+import { useAlignedSpin } from '../../../animations/useAlignedSpin';
 import { useMotionEngine } from '../../../animations/motion-provider';
 import { useI18n } from '../../../localization';
 import { resolveEffectiveMediaArtwork } from '../../../media/mediaSiteBranding';
@@ -35,6 +36,8 @@ export function SmartCompactContent({
   const media = state.media.has_session && !timer;
   const effectiveArtUrl = media ? resolveEffectiveMediaArtwork(state.media).primaryUrl : undefined;
 
+  const artRef = useAlignedSpin<HTMLImageElement>(state.media.is_playing);
+
   return (
     <div
       data-smart-compact
@@ -52,16 +55,15 @@ export function SmartCompactContent({
       ) : media ? (
         <>
           {effectiveArtUrl ? (
-            <motion.img
+            <img
+              ref={artRef}
               src={effectiveArtUrl}
               alt=""
-              className="h-[20px] w-[20px] shrink-0 rounded-full object-cover"
-              animate={state.media.is_playing && !reducedMotion ? { rotate: 360 } : { rotate: 0 }}
-              transition={
-                state.media.is_playing && !reducedMotion
-                  ? { repeat: Infinity, duration: 6, ease: 'linear' }
-                  : { duration: 0.3 }
-              }
+              className={`h-[20px] w-[20px] shrink-0 rounded-full object-cover ${reducedMotion ? '' : 'island-vinyl'}`}
+              style={{
+                animationTimingFunction: spinTiming(20, 6),
+                animationPlayState: state.media.is_playing ? 'running' : 'paused',
+              }}
             />
           ) : (
             <Disc3 size={16} className="shrink-0 opacity-80" aria-hidden />
@@ -71,20 +73,12 @@ export function SmartCompactContent({
           </span>
           <span className="flex h-3 items-end gap-[2px]" aria-hidden>
             {[0, 1, 2].map((i) => (
-              <motion.span
+              <span
                 key={i}
-                className="w-[2px] rounded-full"
-                style={{ backgroundColor: accentHex, height: 4 }}
-                animate={
-                  state.media.is_playing && !reducedMotion
-                    ? { height: [4, 11 - i * 2, 5, 9, 4] }
-                    : { height: 4 }
-                }
-                transition={
-                  state.media.is_playing && !reducedMotion
-                    ? { repeat: Infinity, duration: 1.1 + i * 0.17, ease: 'easeInOut' }
-                    : { duration: 0.2 }
-                }
+                className={`island-eq-bar h-[11px] w-[2px] rounded-full ${
+                  state.media.is_playing && !reducedMotion ? 'island-eq-bar--playing' : ''
+                }`}
+                style={{ backgroundColor: accentHex, animationDelay: `${i * -400}ms` }}
               />
             ))}
           </span>

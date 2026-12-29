@@ -3,7 +3,7 @@ import type { SpotifyAuthStatus } from './liquidGlass';
 
 export type MusicProviderKind = 'youtube' | 'spotify' | 'soundcloud';
 
-export type ResourceKind = 'playlist' | 'track' | 'album' | 'profile' | 'mix' | 'personal_list';
+export type ResourceKind = 'playlist' | 'track_list' | 'track' | 'album' | 'profile' | 'mix' | 'personal_list';
 
 export type AccessState = 'ready' | 'needs_sign_in' | 'needs_reconsent' | 'not_configured';
 
@@ -20,10 +20,22 @@ export interface DetectedResource {
   canonical_url: string;
   importable: boolean;
   access: ProviderAccess;
+  /** Songs in a pasted list (`track_list` only). */
+  track_count?: number | null;
 }
 
 export type TrackAvailability =
   'available' | 'preview' | 'region_restricted' | 'private' | 'deleted' | 'unavailable';
+
+/** A playlist in the signed-in user's own library at the provider, offered for import. */
+export interface AccountPlaylist {
+  id: string;
+  title: string;
+  owner?: string | null;
+  artwork_url?: string | null;
+  total_tracks?: number | null;
+  source_url: string;
+}
 
 export interface ImportedPlaylist {
   id: string;

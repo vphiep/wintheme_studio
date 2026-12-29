@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { tauriClient } from '../services/tauriClient';
 import { newJobId, toImportError } from '../media/musicLibraryHelpers';
 import type {
+  AccountPlaylist,
   DetectedResource,
   ImportErrorPayload,
   ImportPreview,
@@ -32,6 +33,13 @@ interface SyncState {
   error: ImportErrorPayload | null;
 }
 
+/** The signed-in user's Spotify playlists, offered next to the paste-a-link box. */
+interface AccountPlaylists {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  items: AccountPlaylist[];
+  error: string | null;
+}
+
 interface MusicLibraryState {
   flow: ImportFlow;
   playlists: ImportedPlaylist[];
@@ -44,14 +52,18 @@ interface MusicLibraryState {
   settings: MusicImportSettings | null;
   settingsError: string | null;
   spotifyConnecting: boolean;
+  account: AccountPlaylists;
   sync: Record<string, SyncState>;
 
   init: () => () => void;
   setInput: (input: string) => void;
   detect: (input: string) => Promise<void>;
   startImport: () => Promise<void>;
+  /** Detects and fetches a known playlist link in one go (picked from the account list). */
+  importLink: (url: string) => Promise<void>;
   cancelImport: () => Promise<void>;
-  confirmImport: () => Promise<void>;
+  /** `title`: name for a pasted song list. */
+  confirmImport: (title?: string) => Promise<void>;
   resetImport: () => void;
   loadPlaylists: () => Promise<void>;
   setSearch: (search: string) => void;
@@ -63,6 +75,8 @@ interface MusicLibraryState {
   cancelResync: (playlistId: string) => Promise<void>;
   loadSettings: () => Promise<void>;
   connectSpotify: () => Promise<void>;
+  loadAccountPlaylists: () => Promise<void>;
+  saveSpotifyClientId: (clientId: string) => Promise<boolean>;
   saveYoutubeKey: (key: string | null) => Promise<boolean>;
   saveSoundcloud: (id: string | null, secret: string | null) => Promise<boolean>;
 }
@@ -81,6 +95,9 @@ const IDLE_FLOW: ImportFlow = {
 // Monotonic counters so slow responses for stale input never overwrite newer state.
 let detectSeq = 0;
 let listSeq = 0;
+let accountSeq = 0;
+
+const NO_ACCOUNT: AccountPlaylists = { status: 'idle', items: [], error: null };
 
 export const useMusicLibraryStore = create<MusicLibraryState>((set, get) => {
   /** Re-checks the pasted link after sign-in/credential changes (its access state changed). */
@@ -102,6 +119,7 @@ export const useMusicLibraryStore = create<MusicLibraryState>((set, get) => {
     settings: null,
     settingsError: null,
     spotifyConnecting: false,
+    account: NO_ACCOUNT,
     sync: {},
 
     init: () => {
@@ -208,6 +226,17 @@ export const useMusicLibraryStore = create<MusicLibraryState>((set, get) => {
       }
     },
 
+    importLink: async (url) => {
+      const { status } = get().flow;
+      if (status === 'loading' || status === 'saving') return;
+      // A finished preview that was never confirmed gives way to the new pick.
+      get().resetImport();
+      get().setInput(url);
+      await get().detect(url);
+      const { flow } = get();
+      if (flow.input === url && flow.status === 'detected') await get().startImport();
+    },
+
     cancelImport: async () => {
       const { flow } = get();
       if (flow.jobId) void tauriClient.musicImportCancel(flow.jobId);
@@ -223,13 +252,13 @@ export const useMusicLibraryStore = create<MusicLibraryState>((set, get) => {
       });
     },
 
-    confirmImport: async () => {
+    confirmImport: async (title) => {
       const { flow } = get();
       if (flow.status !== 'preview' || !flow.jobId) return;
       const jobId = flow.jobId;
       set({ flow: { ...flow, status: 'saving' } });
       try {
-        const saved = await tauriClient.musicImportCommit(jobId);
+        const saved = await tauriClient.musicImportCommit(jobId, title);
         set({
           flow: { ...IDLE_FLOW, savedPlaylistId: saved.id },
           selectedId: saved.id,
@@ -333,13 +362,42 @@ export const useMusicLibraryStore = create<MusicLibraryState>((set, get) => {
 
     loadSettings: async () => {
       try {
-        set({
-          settings: await tauriClient.musicImportSettings(),
-          settingsError: null,
-        });
+        const settings = await tauriClient.musicImportSettings();
+        set({ settings, settingsError: null });
+        const ready = settings.providers.some(
+          (p) => p.provider === 'spotify' && p.access.state === 'ready'
+        );
+        if (!ready) {
+          accountSeq += 1;
+          set({ account: NO_ACCOUNT });
+        } else if (get().account.status === 'idle') void get().loadAccountPlaylists();
       } catch (err) {
         set({ settingsError: toImportError(err).message });
       }
+    },
+
+    loadAccountPlaylists: async () => {
+      const seq = ++accountSeq;
+      set({ account: { ...get().account, status: 'loading', error: null } });
+      try {
+        const items = await tauriClient.musicImportAccountPlaylists('spotify');
+        if (seq === accountSeq) set({ account: { status: 'ready', items, error: null } });
+      } catch (err) {
+        if (seq !== accountSeq) return;
+        set({ account: { status: 'error', items: [], error: toImportError(err).message } });
+      }
+    },
+
+    saveSpotifyClientId: async (clientId) => {
+      try {
+        await tauriClient.configureSpotifyClient(clientId);
+      } catch (err) {
+        set({ settingsError: toImportError(err).message });
+        return false;
+      }
+      await get().loadSettings();
+      redetect();
+      return true;
     },
 
     connectSpotify: async () => {

@@ -13,6 +13,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { I18nEngine, useI18n } from '../../localization';
+import { spinTiming } from '../../animations/framePacing';
+import { useAlignedSpin } from '../../animations/useAlignedSpin';
 import { resolveEffectiveMediaArtwork } from '../../media/mediaSiteBranding';
 import { useMediaTimeline } from '../../media/useMediaTimeline';
 import { MusicControlRow } from './MusicControlRow';
@@ -101,6 +103,7 @@ export function VinylDeckView({
   const accent = activeColor && activeColor.toLowerCase() !== '#ffffff' ? activeColor : '#7FB2E5';
   const sessions = media.sessions ?? [];
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const discRef = useAlignedSpin<HTMLDivElement>(media.is_playing);
 
   const sourceLabel =
     media.source_app_name || media.browser_context?.host || t('media:windowsMediaSession');
@@ -173,9 +176,11 @@ export function VinylDeckView({
         style={{ left: CX - DISC_R, top: CY - DISC_R, width: DISC_R * 2, height: DISC_R * 2 }}
       >
         <div
+          ref={discRef}
           className="island-vinyl absolute inset-0 rounded-full shadow-[0_0_40px_rgba(0,0,0,0.65)]"
           style={{
             animationDuration: '9s',
+            animationTimingFunction: spinTiming(DISC_R * 2, 9),
             animationPlayState: media.is_playing ? 'running' : 'paused',
             background:
               'repeating-radial-gradient(circle at 50% 50%, #0a0a0c 0px, #0a0a0c 2px, #17171b 2.6px, #0a0a0c 3.4px)',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SHOWCASE, lightingStage, showcaseGridTemplate, showcaseLayout } from './fullscreenLayout.ts';
+import { SHOWCASE, holePlace, lightingStage, showcaseGridTemplate, showcaseLayout } from './fullscreenLayout.ts';
 
 test('showcase only for card views with the lighting visible', () => {
   assert.equal(showcaseLayout('radial_studio', false, true), 'solo');
@@ -59,4 +59,15 @@ test('the solo stage sits right of the card and the composition is centred', () 
 test('glass card keeps the full-screen light behind its glass', () => {
   const s = lightingStage('glass_card', false, 'none');
   assert.deepEqual(s.box, { left: '0%', top: '0%', width: '100%', height: '100%' });
+});
+
+test('the black hole frames the cover and rises behind cards', () => {
+  const [x, y, size] = holePlace('artwork_hero', [0, 0.35, 0.28], undefined);
+  assert.deepEqual([x, y], [0, 0.35]);
+  // The square cover's corners stay inside the shadow.
+  assert.ok(size >= 0.28 * Math.SQRT2 - 0.01 && size < 0.45);
+  const card: [number, number, number, number] = [0, -0.3, 0.55, 0.27];
+  const above = holePlace('compact_bar', [-0.4, -0.3, 0.2], card);
+  assert.ok(above[1] > card[1] + card[3], 'its centre is clear of the card');
+  assert.equal(holePlace('vinyl_deck', [-0.98, 0, 0.18], undefined)[0], -0.98);
 });

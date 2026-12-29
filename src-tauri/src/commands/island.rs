@@ -113,6 +113,60 @@ pub async fn control_media_session(
     state.island.snapshot()
 }
 
+/// The playing track's cover at full resolution, as raw image bytes; empty when the thumbnail in
+/// the island state is already the best available (see `services/hires_artwork.rs`).
+#[tauri::command]
+pub async fn get_hires_artwork(app: AppHandle, track_id: String) -> AppResult<tauri::ipc::Response> {
+    use crate::platform::{local_player, media_session, media_site};
+    use crate::services::hires_artwork::{browser_artwork_urls, is_music_source, ArtworkQuery};
+    use crate::services::music_import::model::ProviderKind;
+
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let st = app.try_state::<AppState>()?;
+        let media = st.island.media_for_hires_artwork(&track_id)?;
+        // The cover may arrive after the title: a new thumbnail is a new question.
+        let thumbnail = media_session::thumbnail_bytes(&track_id).filter(|_| !media.artwork_is_browser_fallback);
+        let key = format!("{track_id}#{}", thumbnail.as_ref().map_or(0, Vec::len));
+        st.hires_artwork.resolve(&key, || {
+            let site_id = media.site_id.as_deref();
+            let app_id = media.source_app_id.to_ascii_lowercase();
+            let in_browser = media_site::is_browser_aumid(&media.source_app_id);
+            let page = media.browser_context.as_ref().filter(|_| in_browser);
+            let local_image = st
+                .queue
+                .local_file_for_track(&track_id)
+                .and_then(|file| local_player::read_file_cover(&file, 1000, 4_000_000));
+            let mut provider_urls = Vec::new();
+            if app_id.contains("spotify") || site_id == Some("spotify") {
+                provider_urls.extend(st.queue.spotify_provider().current_cover_url(&media.title));
+            }
+            if app_id.contains("soundcloud") || site_id == Some("soundcloud") {
+                provider_urls.extend(
+                    st.music_import
+                        .search_track_artwork(ProviderKind::Soundcloud, &format!("{} {}", media.title, media.artist)),
+                );
+            }
+            ArtworkQuery {
+                track_id: track_id.clone(),
+                title: media.title.clone(),
+                artist: media.artist.clone(),
+                thumbnail,
+                direct_urls: page
+                    .map(|p| browser_artwork_urls(p.artwork_url.as_deref(), &p.page_url))
+                    .unwrap_or_default(),
+                provider_urls,
+                local_image,
+                allow_search: is_music_source(&media.source_app_id, site_id),
+                region: st.music_import.region().map(str::to_string),
+            }
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Artwork worker failed: {e}")))?;
+    Ok(tauri::ipc::Response::new(bytes.map(|b| b.as_ref().clone()).unwrap_or_default()))
+}
+
 #[tauri::command]
 pub async fn push_island_notification(
     app: AppHandle,

@@ -96,7 +96,7 @@ export function SmartRecenterPill({
         height,
         minWidth: height,
       }}
-      className="lg-surface island-adaptive-control pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
+      className="lg-surface island-adaptive-control island-adaptive-control--secondary pointer-events-auto relative flex shrink-0 items-center justify-center gap-1.5 overflow-hidden px-2.5"
     >
       {!ctrl.isMatte && ctrl.controlHighlightBackground !== 'none' && (
         <div
@@ -118,13 +118,10 @@ export function SmartRecenterPill({
 
       <span className="relative z-10 flex items-center justify-center">
         {!reducedMotion && !disabled && (
-          <motion.span
+          <span
             aria-hidden
-            className="absolute inset-[-3px] rounded-full border"
+            className="island-recenter-ping absolute inset-[-3px] rounded-full border"
             style={{ borderColor: ctrl.controlIconAccent }}
-            initial={{ scale: 0.85, opacity: 0.65 }}
-            animate={{ scale: [0.9, 1.45], opacity: [0.6, 0] }}
-            transition={{ duration: 1.9, repeat: Infinity, ease: 'easeOut' }}
           />
         )}
         <LocateFixed className="relative h-3.5 w-3.5" style={{ color: ctrl.controlIconAccent }} />
