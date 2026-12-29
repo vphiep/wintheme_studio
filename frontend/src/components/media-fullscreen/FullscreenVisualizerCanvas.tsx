@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { getLatestSpectrum, subscribeSpectrum } from '../../media/spectrumBus';
+import { getLatestSpectrum, getLatestSpectrumTime, subscribeSpectrum } from '../../media/spectrumBus';
 import type { LightingStudioConfig } from '../../types/liquidGlass';
 import type { ArtworkPalette } from './artworkPalette';
 import { DEFAULT_LAYOUT, FullscreenVisualizerEngine, type PlayerLayout } from './FullscreenVisualizerEngine';
 import { holePlace } from './fullscreenLayout';
 import type { SceneMode } from './fullscreenScenes';
+import type { SilkStyle } from './fullscreenVisualizerPresets';
 import { isFullscreenView } from './fullscreenViews';
+import type { VizTuning } from './vizTuning';
 
 /** The player's place on screen, measured from the page: every view and window size just works. */
 function measurePlayer(container: HTMLElement): PlayerLayout {
-  const main = container.closest('[data-media-fullscreen]')?.querySelector('main');
-  const W = window.innerWidth;
-  const H = window.innerHeight;
-  if (!main || !W || !H) return DEFAULT_LAYOUT;
+  const stage = container.closest('[data-media-fullscreen]');
+  const main = stage?.querySelector('main');
+  if (!stage || !main) return DEFAULT_LAYOUT;
+  // The player is drawn smaller inside the Studio: everything is measured against its own frame.
+  const { left, top, width: W, height: H } = stage.getBoundingClientRect();
+  if (!W || !H) return DEFAULT_LAYOUT;
   const clip = (r: DOMRect): [number, number, number, number] => [
-    ((r.left + r.width / 2) / W) * 2 - 1,
-    1 - ((r.top + r.height / 2) / H) * 2,
+    ((r.left - left + r.width / 2) / W) * 2 - 1,
+    1 - ((r.top - top + r.height / 2) / H) * 2,
     r.width / W,
     r.height / H,
   ];
@@ -44,11 +48,14 @@ function measurePlayer(container: HTMLElement): PlayerLayout {
 
 interface FullscreenVisualizerCanvasProps {
   mode: SceneMode;
+  /** Style of the `satin` scene. */
+  silk: SilkStyle;
   /** The cover's four colours, as light. */
   palette: ArtworkPalette;
   /** Changes whenever the player rearranges itself (view, lyrics column). */
   layoutKey: string;
   config: LightingStudioConfig;
+  tuning: VizTuning;
   isPlaying: boolean;
   paused?: boolean;
   pixelBudget?: number;
@@ -56,9 +63,11 @@ interface FullscreenVisualizerCanvasProps {
 
 export function FullscreenVisualizerCanvas({
   mode,
+  silk,
   palette,
   layoutKey,
   config,
+  tuning,
   isPlaying,
   paused = false,
   pixelBudget = 0,
@@ -78,7 +87,7 @@ export function FullscreenVisualizerCanvas({
 
     let engine: FullscreenVisualizerEngine;
     try {
-      engine = new FullscreenVisualizerEngine(canvas, mode, config, () => setUnavailable(true));
+      engine = new FullscreenVisualizerEngine(canvas, mode, silk, config, () => setUnavailable(true), tuning);
       engineRef.current = engine;
       engine.setPixelBudget(pixelBudget);
       engine.setPalette(palette);
@@ -90,8 +99,8 @@ export function FullscreenVisualizerCanvas({
     }
 
     const updateSize = () => {
-      const rect = container.getBoundingClientRect();
-      engine.resize(rect.width, rect.height);
+      // Layout size: the picture is not drawn anew when the player is merely shown smaller.
+      engine.resize(container.clientWidth, container.clientHeight);
       engine.setLayout(measurePlayer(container));
     };
     updateSize();
@@ -113,8 +122,8 @@ export function FullscreenVisualizerCanvas({
   }, []);
 
   useEffect(() => {
-    engineRef.current?.update(mode, config);
-  }, [mode, config]);
+    engineRef.current?.update(mode, silk, config, tuning);
+  }, [mode, silk, config, tuning]);
 
   useEffect(() => engineRef.current?.setPalette(palette), [palette]);
 
@@ -138,7 +147,7 @@ export function FullscreenVisualizerCanvas({
   useEffect(
     () =>
       subscribeSpectrum((next) => {
-        engineRef.current?.setAudioFrame(next, playingRef.current);
+        engineRef.current?.setAudioFrame(next, playingRef.current, getLatestSpectrumTime());
       }),
     []
   );

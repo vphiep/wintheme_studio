@@ -40,3 +40,11 @@ test('blur is clamped and parsed safely', () => {
   assert.equal(parseBackdropBlur('12.6'), 13);
   assert.equal(parseBackdropBlur('abc'), BACKDROP_BLUR_DEFAULT);
 });
+
+test('colour saturation multiplies what each background already does', () => {
+  const amount = (filter: string) => Number(/saturate\(([\d.]+)\)/.exec(filter)![1]);
+  const own = amount(backdropLook('artwork', 18, false).filter);
+  assert.equal(amount(backdropLook('artwork', 18, false, 0).filter), 0);
+  assert.equal(amount(backdropLook('artwork', 18, false, 2).filter), own * 2);
+  assert.match(backdropLook('artwork', 18, false, 2).filter, /^blur\(18px\) /);
+});

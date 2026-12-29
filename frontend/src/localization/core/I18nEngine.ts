@@ -5,6 +5,7 @@ import mediaEn from '../locales/en-US/media.json' with { type: 'json' };
 import libraryEn from '../locales/en-US/library.json' with { type: 'json' };
 import lightingEn from '../locales/en-US/lighting.json' with { type: 'json' };
 import studioEn from '../locales/en-US/studio.json' with { type: 'json' };
+import playerStudioEn from '../locales/en-US/player-studio.json' with { type: 'json' };
 
 import commonVi from '../locales/vi-VN/common.json' with { type: 'json' };
 import settingsVi from '../locales/vi-VN/settings.json' with { type: 'json' };
@@ -13,6 +14,7 @@ import mediaVi from '../locales/vi-VN/media.json' with { type: 'json' };
 import libraryVi from '../locales/vi-VN/library.json' with { type: 'json' };
 import lightingVi from '../locales/vi-VN/lighting.json' with { type: 'json' };
 import studioVi from '../locales/vi-VN/studio.json' with { type: 'json' };
+import playerStudioVi from '../locales/vi-VN/player-studio.json' with { type: 'json' };
 
 import type {
   LocaleBundle,
@@ -31,6 +33,7 @@ export const LOCALE_BUNDLES: Record<SupportedLocale, LocaleBundle> = {
     library: libraryEn,
     lighting: lightingEn,
     studio: studioEn,
+    'player-studio': playerStudioEn,
   },
   'vi-VN': {
     common: commonVi,
@@ -40,6 +43,7 @@ export const LOCALE_BUNDLES: Record<SupportedLocale, LocaleBundle> = {
     library: libraryVi,
     lighting: lightingVi,
     studio: studioVi,
+    'player-studio': playerStudioVi,
   },
 };
 

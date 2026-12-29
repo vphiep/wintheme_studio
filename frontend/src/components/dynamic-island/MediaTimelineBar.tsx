@@ -15,6 +15,10 @@ interface MediaTimelineBarProps {
   fillGradient?: string;
   layout?: 'stacked' | 'inline';
   showRemaining?: boolean;
+  /** Thickness of the line in pixels, instead of `trackHeightClass`. */
+  thickness?: number;
+  /** False: only the line, no times under it. */
+  showTimes?: boolean;
   footerCenterSlot?: ReactNode;
   onSeek?: (positionSeconds: number) => Promise<boolean> | void;
   onActivity?: () => void;
@@ -49,6 +53,8 @@ export function MediaTimelineBar({
   fillGradient,
   layout = 'stacked',
   showRemaining = true,
+  thickness,
+  showTimes = true,
   footerCenterSlot,
   onSeek,
   onActivity,
@@ -197,7 +203,7 @@ export function MediaTimelineBar({
     >
       {timelineStyle === 'wavy' ? (
         <div className="relative flex h-4 w-full items-center">
-          <div className="h-[2px] w-full rounded-full bg-glass-track" />
+          <div className="h-[2px] w-full rounded-full bg-glass-track" style={thickness ? { height: thickness * 0.6 } : undefined} />
           <div
             ref={waveFillRef}
             aria-hidden
@@ -216,7 +222,7 @@ export function MediaTimelineBar({
                 d={WAVY_SVG_PATH}
                 fill="none"
                 stroke={seeking ? 'var(--foreground-primary)' : accentColor}
-                strokeWidth={2.5}
+                strokeWidth={thickness ? Math.min(6, thickness * 0.7) : 2.5}
                 strokeLinecap="round"
               />
             </svg>
@@ -233,6 +239,7 @@ export function MediaTimelineBar({
       ) : (
         <div
           className={`relative ${trackHeightClass} w-full rounded-full bg-glass-track`}
+          style={thickness ? { height: thickness } : undefined}
         >
           {fillGradient ? (
             <div
@@ -295,7 +302,7 @@ export function MediaTimelineBar({
     <div className="relative z-10 space-y-1.5 pt-1">
       {sliderElement}
 
-      <div
+      {showTimes && <div
         style={TYPOGRAPHY_TOKENS.caption}
         className="flex items-center justify-between gap-2 font-tabular"
       >
@@ -308,7 +315,7 @@ export function MediaTimelineBar({
             {rightTimestampText}
           </span>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

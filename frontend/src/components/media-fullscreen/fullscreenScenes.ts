@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import type { FullscreenVisualizerMode } from './fullscreenVisualizerPresets';
+import type { FullscreenVisualizerMode, SilkStyle } from './fullscreenVisualizerPresets';
 import { buildHole } from './holeScene';
+import { buildSatin } from './satinScene';
 import { Builder, COMMON, HISTORY, bands, polylines, random, type SharedUniforms, type VizScene } from './sceneKit';
 
 /*
@@ -9,7 +10,7 @@ import { Builder, COMMON, HISTORY, bands, polylines, random, type SharedUniforms
  * behind the player's text, and puts the result over the backdrop with a `screen` blend.
  *
  * All motion happens in the shaders: the CPU only updates uniforms, plus one row of the spectrum
- * history 18 to 30 times a second. Each scene answers the music on four levels: single bands move
+ * history 18 to 30 times a second (`satin` also moves a small cloth simulation). Each scene answers the music on four levels: single bands move
  * its parts, drum hits send waves and sparks through it, the tune steers its shape and colour,
  * and the build-up of the song sets its pace.
  */
@@ -19,28 +20,33 @@ export type SceneMode = Exclude<FullscreenVisualizerMode, 'studio_sync'>;
 // ---------------------------------------------------------------------------------- silk
 
 const SILK_SHEETS = 3;
-const SILK_GLSL = /* glsl */ `
+const silkGlsl = (sheets: number) => /* glsl */ `
+  uniform vec4 uCut;   // set by the user: width, depth, distance of the ribbons, shine
   // A point of ribbon s: x along the screen (-1..1), k across the ribbon (-0.5..0.5).
   vec3 silk(float x, float k, float s) {
     float t = uTravel;
     float ph = s * 2.35;
     float ax = sqrt(x * x + 0.012);                 // |x| without a kink in the middle
     float e = spec(0.04 + (1.0 - min(1.0, ax)) * 0.72);
-    float y = 0.40 * sin(x * 1.9 + t * 0.46 + ph) + 0.20 * sin(x * 3.6 - t * 0.33 + ph * 1.7) + (s - 1.0) * 0.30;
+    float y = 0.40 * sin(x * 1.9 + t * 0.46 + ph) + 0.20 * sin(x * 3.6 - t * 0.33 + ph * 1.7) + (s - ${((sheets - 1) / 2).toFixed(1)}) * 0.30 * uCut.z;
     // The tune lifts the middle, every kick throws a wave outwards along the cloth.
     y += (uMelody - 0.45) * 0.62 * exp(-ax * ax * 1.6) * uMove;
     y += waves(ax, 1.25, 0.13, 0.7) * 0.30 * uMove * sin(ph * 2.0 + 1.1);
-    float z = 0.75 * cos(x * 1.5 - t * 0.27 + ph);
+    float z = 0.75 * cos(x * 1.5 - t * 0.27 + ph) * uCut.y;
     float turn = x * 2.4 + t * 0.38 + ph + 0.9 * sin(x * 1.6 - t * 0.21 + ph);
     float width = 0.62 + 0.26 * sin(x * 1.2 + ph + t * 0.17) + e * 0.90 * uMove + uBass * 0.24;
+    width *= uCut.x;
     // Ripples run outwards along the threads, as strong as the band they pass.
     float ripple = sin(ax * 17.0 - t * 5.2 + k * 5.0 + ph) * (0.010 + e * 0.10 * uMove);
-    return vec3(x * 2.35 * uAspect, (y + ripple) * 1.25 + cos(turn) * k * width, z + sin(turn) * k * width);
+    return vec3(x * 2.35 * uAspect, (y + ripple) * 1.25 + cos(turn) * k * width, z + sin(turn) * k * width * mix(0.4, 1.0, min(uCut.y, 1.0)));
   }
 `;
 
-function buildSilk(shared: SharedUniforms, detail: number): VizScene {
-  const b = new Builder(shared, 40);
+function buildSilk(shared: SharedUniforms, detail: number, count: number | null): VizScene {
+  const sheets = count ?? SILK_SHEETS;
+  const SILK_GLSL = silkGlsl(sheets);
+  const cut = { value: new THREE.Vector4(1, 1, 1, 1) };
+  const b = new Builder({ ...shared, uCut: cut }, 40);
   b.camera.position.set(0, 0, 4.6);
 
   // Thin cloth: almost nothing face-on, bright where it folds away from the eye.
@@ -48,8 +54,8 @@ function buildSilk(shared: SharedUniforms, detail: number): VizScene {
   const plane = new THREE.PlaneGeometry(2, 1, 160, 14);
   cloth.index = plane.index;
   cloth.setAttribute('position', plane.getAttribute('position'));
-  cloth.setAttribute('aSheet', new THREE.InstancedBufferAttribute(Float32Array.from({ length: SILK_SHEETS }, (_, i) => i), 1));
-  cloth.instanceCount = SILK_SHEETS;
+  cloth.setAttribute('aSheet', new THREE.InstancedBufferAttribute(Float32Array.from({ length: sheets }, (_, i) => i), 1));
+  cloth.instanceCount = sheets;
   b.add(
     new THREE.Mesh(
       cloth,
@@ -71,12 +77,13 @@ function buildSilk(shared: SharedUniforms, detail: number): VizScene {
           gl_Position = projectionMatrix * mv;
         }`,
         /* glsl */ `
+        uniform vec4 uCut;
         varying vec3 vN; varying vec3 vV; varying vec3 vC;
         void main() {
           float facing = abs(dot(normalize(vN), normalize(vV)));
           float rim = pow(1.0 - facing, 3.0);
           float sheen = pow(facing, 24.0) * 0.10;
-          gl_FragColor = vec4(vC * (0.020 + rim * 0.42 + sheen), 1.0);
+          gl_FragColor = vec4(vC * (0.020 + (rim * 0.42 + sheen) * uCut.w), 1.0);
         }`,
         { side: THREE.DoubleSide }
       )
@@ -87,7 +94,7 @@ function buildSilk(shared: SharedUniforms, detail: number): VizScene {
   const threads = Math.round(40 * detail);
   b.add(
     new THREE.LineSegments(
-      polylines(threads * SILK_SHEETS, 240),
+      polylines(threads * sheets, 240),
       b.material(
         /* glsl */ `
         ${COMMON}
@@ -108,7 +115,7 @@ function buildSilk(shared: SharedUniforms, detail: number): VizScene {
           float near = smoothstep(6.2, 3.4, -mv.z);
           vec3 c = pal(x * 0.22 + k * 0.30 + s * 0.29 + uTime * 0.012 + uMelody * 0.10);
           vC = c * (0.09 + e * 0.85 + hit * 0.75) * mix(2.4, 0.8, hem) * mix(0.25, 1.35, near);
-          vC += mix(c, vec3(1.0), 0.55) * spark * near;
+          vC += mix(c, vec3(1.0), 0.55) * spark * near * uCut.w;
           gl_Position = projectionMatrix * mv;
         }`,
         `varying vec3 vC; void main() { gl_FragColor = vec4(vC, 1.0); }`
@@ -116,7 +123,11 @@ function buildSilk(shared: SharedUniforms, detail: number): VizScene {
     ),
     1
   );
-  return { scene: b.scene, camera: b.camera, bloom: 0.9, quiet: 0.62, samples: 4, resolution: 1, depth: false, rows: 18, dispose: b.dispose };
+  return {
+    scene: b.scene, camera: b.camera, bloom: 0.9, quiet: 0.62, samples: 4, resolution: 1, depth: false, rows: 18,
+    tune: (t) => void cut.value.set(t.width, t.depth, t.spread, t.sheen),
+    dispose: b.dispose,
+  };
 }
 
 // -------------------------------------------------------------------------------- nebula
@@ -408,7 +419,7 @@ function buildHorizon(shared: SharedUniforms, detail: number): VizScene {
     ),
     1
   );
-  return { scene: b.scene, camera: b.camera, bloom: 0.75, quiet: 0.6, samples: 4, resolution: 1, depth: true, rows: 18, dispose: b.dispose };
+  return { scene: b.scene, camera: b.camera, bloom: 0.75, quiet: 0.6, samples: 4, resolution: 1, depth: true, rows: 18, paced: true, dispose: b.dispose };
 }
 
 // ---------------------------------------------------------------------------------- warp
@@ -557,8 +568,17 @@ function buildAura(shared: SharedUniforms): VizScene {
   return { scene: b.scene, camera: b.camera, bloom: 0.06, quiet: 0.35, samples: 0, resolution: 0.6, depth: false, rows: 18, dispose: b.dispose };
 }
 
-export function buildScene(mode: SceneMode, shared: SharedUniforms, detail: number): VizScene {
+/** `ribbons`: number of ribbons in the two silk scenes, null for the design's own. */
+export function buildScene(
+  mode: SceneMode,
+  silk: SilkStyle,
+  shared: SharedUniforms,
+  detail: number,
+  ribbons: number | null = null
+): VizScene {
   switch (mode) {
+    case 'satin':
+      return buildSatin(shared, detail, silk, ribbons);
     case 'nebula':
       return buildNebula(shared, detail);
     case 'horizon':
@@ -570,6 +590,6 @@ export function buildScene(mode: SceneMode, shared: SharedUniforms, detail: numb
     case 'hole':
       return buildHole(shared, detail);
     default:
-      return buildSilk(shared, detail);
+      return buildSilk(shared, detail, ribbons);
   }
 }

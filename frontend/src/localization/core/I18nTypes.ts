@@ -7,7 +7,8 @@ export type I18nNamespace =
   | 'media'
   | 'library'
   | 'lighting'
-  | 'studio';
+  | 'studio'
+  | 'player-studio';
 
 export type TranslationDictionary = Record<string, unknown>;
 

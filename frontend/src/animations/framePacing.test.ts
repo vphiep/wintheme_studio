@@ -6,8 +6,10 @@ import {
   glideTiming,
   nextDrawTick,
   nextGridWait,
+  onFrameStart,
   snapToGrid,
   spinTiming,
+  startFrame,
 } from './framePacing.ts';
 
 const steps = (s: string) => Number(/^steps\((\d+)\)$/.exec(s)?.[1]);
@@ -131,4 +133,27 @@ test('a slower loop only draws on frames the faster one draws on', () => {
   assert.ok(slow.length > 25);
   assert.equal(slow.filter((t) => !fast.has(t)).length, 0);
   assert.ok(Math.abs(nextDrawTick(10, 1000 / 30).at - 1000 / 30) < 1e-6);
+});
+
+test('frame-start hooks run once per display frame', () => {
+  let calls = 0;
+  const stop = onFrameStart(() => calls++);
+  startFrame(100);
+  startFrame(100);
+  startFrame(105);
+  assert.equal(calls, 2);
+  stop();
+  startFrame(110);
+  assert.equal(calls, 2);
+});
+
+test('taking back an old hook keeps the same function registered again', () => {
+  let calls = 0;
+  const pull = () => void calls++;
+  const first = onFrameStart(pull);
+  const second = onFrameStart(pull);
+  first();
+  startFrame(200);
+  assert.equal(calls, 1);
+  second();
 });

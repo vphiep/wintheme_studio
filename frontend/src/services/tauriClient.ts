@@ -847,6 +847,8 @@ export const tauriClient = {
   setScreenLight: (on: boolean) => call<boolean>('set_screen_light', { on }, () => on),
   /** "Pin full screen": opens / closes the fullscreen music player window. */
   setMediaFullscreen: (on: boolean) => call<boolean>('set_media_fullscreen', { on }, () => on),
+  /** The player starts to fade out: what is behind it is about to be seen again. */
+  mediaFullscreenLeaving: () => call<void>('media_fullscreen_leaving', undefined, () => undefined),
 
   /** Friendly names of the default Windows playback / recording devices. */
   getAudioDevices: () =>

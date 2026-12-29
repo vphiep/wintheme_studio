@@ -32,6 +32,8 @@ export default {
           icon: 'var(--foreground-icon)',
           'icon-muted': 'var(--foreground-icon-muted)',
         },
+        // Text of the fullscreen player: white unless the user picked a colour of their own.
+        ink: 'rgb(var(--fs-ink, 255 255 255) / <alpha-value>)',
         glass: {
           'fg-primary': 'var(--glass-foreground-primary)',
           'fg-secondary': 'var(--glass-foreground-secondary)',

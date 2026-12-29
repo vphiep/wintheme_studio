@@ -1,0 +1,746 @@
+{
+  "open": "Cá nhân hoá",
+  "openHint": "Chỉnh giao diện, bố cục, nút, lời và chuyển động (P)",
+  "title": "Phòng cá nhân hoá",
+  "queue": "Hàng đợi",
+  "close": "Đóng",
+  "sections": "Nhóm cài đặt",
+  "settings": "Cài đặt",
+  "undo": "Hoàn tác",
+  "redo": "Làm lại",
+  "compare": "So sánh",
+  "compareHint": "Giữ để xem giao diện đang dùng",
+  "discard": "Bỏ thay đổi",
+  "saveAs": "Lưu thành hồ sơ",
+  "apply": "Áp dụng",
+  "applied": "Đã áp dụng",
+  "noProfile": "Chưa gắn hồ sơ",
+  "unsaved": "Có thay đổi chưa áp dụng",
+  "allSaved": "Đang dùng",
+  "saveFailed": "Không lưu được: bộ nhớ của app đã đầy",
+  "preview": "Xem trước",
+  "before": "Trước khi chỉnh",
+  "previewView": "Chế độ trong bản xem trước",
+  "screen": "Tỉ lệ màn hình",
+  "ownScreen": "Màn hình này",
+  "ownCount": "{{count}} giá trị riêng",
+  "scopeAll": "Mọi chế độ",
+  "scopeOne": "Chỉ {{view}}",
+  "scopeAllHint": "Áp dụng cho cả 6 chế độ, trừ những giá trị đã đặt riêng ({{count}} chế độ có).",
+  "scopeOneHint": "Chỉ ghi đè cho chế độ này, phần còn lại theo cài đặt chung. Đang có {{count}} giá trị riêng.",
+  "ownValue": "{{view}} đang dùng giá trị riêng.",
+  "useShared": "Dùng giá trị chung",
+  "onlyIn": "Có tác dụng ở: {{views}}",
+  "auto": "Tự động",
+  "pickColor": "Chọn màu khác",
+  "more": "Thêm {{count}} tuỳ chỉnh",
+  "less": "Thu gọn",
+  "needs": "Có tác dụng khi {{setting}} là {{value}}.",
+  "needsOther": "một lựa chọn phù hợp",
+  "enable": "Bật",
+  "resetOne": "Về mặc định",
+  "resetSection": "Đặt lại mục",
+  "resets": "Đặt lại",
+  "resetMode": "Đặt lại {{view}}",
+  "resetModeHint": "Xoá mọi giá trị riêng của chế độ này, quay về cài đặt chung.",
+  "resetAll": "Khôi phục giao diện gốc của app",
+  "resetAllHint": "Mọi chế độ trở về mặc định. Hồ sơ đã lưu vẫn còn; hoàn tác được trước khi áp dụng.",
+  "tab": {
+    "appearance": "Giao diện",
+    "layout": "Bố cục",
+    "playback": "Phát nhạc",
+    "visualizer": "Visualizer",
+    "lyrics": "Lời",
+    "motion": "Chuyển động",
+    "profiles": "Hồ sơ"
+  },
+  "group": {
+    "appearance": {
+      "surface": "Bề mặt",
+      "color": "Màu sắc",
+      "background": "Nền",
+      "artwork": "Ảnh bìa",
+      "glass": "Liquid Glass",
+      "type": "Chữ"
+    },
+    "layout": {
+      "visibility": "Hiện hoặc ẩn",
+      "position": "Vị trí",
+      "size": "Kích thước và khoảng cách"
+    },
+    "playback": {
+      "controls": "Nút điều khiển",
+      "progress": "Thanh thời gian"
+    },
+    "visualizer": {
+      "scene": "Cảnh",
+      "silk": "Lụa",
+      "audio": "Phản ứng với nhạc",
+      "light": "Màu và ánh sáng",
+      "quality": "Chất lượng"
+    },
+    "lyrics": {
+      "type": "Chữ",
+      "layout": "Bố cục",
+      "sync": "Chạy theo bài"
+    },
+    "motion": {
+      "feel": "Cảm giác chung",
+      "moments": "Từng lúc"
+    }
+  },
+  "presets": {
+    "custom": "Tuỳ chỉnh",
+    "theme": {
+      "title": "Chủ đề",
+      "liquid": "Liquid Glass",
+      "minimal": "Tối giản",
+      "cinema": "Rạp tối",
+      "aurora": "Cực quang",
+      "ambient": "Theo ảnh bìa",
+      "mono": "Đơn sắc",
+      "vibrant": "Rực rỡ"
+    },
+    "layout": {
+      "title": "Bố cục có sẵn",
+      "balanced": "Cân bằng",
+      "artwork": "Nổi bật ảnh bìa",
+      "minimal": "Tối giản",
+      "cinema": "Điện ảnh",
+      "immersive": "Chìm trong visualizer",
+      "lyrics": "Tập trung lời",
+      "compact": "Nút gọn"
+    },
+    "lyrics": {
+      "title": "Kiểu lời",
+      "standard": "Mặc định",
+      "karaoke": "Karaoke",
+      "minimal": "Tối giản",
+      "cinematic": "Điện ảnh",
+      "typography": "Nghệ thuật chữ"
+    },
+    "motion": {
+      "title": "Kiểu chuyển động",
+      "balanced": "Cân bằng",
+      "subtle": "Nhẹ nhàng",
+      "expressive": "Sống động",
+      "reduced": "Giảm chuyển động"
+    }
+  },
+  "image": {
+    "pick": "Chọn ảnh từ máy",
+    "change": "Đổi ảnh",
+    "remove": "Bỏ ảnh",
+    "failed": "Không đọc được ảnh này, hoặc bộ nhớ của app đã đầy.",
+    "hint": "Ảnh nằm lại trên máy này, thu về tối đa 1920 px, và không đi kèm khi xuất hồ sơ."
+  },
+  "sample": {
+    "badge": "Dữ liệu mẫu: {{what}}",
+    "media": "bài hát",
+    "lyrics": "lời bài hát",
+    "title": "Bài hát mẫu",
+    "artist": "Nghệ sĩ mẫu",
+    "album": "Album mẫu",
+    "source": "Dữ liệu mẫu",
+    "lines": "Đây là một dòng lời mẫu|Dòng này để bạn xem cỡ chữ|Một câu dài hơn một chút để thấy lời xuống dòng ra sao|Ngắn thôi|Màu và khoảng cách đổi ngay khi bạn kéo|Dòng đang hát luôn nằm chính giữa|Hết bài mẫu, lời quay lại từ đầu"
+  },
+  "leave": {
+    "title": "Bạn chưa áp dụng thay đổi",
+    "text": "Áp dụng ngay, hay đóng và giữ giao diện cũ?",
+    "apply": "Áp dụng và đóng",
+    "discard": "Đóng, không áp dụng",
+    "stay": "Chỉnh tiếp"
+  },
+  "profiles": {
+    "hint": "Mỗi hồ sơ lưu trọn giao diện, gồm cả phần riêng của từng chế độ. Mở hồ sơ là xem trước, bấm Áp dụng mới dùng.",
+    "newName": "Hồ sơ của tôi",
+    "namePlaceholder": "Tên hồ sơ mới",
+    "saveNew": "Lưu mới",
+    "empty": "Chưa có hồ sơ nào.",
+    "open": "Mở hồ sơ này",
+    "update": "Lưu đè",
+    "modified": "đã chỉnh",
+    "isDefault": "Mặc định khi mở",
+    "setDefault": "Dùng làm mặc định khi mở player",
+    "unsetDefault": "Thôi dùng làm mặc định",
+    "rename": "Đổi tên",
+    "duplicate": "Nhân bản",
+    "copyOf": "{{name}} (bản sao)",
+    "delete": "Xoá",
+    "deleteAsk": "Xoá hẳn hồ sơ này?",
+    "keep": "Giữ lại",
+    "exportFile": "Xuất ra tệp",
+    "exportCopy": "Sao chép nội dung",
+    "importFile": "Nhập từ tệp",
+    "importPaste": "Dán nội dung",
+    "pasteHere": "Dán nội dung hồ sơ vào đây",
+    "import": "Nhập",
+    "saved": "Đã lưu và đang dùng.",
+    "imported": "Đã nhập “{{name}}”, đang xem trước.",
+    "corrected": "{{count}} giá trị không hợp lệ đã được bỏ hoặc chỉnh lại.",
+    "copied": "Đã sao chép.",
+    "copyFailed": "Không sao chép được, hãy xuất ra tệp.",
+    "exported": "Đã xuất {{file}} vào thư mục Tải xuống.",
+    "full": "Đã đủ {{count}} hồ sơ, hãy xoá bớt.",
+    "failed": {
+      "too_big": "Tệp quá lớn để là một hồ sơ.",
+      "not_json": "Không đọc được nội dung này.",
+      "not_profile": "Đây không phải hồ sơ của Pin Hub Music.",
+      "newer": "Hồ sơ này được lưu bởi phiên bản app mới hơn."
+    }
+  },
+  "set": {
+    "theme": {
+      "skin": {
+        "label": "Bề mặt",
+        "opt": {
+          "classic": "Cổ điển",
+          "liquid_glass": "Liquid Glass"
+        }
+      }
+    },
+    "color": {
+      "mode": {
+        "label": "Nguồn màu",
+        "hint": "Màu của nút đang bật, thanh thời gian, quầng sáng, nền dịu và visualizer.",
+        "opt": {
+          "artwork": "Theo ảnh bìa",
+          "manual": "Tự chọn",
+          "gradient": "Chuyển sắc",
+          "aurora": "Cực quang",
+          "mono": "Đơn sắc"
+        }
+      },
+      "primary": {
+        "label": "Màu chính"
+      },
+      "secondary": {
+        "label": "Màu phụ"
+      },
+      "highlight": {
+        "label": "Màu nhấn",
+        "hint": "Nút đang bật và thanh thời gian. Màu quá tối được tự làm sáng để luôn nhìn rõ."
+      },
+      "text": {
+        "label": "Màu chữ",
+        "hint": "Tự làm sáng khi cần để giữ độ tương phản."
+      },
+      "tint": {
+        "label": "Phủ màu nền"
+      },
+      "tintStrength": {
+        "label": "Độ đậm lớp phủ"
+      }
+    },
+    "background": {
+      "type": {
+        "label": "Kiểu nền",
+        "opt": {
+          "ambient": "Màu dịu",
+          "fluid": "Dòng màu",
+          "artwork": "Ảnh bìa",
+          "gradient": "Chuyển sắc",
+          "plain": "Tối giản",
+          "image": "Ảnh của bạn"
+        }
+      },
+      "opacity": {
+        "label": "Độ hiện của nền"
+      },
+      "blur": {
+        "label": "Độ mờ"
+      },
+      "movement": {
+        "label": "Tốc độ trôi",
+        "hint": "0 là đứng yên."
+      },
+      "angle": {
+        "label": "Hướng chuyển sắc"
+      },
+      "gradient": {
+        "label": "Độ đậm chuyển sắc"
+      },
+      "saturation": {
+        "label": "Độ rực của màu"
+      },
+      "shade": {
+        "label": "Độ tối quanh rìa",
+        "hint": "Giảm xuống thì nền sáng hơn; khi ảnh bìa quá sáng, player tự giữ chữ đọc được."
+      },
+      "glow": {
+        "label": "Ánh sáng môi trường"
+      }
+    },
+    "artwork": {
+      "size": {
+        "label": "Kích thước ảnh bìa",
+        "hint": "Ảnh tự thu lại nếu hết chỗ cho nút điều khiển."
+      },
+      "radius": {
+        "label": "Bo góc"
+      },
+      "shadow": {
+        "label": "Bóng đổ"
+      },
+      "border": {
+        "label": "Viền"
+      },
+      "gloss": {
+        "label": "Ánh phản chiếu"
+      },
+      "tilt": {
+        "label": "Nghiêng 3D"
+      },
+      "motion": {
+        "label": "Chuyển động",
+        "opt": {
+          "still": "Đứng yên",
+          "float": "Bồng bềnh",
+          "pulse": "Theo nhịp trống"
+        }
+      },
+      "spin": {
+        "label": "Tốc độ quay"
+      }
+    },
+    "glass": {
+      "family": {
+        "label": "Loại kính",
+        "opt": {
+          "auto": "Tự động",
+          "clear": "Trong",
+          "regular": "Thường",
+          "frosted": "Mờ sương",
+          "tinted": "Pha màu"
+        }
+      },
+      "density": {
+        "label": "Độ đặc",
+        "hint": "Thấp thì trong suốt hơn."
+      },
+      "blur": {
+        "label": "Độ mờ sau kính"
+      },
+      "specular": {
+        "label": "Ánh sáng trên mặt kính"
+      },
+      "edge": {
+        "label": "Độ rõ của viền"
+      },
+      "tint": {
+        "label": "Màu kính"
+      },
+      "saturation": {
+        "label": "Độ rực sau kính"
+      },
+      "depth": {
+        "label": "Độ dày"
+      },
+      "shadow": {
+        "label": "Bóng của kính"
+      }
+    },
+    "type": {
+      "font": {
+        "label": "Phông chữ",
+        "opt": {
+          "app": "Mặc định",
+          "segoe": "Segoe UI",
+          "bahnschrift": "Bahnschrift",
+          "georgia": "Georgia",
+          "cambria": "Cambria",
+          "times": "Times New Roman",
+          "consolas": "Consolas"
+        }
+      },
+      "weight": {
+        "label": "Độ đậm tiêu đề",
+        "opt": {
+          "auto": "Tự động",
+          "400": "Mảnh",
+          "500": "Vừa",
+          "600": "Đậm",
+          "700": "Dày"
+        }
+      },
+      "muted": {
+        "label": "Độ rõ chữ phụ"
+      }
+    },
+    "show": {
+      "artwork": {
+        "label": "Ảnh bìa"
+      },
+      "title": {
+        "label": "Tên bài"
+      },
+      "artist": {
+        "label": "Nghệ sĩ"
+      },
+      "album": {
+        "label": "Album"
+      },
+      "controls": {
+        "label": "Nút điều khiển"
+      },
+      "modes": {
+        "label": "Trộn bài và lặp lại"
+      },
+      "progress": {
+        "label": "Thanh thời gian"
+      },
+      "volume": {
+        "label": "Âm lượng"
+      },
+      "lyricsButton": {
+        "label": "Nút lời bài hát"
+      },
+      "queueButton": {
+        "label": "Nút hàng đợi"
+      },
+      "favorite": {
+        "label": "Nút yêu thích"
+      },
+      "source": {
+        "label": "Nguồn phát"
+      },
+      "header": {
+        "label": "Thanh trên",
+        "hint": "Khi ẩn, đưa chuột lên mép trên để hiện lại."
+      },
+      "nav": {
+        "label": "Thanh chọn chế độ",
+        "hint": "Khi ẩn, đưa chuột xuống mép dưới để hiện lại. Phím 1–6 luôn dùng được."
+      }
+    },
+    "layout": {
+      "arrangement": {
+        "label": "Bố cục",
+        "opt": {
+          "stacked": "Xếp dọc",
+          "art_left": "Ảnh bên trái",
+          "art_right": "Ảnh bên phải"
+        }
+      },
+      "horizontal": {
+        "label": "Vị trí ngang",
+        "opt": {
+          "auto": "Tự động",
+          "left": "Trái",
+          "center": "Giữa",
+          "right": "Phải"
+        }
+      },
+      "vertical": {
+        "label": "Vị trí dọc",
+        "opt": {
+          "auto": "Tự động",
+          "top": "Trên",
+          "center": "Giữa",
+          "bottom": "Dưới"
+        }
+      },
+      "align": {
+        "label": "Căn chữ và nút",
+        "opt": {
+          "auto": "Tự động",
+          "left": "Trái",
+          "center": "Giữa",
+          "right": "Phải"
+        }
+      },
+      "scale": {
+        "label": "Tỉ lệ toàn bộ",
+        "hint": "Tự thu nhỏ khi màn hình không đủ chỗ."
+      },
+      "metaScale": {
+        "label": "Cỡ tên bài, nghệ sĩ"
+      },
+      "navScale": {
+        "label": "Cỡ hai thanh trên, dưới"
+      },
+      "gapY": {
+        "label": "Khoảng cách dọc"
+      },
+      "gapX": {
+        "label": "Khoảng cách ngang"
+      }
+    },
+    "controls": {
+      "style": {
+        "label": "Kiểu nút",
+        "opt": {
+          "classic": "Mặc định",
+          "minimal": "Tối giản",
+          "glass": "Kính",
+          "floating": "Thanh nổi",
+          "circular": "Nút tròn",
+          "compact": "Gọn"
+        }
+      },
+      "icons": {
+        "label": "Kiểu biểu tượng",
+        "opt": {
+          "filled": "Đặc",
+          "outline": "Nét"
+        }
+      },
+      "size": {
+        "label": "Kích thước nút"
+      },
+      "gap": {
+        "label": "Khoảng cách nút"
+      },
+      "opacity": {
+        "label": "Độ hiện của nút"
+      },
+      "bar": {
+        "label": "Vị trí thanh điều khiển",
+        "opt": {
+          "bottom": "Dưới",
+          "top": "Trên"
+        }
+      }
+    },
+    "progress": {
+      "style": {
+        "label": "Kiểu thanh",
+        "opt": {
+          "auto": "Tự động",
+          "line": "Một màu",
+          "gradient": "Chuyển sắc",
+          "glow": "Phát sáng",
+          "wave": "Sóng"
+        }
+      },
+      "thickness": {
+        "label": "Độ dày"
+      },
+      "thumb": {
+        "label": "Nút kéo"
+      },
+      "time": {
+        "label": "Thời gian bên phải",
+        "opt": {
+          "auto": "Tự động",
+          "remaining": "Còn lại",
+          "duration": "Độ dài bài",
+          "hidden": "Ẩn"
+        }
+      }
+    },
+    "viz": {
+      "level": {
+        "label": "Ánh sáng theo nhạc",
+        "opt": {
+          "off": "Tắt",
+          "soft": "Dịu",
+          "vivid": "Rực rỡ"
+        }
+      },
+      "mode": {
+        "label": "Cảnh"
+      },
+      "silkStyle": {
+        "label": "Kiểu lụa"
+      },
+      "opacity": {
+        "label": "Độ hiện"
+      },
+      "speed": {
+        "label": "Tốc độ trôi"
+      },
+      "amplitude": {
+        "label": "Biên độ chuyển động",
+        "hint": "Cảnh phản ứng mạnh hay nhẹ khi nhạc lên xuống."
+      },
+      "colors": {
+        "label": "Màu của cảnh",
+        "opt": {
+          "match": "Theo player",
+          "artwork": "Theo ảnh bìa",
+          "custom": "Hai màu riêng"
+        }
+      },
+      "color1": {
+        "label": "Màu thứ nhất"
+      },
+      "color2": {
+        "label": "Màu thứ hai"
+      },
+      "variation": {
+        "label": "Độ biến thiên màu",
+        "hint": "0 chỉ một màu; trên 100 các sắc tách xa nhau hơn."
+      },
+      "glow": {
+        "label": "Quầng sáng"
+      },
+      "shield": {
+        "label": "Làm dịu sau chữ",
+        "hint": "Giảm ánh sáng phía sau tên bài và lời để dễ đọc."
+      },
+      "quality": {
+        "label": "Chất lượng",
+        "hint": "Tự động theo Lighting Studio. Cực cao vẽ tới độ phân giải 4K và tốn GPU hơn nhiều.",
+        "opt": {
+          "auto": "Tự động",
+          "performance": "Tiết kiệm",
+          "balanced": "Cân bằng",
+          "high": "Cao",
+          "ultra": "Cực cao"
+        }
+      },
+      "fps": {
+        "label": "Khung hình mỗi giây",
+        "opt": {
+          "auto": "Tự động",
+          "30": "30",
+          "60": "60",
+          "120": "120"
+        }
+      }
+    },
+    "silk": {
+      "count": {
+        "label": "Số dải lụa"
+      },
+      "width": {
+        "label": "Độ rộng dải"
+      },
+      "depth": {
+        "label": "Chiều sâu"
+      },
+      "spread": {
+        "label": "Khoảng cách giữa các lớp"
+      },
+      "sheen": {
+        "label": "Ánh phản chiếu trên lụa"
+      },
+      "smooth": {
+        "label": "Độ mềm của chuyển động"
+      }
+    },
+    "audio": {
+      "gain": {
+        "label": "Độ nhạy chung"
+      },
+      "bass": {
+        "label": "Âm trầm"
+      },
+      "mid": {
+        "label": "Âm trung"
+      },
+      "treble": {
+        "label": "Âm cao"
+      },
+      "attack": {
+        "label": "Thời gian bắt nhịp",
+        "hint": "Ngắn thì phản ứng tức thì, dài thì mềm hơn."
+      },
+      "release": {
+        "label": "Thời gian lắng xuống"
+      }
+    },
+    "lyrics": {
+      "font": {
+        "label": "Phông chữ",
+        "opt": {
+          "match": "Theo player"
+        }
+      },
+      "size": {
+        "label": "Cỡ chữ"
+      },
+      "weight": {
+        "label": "Độ đậm"
+      },
+      "activeScale": {
+        "label": "Độ lớn dòng đang hát"
+      },
+      "activeColor": {
+        "label": "Màu dòng đang hát"
+      },
+      "inactiveColor": {
+        "label": "Màu các dòng khác"
+      },
+      "align": {
+        "label": "Căn lề",
+        "opt": {
+          "auto": "Tự động",
+          "left": "Trái",
+          "center": "Giữa",
+          "right": "Phải"
+        }
+      },
+      "lines": {
+        "label": "Số dòng mỗi phía"
+      },
+      "lineSpacing": {
+        "label": "Giãn dòng"
+      },
+      "panel": {
+        "label": "Độ đậm nền sau lời"
+      },
+      "panelBlur": {
+        "label": "Độ mờ sau lời"
+      },
+      "highlight": {
+        "label": "Cách làm nổi",
+        "hint": "Tô chữ chạy đều trong từng dòng: dữ liệu lời chỉ có mốc theo dòng, không có mốc từng chữ.",
+        "opt": {
+          "glow": "Phát sáng",
+          "fill": "Tô chữ",
+          "plain": "Đơn giản"
+        }
+      },
+      "scroll": {
+        "label": "Thời gian cuộn"
+      }
+    },
+    "motion": {
+      "reduce": {
+        "label": "Giảm chuyển động",
+        "opt": {
+          "system": "Theo Windows",
+          "always": "Luôn giảm"
+        }
+      },
+      "intensity": {
+        "label": "Cường độ"
+      },
+      "duration": {
+        "label": "Thời lượng chuyển cảnh"
+      },
+      "stiffness": {
+        "label": "Độ cứng lò xo"
+      },
+      "damping": {
+        "label": "Độ hãm lò xo"
+      },
+      "entrance": {
+        "label": "Hiệu ứng khi mở"
+      },
+      "hover": {
+        "label": "Phản hồi khi rê chuột"
+      },
+      "viewSwitch": {
+        "label": "Khi đổi chế độ",
+        "opt": {
+          "slide": "Trượt",
+          "fade": "Mờ dần",
+          "zoom": "Phóng",
+          "cut": "Tức thì"
+        }
+      },
+      "trackChange": {
+        "label": "Khi đổi bài",
+        "opt": {
+          "cut": "Tức thì",
+          "fade": "Mờ dần",
+          "slide": "Trượt",
+          "zoom": "Phóng"
+        }
+      }
+    }
+  }
+}

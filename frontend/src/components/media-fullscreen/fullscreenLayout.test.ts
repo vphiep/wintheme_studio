@@ -19,14 +19,14 @@ test('grid template ends with the stage track', () => {
   assert.equal(showcaseGridTemplate('split').split(SHOWCASE.split.stage).length, 2);
 });
 
-/** Evaluates the stage calc() for a concrete screen (vw/vh/% resolved, min/clamp supported). */
+/** Evaluates the stage calc() for a concrete screen (cqw/cqh/% resolved, min/clamp supported). */
 function resolve(expr: string, w: number, h: number, axis: 'x' | 'y'): number {
   const js = expr
     .replace(/calc\(/g, '(')
     .replace(/clamp\(/g, 'CLAMP(')
     .replace(/min\(/g, 'MIN(')
-    .replace(/(\d+(?:\.\d+)?)vw/g, `($1*${w / 100})`)
-    .replace(/(\d+(?:\.\d+)?)vh/g, `($1*${h / 100})`)
+    .replace(/(\d+(?:\.\d+)?)cqw/g, `($1*${w / 100})`)
+    .replace(/(\d+(?:\.\d+)?)cqh/g, `($1*${h / 100})`)
     .replace(/(\d+(?:\.\d+)?)%/g, `($1*${(axis === 'x' ? w : h) / 100})`)
     .replace(/(\d+(?:\.\d+)?)px/g, '$1');
   const MIN = Math.min;

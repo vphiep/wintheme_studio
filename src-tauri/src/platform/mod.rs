@@ -16,6 +16,7 @@ pub mod package_identity;
 pub mod quick_controls;
 pub mod registry;
 pub mod screenshot;
+pub mod spectrum_buffer;
 pub mod startup;
 pub mod system_extras;
 pub mod system_monitor;

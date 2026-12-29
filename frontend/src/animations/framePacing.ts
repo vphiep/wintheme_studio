@@ -84,6 +84,27 @@ export function installMotionGrid() {
   document.addEventListener('transitionrun', onStart);
 }
 
+const frameStarts = new Set<() => void>();
+let startedFrame = -1;
+
+/**
+ * Runs `fn` once at the start of every display frame in which a `FramePacer` draws, before the
+ * first of them: all loops of a frame then see the same input. Costs nothing while none runs.
+ */
+export function onFrameStart(fn: () => void): () => void {
+  // Its own entry: the same `fn` may be registered again before the first one is taken back.
+  const entry = () => fn();
+  frameStarts.add(entry);
+  return () => void frameStarts.delete(entry);
+}
+
+/** Exported for tests; `now` is the time stamp all callbacks of one display frame share. */
+export function startFrame(now: number) {
+  if (now === startedFrame) return;
+  startedFrame = now;
+  frameStarts.forEach((fn) => fn());
+}
+
 /**
  * `requestAnimationFrame` for loops slower than the display: sleeps on a timer, then asks for one
  * frame, instead of waking the page on every refresh only to skip most of them.
@@ -133,6 +154,7 @@ export class FramePacer {
   private requestFrame(callback: (now: number) => void) {
     this.raf = requestAnimationFrame((now) => {
       this.raf = null;
+      startFrame(now);
       callback(now);
     });
   }

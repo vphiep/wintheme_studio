@@ -1,0 +1,746 @@
+{
+  "open": "Personalize",
+  "openHint": "Appearance, layout, controls, lyrics and motion (P)",
+  "title": "Personalization Studio",
+  "queue": "Queue",
+  "close": "Close",
+  "sections": "Setting groups",
+  "settings": "Settings",
+  "undo": "Undo",
+  "redo": "Redo",
+  "compare": "Compare",
+  "compareHint": "Hold to see the look in use",
+  "discard": "Discard",
+  "saveAs": "Save as profile",
+  "apply": "Apply",
+  "applied": "Applied",
+  "noProfile": "No profile",
+  "unsaved": "Changes not applied yet",
+  "allSaved": "In use",
+  "saveFailed": "Could not be saved: the app storage is full",
+  "preview": "Preview",
+  "before": "Before",
+  "previewView": "Mode in the preview",
+  "screen": "Screen shape",
+  "ownScreen": "This screen",
+  "ownCount": "{{count}} values of its own",
+  "scopeAll": "All modes",
+  "scopeOne": "Only {{view}}",
+  "scopeAllHint": "Applies to all 6 modes, except where a mode has its own values ({{count}} do).",
+  "scopeOneHint": "Overrides for this mode only; the rest follows the shared settings. {{count}} values of its own.",
+  "ownValue": "{{view}} has a value of its own.",
+  "useShared": "Use the shared value",
+  "onlyIn": "Works in: {{views}}",
+  "auto": "Auto",
+  "pickColor": "Pick another colour",
+  "more": "{{count}} more",
+  "less": "Show less",
+  "needs": "Works when {{setting}} is {{value}}.",
+  "needsOther": "a matching choice",
+  "enable": "Turn on",
+  "resetOne": "Back to default",
+  "resetSection": "Reset section",
+  "resets": "Reset",
+  "resetMode": "Reset {{view}}",
+  "resetModeHint": "Removes everything this mode has of its own.",
+  "resetAll": "Restore the app’s original look",
+  "resetAllHint": "All modes return to the defaults. Saved profiles stay; can be undone before applying.",
+  "tab": {
+    "appearance": "Appearance",
+    "layout": "Layout",
+    "playback": "Playback",
+    "visualizer": "Visualizer",
+    "lyrics": "Lyrics",
+    "motion": "Motion",
+    "profiles": "Profiles"
+  },
+  "group": {
+    "appearance": {
+      "surface": "Surface",
+      "color": "Colour",
+      "background": "Background",
+      "artwork": "Artwork",
+      "glass": "Liquid Glass",
+      "type": "Typography"
+    },
+    "layout": {
+      "visibility": "Show or hide",
+      "position": "Position",
+      "size": "Size and spacing"
+    },
+    "playback": {
+      "controls": "Controls",
+      "progress": "Progress bar"
+    },
+    "visualizer": {
+      "scene": "Scene",
+      "silk": "Silk",
+      "audio": "Response to the music",
+      "light": "Colour and light",
+      "quality": "Quality"
+    },
+    "lyrics": {
+      "type": "Text",
+      "layout": "Layout",
+      "sync": "Following the song"
+    },
+    "motion": {
+      "feel": "Feel",
+      "moments": "Moments"
+    }
+  },
+  "presets": {
+    "custom": "Custom",
+    "theme": {
+      "title": "Themes",
+      "liquid": "Liquid Glass",
+      "minimal": "Minimal",
+      "cinema": "Dark Cinematic",
+      "aurora": "Aurora",
+      "ambient": "Ambient Artwork",
+      "mono": "Monochrome",
+      "vibrant": "Vibrant"
+    },
+    "layout": {
+      "title": "Layout presets",
+      "balanced": "Balanced",
+      "artwork": "Artwork Focus",
+      "minimal": "Minimal",
+      "cinema": "Cinema",
+      "immersive": "Immersive Visualizer",
+      "lyrics": "Lyrics Focus",
+      "compact": "Compact Controls"
+    },
+    "lyrics": {
+      "title": "Lyrics presets",
+      "standard": "Standard",
+      "karaoke": "Karaoke",
+      "minimal": "Minimal",
+      "cinematic": "Cinematic",
+      "typography": "Typography Focus"
+    },
+    "motion": {
+      "title": "Motion presets",
+      "balanced": "Balanced",
+      "subtle": "Subtle",
+      "expressive": "Expressive",
+      "reduced": "Reduced Motion"
+    }
+  },
+  "image": {
+    "pick": "Choose a picture",
+    "change": "Change picture",
+    "remove": "Remove picture",
+    "failed": "This picture could not be read, or the app storage is full.",
+    "hint": "Stays on this PC, reduced to 1920 px at most, and is left out of exported profiles."
+  },
+  "sample": {
+    "badge": "Sample data: {{what}}",
+    "media": "song",
+    "lyrics": "lyrics",
+    "title": "Sample Song",
+    "artist": "Sample Artist",
+    "album": "Sample Album",
+    "source": "Sample data",
+    "lines": "This is a sample line|It shows you the size of the text|A somewhat longer sentence, to see how lyrics wrap|Short one|Colour and spacing change as you drag|The active line stays in the middle|The sample ends and starts over"
+  },
+  "leave": {
+    "title": "Your changes are not applied",
+    "text": "Apply them now, or close and keep the look you had?",
+    "apply": "Apply and close",
+    "discard": "Close without applying",
+    "stay": "Keep editing"
+  },
+  "profiles": {
+    "hint": "A profile keeps the whole look, including what each mode has of its own. Opening one previews it; Apply puts it to use.",
+    "newName": "My profile",
+    "namePlaceholder": "Name of the new profile",
+    "saveNew": "Save new",
+    "empty": "No profiles yet.",
+    "open": "Open this profile",
+    "update": "Update",
+    "modified": "edited",
+    "isDefault": "Used at start",
+    "setDefault": "Use whenever the player opens",
+    "unsetDefault": "No longer use at start",
+    "rename": "Rename",
+    "duplicate": "Duplicate",
+    "copyOf": "{{name}} (copy)",
+    "delete": "Delete",
+    "deleteAsk": "Delete this profile for good?",
+    "keep": "Keep",
+    "exportFile": "Export to a file",
+    "exportCopy": "Copy as text",
+    "importFile": "Import a file",
+    "importPaste": "Paste text",
+    "pasteHere": "Paste the profile here",
+    "import": "Import",
+    "saved": "Saved and in use.",
+    "imported": "Imported “{{name}}”; it is in the preview.",
+    "corrected": "{{count}} values were not valid and have been dropped or corrected.",
+    "copied": "Copied.",
+    "copyFailed": "Copying failed; export to a file instead.",
+    "exported": "Exported {{file}} to your Downloads folder.",
+    "full": "{{count}} profiles is the most; delete one first.",
+    "failed": {
+      "too_big": "The file is too large to be a profile.",
+      "not_json": "This could not be read.",
+      "not_profile": "This is not a Pin Hub Music profile.",
+      "newer": "This profile was saved by a newer version of the app."
+    }
+  },
+  "set": {
+    "theme": {
+      "skin": {
+        "label": "Surface",
+        "opt": {
+          "classic": "Classic",
+          "liquid_glass": "Liquid Glass"
+        }
+      }
+    },
+    "color": {
+      "mode": {
+        "label": "Colour source",
+        "hint": "Colours of active buttons, progress, glow, soft backgrounds and the visualizer.",
+        "opt": {
+          "artwork": "From artwork",
+          "manual": "Manual",
+          "gradient": "Gradient",
+          "aurora": "Aurora",
+          "mono": "Monochrome"
+        }
+      },
+      "primary": {
+        "label": "Primary colour"
+      },
+      "secondary": {
+        "label": "Secondary colour"
+      },
+      "highlight": {
+        "label": "Highlight",
+        "hint": "Active buttons and progress. Dark colours are lifted so they stay visible."
+      },
+      "text": {
+        "label": "Text colour",
+        "hint": "Lifted when needed to keep its contrast."
+      },
+      "tint": {
+        "label": "Background tint"
+      },
+      "tintStrength": {
+        "label": "Tint strength"
+      }
+    },
+    "background": {
+      "type": {
+        "label": "Background",
+        "opt": {
+          "ambient": "Ambient",
+          "fluid": "Fluid",
+          "artwork": "Artwork",
+          "gradient": "Gradient",
+          "plain": "Plain",
+          "image": "Your picture"
+        }
+      },
+      "opacity": {
+        "label": "Background opacity"
+      },
+      "blur": {
+        "label": "Blur"
+      },
+      "movement": {
+        "label": "Movement",
+        "hint": "0 holds it still."
+      },
+      "angle": {
+        "label": "Gradient direction"
+      },
+      "gradient": {
+        "label": "Gradient intensity"
+      },
+      "saturation": {
+        "label": "Colour saturation"
+      },
+      "shade": {
+        "label": "Edge shade",
+        "hint": "Lower is brighter; on very light covers the player keeps the text readable by itself."
+      },
+      "glow": {
+        "label": "Ambient light"
+      }
+    },
+    "artwork": {
+      "size": {
+        "label": "Artwork size",
+        "hint": "Shrinks by itself where the controls would run out of room."
+      },
+      "radius": {
+        "label": "Corner radius"
+      },
+      "shadow": {
+        "label": "Shadow"
+      },
+      "border": {
+        "label": "Border"
+      },
+      "gloss": {
+        "label": "Reflection"
+      },
+      "tilt": {
+        "label": "3D tilt"
+      },
+      "motion": {
+        "label": "Motion",
+        "opt": {
+          "still": "Still",
+          "float": "Float",
+          "pulse": "With the beat"
+        }
+      },
+      "spin": {
+        "label": "Rotation speed"
+      }
+    },
+    "glass": {
+      "family": {
+        "label": "Glass type",
+        "opt": {
+          "auto": "Automatic",
+          "clear": "Clear",
+          "regular": "Regular",
+          "frosted": "Frosted",
+          "tinted": "Tinted"
+        }
+      },
+      "density": {
+        "label": "Density",
+        "hint": "Lower is more transparent."
+      },
+      "blur": {
+        "label": "Blur behind the glass"
+      },
+      "specular": {
+        "label": "Specular light"
+      },
+      "edge": {
+        "label": "Edge"
+      },
+      "tint": {
+        "label": "Glass tint"
+      },
+      "saturation": {
+        "label": "Saturation behind the glass"
+      },
+      "depth": {
+        "label": "Depth"
+      },
+      "shadow": {
+        "label": "Glass shadow"
+      }
+    },
+    "type": {
+      "font": {
+        "label": "Font",
+        "opt": {
+          "app": "Default",
+          "segoe": "Segoe UI",
+          "bahnschrift": "Bahnschrift",
+          "georgia": "Georgia",
+          "cambria": "Cambria",
+          "times": "Times New Roman",
+          "consolas": "Consolas"
+        }
+      },
+      "weight": {
+        "label": "Title weight",
+        "opt": {
+          "auto": "Auto",
+          "400": "Light",
+          "500": "Medium",
+          "600": "Semibold",
+          "700": "Bold"
+        }
+      },
+      "muted": {
+        "label": "Secondary text strength"
+      }
+    },
+    "show": {
+      "artwork": {
+        "label": "Artwork"
+      },
+      "title": {
+        "label": "Title"
+      },
+      "artist": {
+        "label": "Artist"
+      },
+      "album": {
+        "label": "Album"
+      },
+      "controls": {
+        "label": "Playback controls"
+      },
+      "modes": {
+        "label": "Shuffle and repeat"
+      },
+      "progress": {
+        "label": "Progress bar"
+      },
+      "volume": {
+        "label": "Volume"
+      },
+      "lyricsButton": {
+        "label": "Lyrics button"
+      },
+      "queueButton": {
+        "label": "Queue button"
+      },
+      "favorite": {
+        "label": "Favourite button"
+      },
+      "source": {
+        "label": "Playback source"
+      },
+      "header": {
+        "label": "Top bar",
+        "hint": "When hidden, touch the top edge with the pointer to bring it back."
+      },
+      "nav": {
+        "label": "Mode navigation",
+        "hint": "When hidden, touch the bottom edge to bring it back. Keys 1–6 always work."
+      }
+    },
+    "layout": {
+      "arrangement": {
+        "label": "Arrangement",
+        "opt": {
+          "stacked": "Stacked",
+          "art_left": "Artwork left",
+          "art_right": "Artwork right"
+        }
+      },
+      "horizontal": {
+        "label": "Horizontal position",
+        "opt": {
+          "auto": "Auto",
+          "left": "Left",
+          "center": "Centre",
+          "right": "Right"
+        }
+      },
+      "vertical": {
+        "label": "Vertical position",
+        "opt": {
+          "auto": "Auto",
+          "top": "Top",
+          "center": "Centre",
+          "bottom": "Bottom"
+        }
+      },
+      "align": {
+        "label": "Text and button alignment",
+        "opt": {
+          "auto": "Auto",
+          "left": "Left",
+          "center": "Centre",
+          "right": "Right"
+        }
+      },
+      "scale": {
+        "label": "Overall scale",
+        "hint": "Reduced by itself where the screen is too small."
+      },
+      "metaScale": {
+        "label": "Title and artist size"
+      },
+      "navScale": {
+        "label": "Top and bottom bar size"
+      },
+      "gapY": {
+        "label": "Vertical spacing"
+      },
+      "gapX": {
+        "label": "Horizontal spacing"
+      }
+    },
+    "controls": {
+      "style": {
+        "label": "Button style",
+        "opt": {
+          "classic": "Classic",
+          "minimal": "Minimal",
+          "glass": "Glass",
+          "floating": "Floating",
+          "circular": "Circular",
+          "compact": "Compact"
+        }
+      },
+      "icons": {
+        "label": "Icon style",
+        "opt": {
+          "filled": "Filled",
+          "outline": "Outline"
+        }
+      },
+      "size": {
+        "label": "Button size"
+      },
+      "gap": {
+        "label": "Button spacing"
+      },
+      "opacity": {
+        "label": "Button opacity"
+      },
+      "bar": {
+        "label": "Control bar position",
+        "opt": {
+          "bottom": "Bottom",
+          "top": "Top"
+        }
+      }
+    },
+    "progress": {
+      "style": {
+        "label": "Bar style",
+        "opt": {
+          "auto": "Auto",
+          "line": "Line",
+          "gradient": "Gradient",
+          "glow": "Glow",
+          "wave": "Wave"
+        }
+      },
+      "thickness": {
+        "label": "Thickness"
+      },
+      "thumb": {
+        "label": "Handle"
+      },
+      "time": {
+        "label": "Time on the right",
+        "opt": {
+          "auto": "Auto",
+          "remaining": "Remaining",
+          "duration": "Duration",
+          "hidden": "Hidden"
+        }
+      }
+    },
+    "viz": {
+      "level": {
+        "label": "Music light",
+        "opt": {
+          "off": "Off",
+          "soft": "Soft",
+          "vivid": "Vivid"
+        }
+      },
+      "mode": {
+        "label": "Scene"
+      },
+      "silkStyle": {
+        "label": "Silk style"
+      },
+      "opacity": {
+        "label": "Opacity"
+      },
+      "speed": {
+        "label": "Flow speed"
+      },
+      "amplitude": {
+        "label": "Wave amplitude",
+        "hint": "How far the scene moves with the music."
+      },
+      "colors": {
+        "label": "Scene colours",
+        "opt": {
+          "match": "Like the player",
+          "artwork": "From artwork",
+          "custom": "Two colours"
+        }
+      },
+      "color1": {
+        "label": "First colour"
+      },
+      "color2": {
+        "label": "Second colour"
+      },
+      "variation": {
+        "label": "Colour variation",
+        "hint": "0 is a single colour; above 100 the hues move further apart."
+      },
+      "glow": {
+        "label": "Glow"
+      },
+      "shield": {
+        "label": "Calm behind text",
+        "hint": "Dims the light behind the title and lyrics."
+      },
+      "quality": {
+        "label": "Quality",
+        "hint": "Automatic follows Lighting Studio. Ultra draws up to 4K and costs far more GPU.",
+        "opt": {
+          "auto": "Auto",
+          "performance": "Performance",
+          "balanced": "Balanced",
+          "high": "High",
+          "ultra": "Ultra"
+        }
+      },
+      "fps": {
+        "label": "Frames per second",
+        "opt": {
+          "auto": "Auto",
+          "30": "30",
+          "60": "60",
+          "120": "120"
+        }
+      }
+    },
+    "silk": {
+      "count": {
+        "label": "Ribbon count"
+      },
+      "width": {
+        "label": "Ribbon width"
+      },
+      "depth": {
+        "label": "Depth"
+      },
+      "spread": {
+        "label": "Layer separation"
+      },
+      "sheen": {
+        "label": "Sheen"
+      },
+      "smooth": {
+        "label": "Smoothness"
+      }
+    },
+    "audio": {
+      "gain": {
+        "label": "Overall gain"
+      },
+      "bass": {
+        "label": "Bass"
+      },
+      "mid": {
+        "label": "Mid"
+      },
+      "treble": {
+        "label": "Treble"
+      },
+      "attack": {
+        "label": "Attack",
+        "hint": "Short reacts at once, long is softer."
+      },
+      "release": {
+        "label": "Release"
+      }
+    },
+    "lyrics": {
+      "font": {
+        "label": "Font",
+        "opt": {
+          "match": "Like the player"
+        }
+      },
+      "size": {
+        "label": "Text size"
+      },
+      "weight": {
+        "label": "Weight"
+      },
+      "activeScale": {
+        "label": "Active line size"
+      },
+      "activeColor": {
+        "label": "Active line colour"
+      },
+      "inactiveColor": {
+        "label": "Other lines colour"
+      },
+      "align": {
+        "label": "Alignment",
+        "opt": {
+          "auto": "Auto",
+          "left": "Left",
+          "center": "Centre",
+          "right": "Right"
+        }
+      },
+      "lines": {
+        "label": "Lines on each side"
+      },
+      "lineSpacing": {
+        "label": "Line spacing"
+      },
+      "panel": {
+        "label": "Panel opacity"
+      },
+      "panelBlur": {
+        "label": "Blur behind lyrics"
+      },
+      "highlight": {
+        "label": "Highlight",
+        "hint": "The fill runs evenly along a line: lyrics are timed by line, not by word.",
+        "opt": {
+          "glow": "Glow",
+          "fill": "Fill",
+          "plain": "Plain"
+        }
+      },
+      "scroll": {
+        "label": "Scroll time"
+      }
+    },
+    "motion": {
+      "reduce": {
+        "label": "Reduced motion",
+        "opt": {
+          "system": "Follow Windows",
+          "always": "Always"
+        }
+      },
+      "intensity": {
+        "label": "Intensity"
+      },
+      "duration": {
+        "label": "Transition duration"
+      },
+      "stiffness": {
+        "label": "Spring stiffness"
+      },
+      "damping": {
+        "label": "Spring damping"
+      },
+      "entrance": {
+        "label": "Entrance animation"
+      },
+      "hover": {
+        "label": "Hover feedback"
+      },
+      "viewSwitch": {
+        "label": "Changing modes",
+        "opt": {
+          "slide": "Slide",
+          "fade": "Fade",
+          "zoom": "Zoom",
+          "cut": "Instant"
+        }
+      },
+      "trackChange": {
+        "label": "Changing songs",
+        "opt": {
+          "cut": "Instant",
+          "fade": "Fade",
+          "slide": "Slide",
+          "zoom": "Zoom"
+        }
+      }
+    }
+  }
+}

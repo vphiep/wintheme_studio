@@ -28,6 +28,7 @@ uniform float uMix;
 uniform float uTime;
 uniform float uAspect;
 uniform vec2 uSize;
+uniform float uVivid;
 
 mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
 
@@ -74,7 +75,7 @@ void main() {
 
   // Vivid, but never so bright that white text gets lost.
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = max(vec3(0.0), mix(vec3(l), c, 1.32));
+  c = max(vec3(0.0), mix(vec3(l), c, 1.32 * uVivid));
   l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c *= 1.0 / (1.0 + 0.85 * smoothstep(0.32, 1.0, l));
   // Fine grain hides 8-bit banding in the long gradients.
@@ -135,6 +136,8 @@ class FluidRenderer {
   private pacer = new FramePacer();
   private last = 0;
   private speed = 1;
+  private pace = 1;
+  private vivid = 1;
   private moving = true;
   private running = false;
   private canvas: HTMLCanvasElement;
@@ -172,7 +175,7 @@ class FluidRenderer {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.at = Object.fromEntries(
-      ['uFrom', 'uTo', 'uMix', 'uTime', 'uAspect', 'uSize'].map((n) => [n, gl.getUniformLocation(program, n)])
+      ['uFrom', 'uTo', 'uMix', 'uTime', 'uAspect', 'uSize', 'uVivid'].map((n) => [n, gl.getUniformLocation(program, n)])
     );
     const texture = () => {
       const t = gl.createTexture()!;
@@ -213,6 +216,15 @@ class FluidRenderer {
     this.draw();
   }
 
+  /** How fast it drifts and how strong its colours are; 1 and 1 is the design. */
+  setCharacter(pace: number, vivid: number) {
+    if (pace === this.pace && vivid === this.vivid) return;
+    this.pace = pace;
+    this.vivid = vivid;
+    this.wake();
+    this.draw();
+  }
+
   /** `moving`: drift while music plays; it glides to a stop on pause, then costs nothing. */
   setMoving(moving: boolean) {
     this.moving = moving;
@@ -237,10 +249,10 @@ class FluidRenderer {
     this.last = now;
     const dt = Math.min(0.1, ms / 1000);
     this.speed += ((this.moving ? 1 : 0) - this.speed) * Math.min(1, dt * 1.6);
-    this.time += dt * this.speed;
+    this.time += dt * this.speed * this.pace;
     this.mix = Math.min(1, this.mix + dt / CROSSFADE_S);
     this.draw();
-    if (!this.moving && this.speed < 0.02 && this.mix >= 1) this.pacer.cancel();
+    if ((this.pace === 0 || (!this.moving && this.speed < 0.02)) && this.mix >= 1) this.pacer.cancel();
   };
 
   private draw() {
@@ -255,6 +267,7 @@ class FluidRenderer {
     gl.uniform1f(at.uTime, this.time);
     gl.uniform1f(at.uAspect, canvas.width / canvas.height);
     gl.uniform2f(at.uSize, canvas.width, canvas.height);
+    gl.uniform1f(at.uVivid, this.vivid);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -274,11 +287,13 @@ interface FluidBackdropProps {
   /** Player hidden behind another full-screen app: stop drawing. */
   suspended: boolean;
   reducedMotion: boolean;
+  pace?: number;
+  vivid?: number;
   /** WebGL is not available: the caller shows the plain backdrop instead. */
   onUnavailable: () => void;
 }
 
-export function FluidBackdrop({ src, isPlaying, suspended, reducedMotion, onUnavailable }: FluidBackdropProps) {
+export function FluidBackdrop({ src, isPlaying, suspended, reducedMotion, pace = 1, vivid = 1, onUnavailable }: FluidBackdropProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<FluidRenderer | null>(null);
   const failRef = useRef(onUnavailable);
@@ -331,6 +346,7 @@ export function FluidBackdrop({ src, isPlaying, suspended, reducedMotion, onUnav
     };
   }, [src]);
 
+  useEffect(() => rendererRef.current?.setCharacter(pace, vivid), [pace, vivid]);
   useEffect(() => rendererRef.current?.setMoving(isPlaying && !reducedMotion), [isPlaying, reducedMotion]);
   useEffect(() => rendererRef.current?.setRunning(!suspended), [suspended]);
 

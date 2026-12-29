@@ -114,3 +114,35 @@ test('the island visualizer gets moving values on the big screen, and silence un
   const quiet = frame(flat(0), { playing: false, amplitude: 0 });
   assert.equal(feed(quiet), quiet);
 });
+
+test('sensitivity per part of the spectrum moves that part and leaves the others', () => {
+  const swing = (over: Partial<Parameters<MusicMotion['tune']>[0]>) => {
+    const m = new MusicMotion();
+    m.tune({ gain: 1, bass: 1, mid: 1, treble: 1, attack: 0.016, release: 0.15, speed: 1, ...over });
+    const seen = play(m, 6, (t) => frame(flat(0.8 + 0.05 * Math.sin(t * Math.PI * 4))), (x) => [x.low, x.mid, x.high]).slice(120);
+    return [0, 1, 2].map((i) => seen.reduce((s, v) => s + v[i], 0) / seen.length);
+  };
+  const plain = swing({});
+  const parts = ['bass', 'mid', 'treble'] as const;
+  parts.forEach((part, i) => {
+    const deaf = swing({ [part]: 0 });
+    assert.ok(deaf[i] < plain[i] * 0.5, `${part} off: ${deaf[i]} of ${plain[i]}`);
+    const far = i === 0 ? 2 : 0;
+    assert.ok(Math.abs(deaf[far] - plain[far]) < 0.05, `${part} off moves ${parts[far]}: ${deaf[far]} of ${plain[far]}`);
+  });
+  const quiet = swing({ gain: 0.2 });
+  assert.ok(quiet.every((v, i) => v < plain[i]), `${quiet} of ${plain}`);
+});
+
+test('a long release lets a band fall slowly, a long attack lets it rise slowly', () => {
+  // Loud for two seconds, then quiet: where the band is 0.2 s after each change.
+  const after = (attack: number, release: number) => {
+    const m = new MusicMotion();
+    m.tune({ gain: 1, bass: 1, mid: 1, treble: 1, attack, release, speed: 1 });
+    const seen = play(m, 8, (t) => frame(flat(t % 4 < 2 ? 0.9 : 0.6)), (x) => x.bands[8]);
+    return { up: seen[Math.round(4.2 / DT)], down: seen[Math.round(6.2 / DT)] };
+  };
+  const quick = after(0.004, 0.04);
+  assert.ok(after(0.004, 1.2).down > quick.down + 0.2, `falls: ${after(0.004, 1.2).down} and ${quick.down}`);
+  assert.ok(after(0.25, 0.04).up < quick.up - 0.1, `rises: ${after(0.25, 0.04).up} and ${quick.up}`);
+});

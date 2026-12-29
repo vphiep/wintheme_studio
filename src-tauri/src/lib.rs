@@ -341,6 +341,7 @@ pub fn run() {
             commands::island::get_island_backdrop_metrics,
             commands::island::get_island_backdrop_stage_trace,
             commands::island::set_audio_spectrum_subscribed,
+            commands::island::attach_audio_spectrum_buffer,
             commands::island::release_island_backdrop,
             commands::island::capture_lab_backdrop,
             commands::island::release_lab_backdrop,
@@ -354,6 +355,7 @@ pub fn run() {
             commands::island::island_hide_temporarily,
             commands::island::island_restore_temporary,
             commands::island::set_media_fullscreen,
+            commands::island::media_fullscreen_leaving,
             commands::island::get_island_cursor_pos,
             commands::island::report_island_footprint,
             commands::island::get_smart_island_status,
@@ -446,6 +448,9 @@ pub fn run() {
             commands::music_library::music_library_open,
         ])
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                crate::platform::spectrum_buffer::detach(window.label());
+            }
             WindowLifecycleManager::handle_main_window_event(window, event);
         })
         .build(tauri::generate_context!())

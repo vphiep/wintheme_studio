@@ -1,26 +1,13 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { MotionStyle } from 'framer-motion';
-import type { GlassMaterialInput } from '../../design-system/liquid-glass/LiquidGlassEngine';
-import { useResolvedGlassMaterial } from '../../design-system/liquid-glass/LiquidGlassProvider';
-
-/** Look of the fullscreen player. `classic` is the original dark look. */
-export type FullscreenTheme = 'classic' | 'liquid_glass';
-export const FULLSCREEN_THEMES: FullscreenTheme[] = ['classic', 'liquid_glass'];
-export const FULLSCREEN_THEME_KEY = 'wintheme.fullscreenPlayer.theme.v1';
-
-export const isFullscreenTheme = (v: unknown): v is FullscreenTheme =>
-  FULLSCREEN_THEMES.includes(v as FullscreenTheme);
-
-export function readFullscreenTheme(): FullscreenTheme {
-  const saved = window.localStorage.getItem(FULLSCREEN_THEME_KEY);
-  return isFullscreenTheme(saved) ? saved : 'classic';
-}
+import { LiquidGlassEngine, type GlassMaterialConfig } from '../../design-system/liquid-glass/LiquidGlassEngine';
+import { useLook } from './personalization/LookContext';
 
 /** Glass surfaces the player uses, from the app's Liquid Glass material engine. */
 export type GlassKind = 'pill' | 'button' | 'dock' | 'panel' | 'card' | 'sheet';
 
-// Module constants: the resolver memoises on the input object, so these must keep their identity.
-const MATERIALS: Record<GlassKind, GlassMaterialInput> = {
+type PlayerMaterial = Partial<GlassMaterialConfig> & { preset: 'thin' | 'regular' | 'thick' };
+const MATERIALS: Record<GlassKind, PlayerMaterial> = {
   pill: { preset: 'thin', borderRadius: 9999, appearance: 'dark', shadowIntensity: 0.25 },
   button: { preset: 'thin', borderRadius: 9999, appearance: 'dark', shadowIntensity: 0.3 },
   dock: { preset: 'regular', borderRadius: 24, appearance: 'dark', shadowIntensity: 0.55 },
@@ -64,7 +51,19 @@ export interface GlassSkin {
  * inside the element's own stacking context: over its glass, under its content.
  */
 export function useGlassSkin(kind: GlassKind, enabled: boolean): GlassSkin | null {
-  const resolved = useResolvedGlassMaterial(MATERIALS[kind]);
+  const { glass, cfg } = useLook();
+  const depth = cfg['glass.depth'] / 100;
+  const shadow = cfg['glass.shadow'] / 100;
+  const resolved = useMemo(() => {
+    const design = MATERIALS[kind];
+    const input = {
+      ...design,
+      shadowIntensity: Math.min(1, (design.shadowIntensity ?? 0) * shadow),
+      // A depth given by the design is final for the engine: the user's factor goes in here.
+      ...(design.depth === undefined ? null : { depth: Math.min(1, design.depth * depth) }),
+    };
+    return LiquidGlassEngine.resolve(input, glass);
+  }, [kind, glass, depth, shadow]);
   return useMemo(() => {
     if (!enabled) return null;
     return {

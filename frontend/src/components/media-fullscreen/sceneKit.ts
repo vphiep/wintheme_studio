@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { MusicMotion } from './musicMotion';
+import type { VizTuning } from './vizTuning';
 
 /* What every scene of `fullscreenScenes.ts` is built from. */
 
@@ -21,6 +23,12 @@ export interface VizScene {
   depth: boolean;
   /** Rows of the spectrum history written per second: how finely past sounds are drawn. */
   rows: number;
+  /** The history is what travels: it runs at the pace the user picked. */
+  paced?: boolean;
+  /** Per-frame work of scenes with a state of their own (the shaders of the others are enough). */
+  update?: (music: MusicMotion, dt: number) => void;
+  /** Takes over the user's settings that belong to this scene; the shaders stay as they are. */
+  tune?: (tuning: VizTuning) => void;
   dispose: () => void;
 }
 
@@ -232,7 +240,13 @@ export class SpectrumHistory {
     for (let i = 0; i < 24; i++) this.peak[i] = Math.max(this.peak[i], bands[i]);
     this.scroll += dt * rowsPerSecond;
     if (this.scroll < 1) return;
-    this.scroll %= 1;
+    // More than one row when frames come slowly or the pace is high.
+    for (; this.scroll >= 1; this.scroll -= 1) this.addRow();
+    this.peak.fill(0);
+    this.texture.needsUpdate = true;
+  }
+
+  private addRow() {
     // Counts up without wrapping for a long time: the shaders also use it as a row's identity.
     this.head = (this.head + 1) % (HISTORY_ROWS * 1000);
     const row = (this.head % HISTORY_ROWS) * HISTORY_BANDS;
@@ -244,7 +258,5 @@ export class SpectrumHistory {
       const v = this.peak[i0] * (1 - s) + this.peak[Math.min(23, i0 + 1)] * s;
       this.data[row + i] = THREE.DataUtils.toHalfFloat(v);
     }
-    this.peak.fill(0);
-    this.texture.needsUpdate = true;
   }
 }

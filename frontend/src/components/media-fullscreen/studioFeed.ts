@@ -1,5 +1,6 @@
 import type { AudioSpectrumFrame, LightingStudioConfig } from '../../types/liquidGlass.ts';
 import { MusicMotion } from './musicMotion.ts';
+import { NEUTRAL_TUNING, type VizTuning } from './vizTuning.ts';
 
 /** Gains at which `stepAudioReactiveState` passes values on unchanged: the feed has set them. */
 export const NEUTRAL_GAINS = {
@@ -13,8 +14,9 @@ export const NEUTRAL_GAINS = {
  * For the island's own visualizer on the big screen: the same frames, with every value measured
  * against the last seconds of the song (`MusicMotion`), so it moves as clearly as the scenes do.
  */
-export function studioFeed(sensitivity: number, now: () => number = () => performance.now()) {
+export function studioFeed(sensitivity: number, now: () => number = () => performance.now(), tuning: VizTuning = NEUTRAL_TUNING) {
   const music = new MusicMotion();
+  music.tune(tuning);
   music.setSensitivity(sensitivity);
   let last = 0;
   return (frame: AudioSpectrumFrame): AudioSpectrumFrame => {

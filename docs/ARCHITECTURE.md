@@ -21,8 +21,13 @@ src-tauri/src/
     displays.rs           # EnumDisplayMonitors + IDesktopWallpaper monitor geometry & DPI
     win32.rs              # Windows build probe, DwmSetWindowAttribute, WM_SETTINGCHANGE, reduced motion
     telemetry.rs          # Battery (GetSystemPowerStatus), network & system status snapshot
+    audio_viz.rs          # WASAPI loopback capture, FFT, bands, beat & tone detection
+    spectrum_buffer.rs    # Audio frames to the pages through WebView2 shared memory
+    media_session.rs      # GSMTC sessions: metadata, artwork, playback state
   windows/
     island_window.rs      # Dedicated floating Dynamic Island WebviewWindow lifecycle & monitor placement
+    media_fullscreen.rs   # Fullscreen music player window: open/close, stepping aside, what it covers
+    fullscreen_frame.rs   # Keeps that window exactly on its screen (resolution, DPI, unplugged screens)
   events/
     mod.rs                # Typed Tauri event emitters (island, telemetry, theme)
   services/
@@ -46,3 +51,22 @@ frontend/src/
   pages/                  # Dashboard, Liquid Glass Studio, Dynamic Island, Glass Dock, Widgets, Themes, Taskbar, Start Menu, Appearance, Wallpapers, Icons, Settings
   layouts/                # AppShell, TitleBar, Sidebar
 ```
+
+## 2. Native Core and Web UI
+
+The native side owns what Windows owns; the pages own everything that is drawn.
+
+| Native (Rust / Win32) | WebView2 (React, Three.js) |
+| --- | --- |
+| Window lifecycle, screens, DPI, focus, stacking | Fullscreen player, Personalization Studio, layout editor |
+| Audio capture, FFT, bands, beat | Visualizers (WebGL2), backgrounds, Liquid Glass |
+| GSMTC sessions, global shortcuts | Controls: show the state, send commands |
+
+**Audio frames** do not travel as events. `spectrum_buffer.rs` writes each frame, with its capture
+time, into one of two slots of a WebView2 shared buffer; `frontend/src/media/spectrumShared.ts` reads
+the latest complete one at the start of a drawn frame. The layout is written down once per side and
+both are checked against `spectrumShared.golden.json`. Without shared buffers (older WebView2 runtime)
+the frames fall back to the `audio:spectrum` event. Tauri events carry metadata and state only.
+
+**The fullscreen player's frame** is corrected in `WM_WINDOWPOSCHANGING`, before Windows applies it, so
+a wrong size is never drawn. While the player hides the Studio window, that window gets no audio frames.

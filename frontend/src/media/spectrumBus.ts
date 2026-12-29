@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { onFrameStart } from '../animations/framePacing';
 import { isTauriRuntime } from '../services/tauriClient';
 import type { AudioSpectrumFrame } from '../types/liquidGlass';
+import { openSharedSpectrum, type SharedSpectrum } from './spectrumShared';
 
 function reportAudioDemand(subscribed: boolean) {
   if (!isTauriRuntime()) return;
@@ -12,11 +15,12 @@ function reportAudioDemand(subscribed: boolean) {
 /**
  * Shared, per-webview audio spectrum bus.
  *
- * The backend emits `audio:spectrum` at up to the configured visualizer FPS. Pushing every
+ * The backend produces frames at up to the configured visualizer FPS. Pushing every
  * frame straight into React state re-rendered the whole Dynamic Island tree (framer-motion,
  * backdrop-filter layers…) 30–120×/s in every window — the main CPU sink of WebView2.
  *
- * - One Tauri listener per webview, shared by all consumers.
+ * - One source per webview, shared by all consumers: memory the native side writes to
+ *   (`spectrumShared.ts`), or the `audio:spectrum` event where WebView2 cannot share any.
  * - Imperative consumers (WebGL visualizer) subscribe at full rate without touching React.
  * - React consumers use `useThrottledSpectrum`, capped to a low Hz and paused while hidden.
  */
@@ -26,6 +30,64 @@ type SpectrumListener = (frame: AudioSpectrumFrame) => void;
 const listeners = new Set<SpectrumListener>();
 let latestFrame: AudioSpectrumFrame | undefined;
 let unlistenPromise: Promise<UnlistenFn> | null = null;
+
+/** Asked for once per page; the page keeps the memory for its lifetime. */
+let sharedPromise: Promise<SharedSpectrum | null> | null = null;
+let shared: SharedSpectrum | null = null;
+let lastNews = 0;
+/** When the latest frame was captured, on the clock of `performance.now()`. */
+let latestAt = 0;
+/** From the system clock (the native side's) to `performance.now()`. */
+let clockOffset = 0;
+
+/** Twice per native frame, so nothing is missed; slower while no sound is playing. */
+const POLL_MS = 12;
+const QUIET_POLL_MS = 50;
+const QUIET_AFTER_MS = 1000;
+/** A page that slept must not react to the sound from before. */
+const STALE_MS = 1000;
+
+function deliver(frame: AudioSpectrumFrame, at = performance.now()) {
+  latestFrame = frame;
+  latestAt = at;
+  listeners.forEach((fn) => fn(frame));
+}
+
+/** Takes the newest frame out of shared memory and hands it to every subscriber. */
+function pull() {
+  const news = listeners.size > 0 ? shared?.next() : null;
+  if (!news) return;
+  const now = performance.now();
+  const offset = now - Date.now();
+  // `Date.now()` counts whole milliseconds: only follow it when the system clock was changed.
+  if (Math.abs(offset - clockOffset) > 5) clockOffset = offset;
+  const at = Math.min(now, news.capturedAt + clockOffset);
+  lastNews = now;
+  if (now - at < STALE_MS) deliver(news.frame, at);
+}
+
+async function openSource(): Promise<UnlistenFn> {
+  sharedPromise ??= openSharedSpectrum(() => invoke<boolean>('attach_audio_spectrum_buffer'));
+  shared = await sharedPromise;
+  if (!shared) {
+    // To this window only: a listener without a target also gets the frames sent to the others.
+    return listen<AudioSpectrumFrame>('audio:spectrum', (ev) => deliver(ev.payload), {
+      target: getCurrentWindow().label,
+    });
+  }
+  // Everything that draws gets sound as fresh as it can be; the timer is for the rest.
+  const stopFrames = onFrameStart(pull);
+  let timer = 0;
+  const poll = () => {
+    pull();
+    timer = window.setTimeout(poll, performance.now() - lastNews > QUIET_AFTER_MS ? QUIET_POLL_MS : POLL_MS);
+  };
+  poll();
+  return () => {
+    window.clearTimeout(timer);
+    stopFrames();
+  };
+}
 
 /**
  * Browser dev server only (no Tauri backend): a synthetic 120 BPM beat so visualizers can be
@@ -60,8 +122,7 @@ function startDevSynth() {
       energy: 0.5,
       spectrum,
     };
-    latestFrame = frame;
-    listeners.forEach((fn) => fn(frame));
+    deliver(frame);
   }, 33);
 }
 
@@ -69,10 +130,7 @@ function ensureListening() {
   startDevSynth();
   if (unlistenPromise || !isTauriRuntime()) return;
   reportAudioDemand(true);
-  unlistenPromise = listen<AudioSpectrumFrame>('audio:spectrum', (ev) => {
-    latestFrame = ev.payload;
-    listeners.forEach((fn) => fn(ev.payload));
-  });
+  unlistenPromise = openSource();
 }
 
 function stopListeningIfIdle() {
@@ -99,6 +157,14 @@ if (typeof window !== 'undefined' && isTauriRuntime()) {
 
 export function getLatestSpectrum(): AudioSpectrumFrame | undefined {
   return latestFrame;
+}
+
+/**
+ * When the latest frame was captured (`performance.now()` clock). Motion that follows the sound
+ * measures time between frames with this, not with the moment it happened to read them.
+ */
+export function getLatestSpectrumTime(): number {
+  return latestAt;
 }
 
 export function subscribeSpectrum(fn: SpectrumListener): () => void {

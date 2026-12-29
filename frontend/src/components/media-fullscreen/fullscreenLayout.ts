@@ -16,6 +16,11 @@ import type { FullscreenView } from './fullscreenViews.tsx';
  */
 export type ShowcaseLayout = 'none' | 'solo' | 'split';
 
+/*
+ * Sizes are in `cqw` / `cqh`: hundredths of the player's own frame, which is the whole screen in
+ * use and a smaller picture of it (of any shape) in the Personalization Studio.
+ */
+
 interface ShowcaseSizes {
   /** Content tracks before the stage: the player card (and the lyrics in split). */
   columns: string[];
@@ -25,11 +30,11 @@ interface ShowcaseSizes {
 }
 
 export const SHOWCASE: Record<Exclude<ShowcaseLayout, 'none'>, ShowcaseSizes> = {
-  solo: { columns: ['min(30vw, 540px)'], gap: 'clamp(56px, 7vw, 150px)', stage: 'min(38vh, 21vw)' },
+  solo: { columns: ['min(30cqw, 540px)'], gap: 'clamp(56px, 7cqw, 150px)', stage: 'min(38cqh, 21cqw)' },
   split: {
-    columns: ['min(25vw, 440px)', 'min(30vw, 560px)'],
-    gap: 'clamp(40px, 4vw, 88px)',
-    stage: 'min(30vh, 17vw)',
+    columns: ['min(25cqw, 440px)', 'min(30cqw, 560px)'],
+    gap: 'clamp(40px, 4cqw, 88px)',
+    stage: 'min(30cqh, 17cqw)',
   },
 };
 

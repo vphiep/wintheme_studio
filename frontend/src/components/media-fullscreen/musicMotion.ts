@@ -1,4 +1,5 @@
 import type { AudioSpectrumFrame } from '../../types/liquidGlass.ts';
+import type { VizTuning } from './vizTuning.ts';
 
 export const BANDS = 24;
 /** Kicks that can be travelling through a scene at the same time. */
@@ -131,6 +132,27 @@ export class MusicMotion {
   private hits = { kick: 0, snare: 0, hat: 0 };
   /** 0..1.3: how far everything swings (the user's sensitivity). */
   private amount = 1;
+  /** What the user has turned up or down: per band, drums, everything; rise, fall and pace. */
+  private gains = new Float32Array(BANDS).fill(1);
+  private drums = { kick: 1, snare: 1, hat: 1 };
+  private gain = 1;
+  private attack = 0.016;
+  private release = 0.15;
+  private speed = 1;
+
+  tune(t: Pick<VizTuning, 'gain' | 'bass' | 'mid' | 'treble' | 'attack' | 'release' | 'speed'>) {
+    for (let i = 0; i < BANDS; i++) {
+      // Neighbouring parts of the spectrum blend into each other, or a step would show.
+      const toMid = smoothstep(5, 8, i);
+      const toTreble = smoothstep(14, 17, i);
+      this.gains[i] = t.gain * (t.bass * (1 - toMid) + t.mid * (toMid - toTreble) + t.treble * toTreble);
+    }
+    this.drums = { kick: t.gain * t.bass, snare: t.gain * t.mid, hat: t.gain * t.treble };
+    this.gain = t.gain;
+    this.attack = t.attack;
+    this.release = t.release;
+    this.speed = t.speed;
+  }
 
   setSensitivity(sensitivity: number) {
     this.amount = Math.max(0.5, Math.min(1.25, 0.65 + sensitivity * 0.35));
@@ -178,14 +200,14 @@ export class MusicMotion {
     this.sincePlaying += dt;
     if (this.sincePlaying > 0.4) this.rest();
 
-    const { amount } = this;
-    const up = ease(dt, 0.016);
-    const down = ease(dt, 0.15);
+    const { amount, drums } = this;
+    const up = ease(dt, this.attack);
+    const down = ease(dt, this.release);
     let low = 0;
     let mid = 0;
     let high = 0;
     for (let i = 0; i < BANDS; i++) {
-      const goal = clamp01(this.goals[i] * amount);
+      const goal = clamp01(this.goals[i] * amount * this.gains[i]);
       this.bands[i] += (goal - this.bands[i]) * (goal > this.bands[i] ? up : down);
       if (i < 7) low += this.bands[i];
       else if (i < 16) mid += this.bands[i];
@@ -197,13 +219,14 @@ export class MusicMotion {
 
     const fade = (v: number, hit: number, seconds: number) => Math.max(v * Math.exp(-dt / seconds), hit * Math.min(1, amount));
     const landed = this.hits.kick > 0;
-    const strength = this.hits.kick;
-    this.kick = fade(this.kick, this.hits.kick, 0.2);
-    this.snare = fade(this.snare, this.hits.snare, 0.15);
-    this.hat = fade(this.hat, this.hits.hat, 0.08);
+    const strength = clamp01(this.hits.kick * drums.kick);
+    this.kick = fade(this.kick, strength, 0.2);
+    this.snare = fade(this.snare, clamp01(this.hits.snare * drums.snare), 0.15);
+    this.hat = fade(this.hat, clamp01(this.hits.hat * drums.hat), 0.08);
     this.hits.kick = this.hits.snare = this.hits.hat = 0;
 
-    this.level += (this.loudGoal - this.level) * (this.loudGoal > this.level ? ease(dt, 0.05) : ease(dt, 0.25));
+    const loud = clamp01(this.loudGoal * this.gain);
+    this.level += (loud - this.level) * (loud > this.level ? ease(dt, 0.05) : ease(dt, 0.25));
     this.drive += (this.songGoal - this.drive) * ease(dt, 0.9);
     this.clarity += (this.clarityGoal - this.clarity) * ease(dt, 0.2);
     this.melody += (this.melodyGoal - this.melody) * ease(dt, 0.13) * Math.min(1, this.clarity * 1.6);
@@ -214,7 +237,7 @@ export class MusicMotion {
       this.waveStrength[this.nextWave] = strength;
       this.nextWave = (this.nextWave + 1) % WAVES;
     }
-    this.travel += dt * (0.3 + this.drive * 0.45 + this.level * 0.5 + this.kick * 1.7);
+    this.travel += dt * this.speed * (0.3 + this.drive * 0.45 + this.level * 0.5 + this.kick * 1.7);
     return landed;
   }
 }

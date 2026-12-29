@@ -6,6 +6,9 @@
 //! it hides itself, so it never draws over the game nor spends GPU behind it. It stays hidden
 //! afterwards (no pop-up when the game ends); "Pin full screen" brings it back.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::errors::{AppError, AppResult};
@@ -37,6 +40,46 @@ pub fn is_in_front(app: &AppHandle) -> bool {
         .map(|h| h.0 as isize)
         .unwrap_or(0);
     stack::player_in_front(player_hwnd.0 as isize, island_hwnd)
+}
+
+/// The player fades in and out over what is behind it: that has to stay alive meanwhile.
+const FADE_IN: Duration = Duration::from_millis(2000);
+const COVER_RECHECK: Duration = Duration::from_millis(200);
+
+/// Since when the player hides what is behind it. `None`: closed, stepping aside or fading out.
+static OPAQUE_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn set_opaque(on: bool) {
+    *OPAQUE_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = on.then(Instant::now);
+}
+
+/// The page is about to fade out: what is behind it becomes visible again.
+pub fn leaving() {
+    set_opaque(false);
+}
+
+/// True while the Studio window is completely hidden behind the player. Cheap enough to ask for
+/// every audio frame: the window stack is looked at a few times a second at most.
+pub fn covers_studio(app: &AppHandle) -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let opaque = OPAQUE_SINCE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|t| t.elapsed() >= FADE_IN);
+    if !opaque {
+        return false;
+    }
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, covered)) = *last {
+        if at.elapsed() < COVER_RECHECK {
+            return covered;
+        }
+    }
+    let covered = crate::events::visible_hwnd(app, MEDIA_FULLSCREEN_LABEL)
+        .zip(crate::events::visible_hwnd(app, "main"))
+        .is_some_and(|(player, studio)| stack::hides(player, studio));
+    *last = Some((Instant::now(), covered));
+    covered
 }
 
 /// Window-stack queries for the player (Win32).
@@ -149,6 +192,52 @@ mod stack {
         }
     }
 
+    /// `player` is above `other` in the window stack and reaches over all of it.
+    #[cfg(target_os = "windows")]
+    pub fn hides(player: isize, other: isize) -> bool {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindow, GetWindowRect, IsIconic, GW_HWNDNEXT,
+        };
+
+        let player = HWND(player as *mut std::ffi::c_void);
+        let other = HWND(other as *mut std::ffi::c_void);
+        // SAFETY: plain queries; dead handles make them fail.
+        unsafe {
+            let (mut p, mut o) = (RECT::default(), RECT::default());
+            if IsIconic(player).as_bool()
+                || GetWindowRect(player, &mut p).is_err()
+                || DwmGetWindowAttribute(
+                    other,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    &mut o as *mut RECT as *mut std::ffi::c_void,
+                    std::mem::size_of::<RECT>() as u32,
+                )
+                .is_err()
+                || o.left < p.left
+                || o.top < p.top
+                || o.right > p.right
+                || o.bottom > p.bottom
+            {
+                return false;
+            }
+            let mut w = GetWindow(player, GW_HWNDNEXT).unwrap_or_default();
+            for _ in 0..512 {
+                if w.0.is_null() || w == other {
+                    break;
+                }
+                w = GetWindow(w, GW_HWNDNEXT).unwrap_or_default();
+            }
+            w == other
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn hides(_player: isize, _other: isize) -> bool {
+        false
+    }
+
     #[cfg(not(target_os = "windows"))]
     pub fn player_in_front(_player: isize, _island: isize) -> bool {
         true
@@ -221,6 +310,7 @@ pub fn yield_to_fullscreen_apps(app: &AppHandle) {
     // The foreground check ignores our own process, so the player itself never counts.
     if crate::platform::win32::Win32Platform::is_foreground_fullscreen_on_monitor(mon) {
         tracing::info!("fullscreen player: another app went fullscreen, stepping aside");
+        set_opaque(false);
         let _ = win.hide();
         let _ = app.emit(MEDIA_FULLSCREEN_CHANGED_EVENT, false);
         // No island change here: the regular fullscreen sync right after decides (it hides the
@@ -232,6 +322,7 @@ pub fn yield_to_fullscreen_apps(app: &AppHandle) {
 pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
     let existing = app.get_webview_window(MEDIA_FULLSCREEN_LABEL);
     if !on {
+        set_opaque(false);
         if let Some(window) = existing {
             let _ = window.destroy();
         }
@@ -240,6 +331,7 @@ pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
     if let Some(window) = existing {
         // Also the way back after stepping aside for a fullscreen app.
         let _ = window.show();
+        set_opaque(true);
         let _ = window.set_focus();
         let _ = IslandWindowManager::set_fullscreen_suppressed(app, true);
         let _ = app.emit(MEDIA_FULLSCREEN_CHANGED_EVENT, true);
@@ -262,26 +354,43 @@ pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
     // Transparent so the page can fade/scale in over the desktop instead of flashing a frame.
     .transparent(true)
     .resizable(false)
+    // Win+Up would leave room for the taskbar.
+    .maximizable(false)
     // Not topmost: games and any app the user switches to must be able to cover it.
     .always_on_top(false)
     .skip_taskbar(true)
     .shadow(false)
     .focused(true);
 
+    let mut screen = None;
     if let Some(monitor) = monitor {
+        let (at, size) = (monitor.position(), monitor.size());
+        screen = Some((
+            at.x,
+            at.y,
+            at.x + size.width as i32,
+            at.y + size.height as i32,
+        ));
         let scale = monitor.scale_factor();
         let pos = monitor.position().to_logical::<f64>(scale);
         let size = monitor.size().to_logical::<f64>(scale);
         builder = builder
             .position(pos.x, pos.y)
             .inner_size(size.width, size.height);
-    } else {
-        builder = builder.maximized(true);
     }
 
     let window = builder
         .build()
         .map_err(|e| AppError::WindowsApi(format!("Failed to open fullscreen player: {e}")))?;
+
+    set_opaque(true);
+
+    // From here on the native side keeps it on its screen, in real pixels (the builder rounds
+    // through logical ones and may use another screen's scale).
+    if let Ok(hwnd) = window.hwnd().map(|h| h.0 as isize) {
+        let _ = window
+            .run_on_main_thread(move || crate::windows::fullscreen_frame::attach(hwnd, screen));
+    }
 
     // `.focused(true)` alone can lose to the island that was just clicked: take focus explicitly.
     let _ = window.set_focus();
@@ -291,6 +400,7 @@ pub fn set_open(app: &AppHandle, on: bool) -> AppResult<bool> {
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
+            set_opaque(false);
             // The next fullscreen sync re-applies suppression if a real fullscreen app is up.
             let _ = IslandWindowManager::set_fullscreen_suppressed_animated(&handle, false);
             let _ = handle.emit(MEDIA_FULLSCREEN_CHANGED_EVENT, false);

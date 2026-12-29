@@ -5,9 +5,11 @@ import { isAudible } from '../dynamic-island/visualizer/AudioReactiveEngine';
 import { QUALITY_PROFILES } from '../dynamic-island/visualizer/visualizer-presets';
 import type { ArtworkPalette } from './artworkPalette';
 import { buildScene, type SceneMode } from './fullscreenScenes';
+import type { SilkStyle } from './fullscreenVisualizerPresets';
 import { MusicMotion, WAVES } from './musicMotion';
 import { ResolutionGovernor } from './resolutionGovernor';
 import { SpectrumHistory, type SharedUniforms, type VizScene } from './sceneKit';
+import { NEUTRAL_TUNING, type VizTuning } from './vizTuning';
 
 /** Where the player is on screen, in clip space (-1..1, y up). */
 export interface PlayerLayout {
@@ -100,7 +102,9 @@ export class FullscreenVisualizerEngine {
   private renderer: THREE.WebGLRenderer;
   private canvas: HTMLCanvasElement;
   private mode: SceneMode;
+  private silk: SilkStyle;
   private config: LightingStudioConfig;
+  private tuning: VizTuning;
   private viz: VizScene;
   private music = new MusicMotion();
   private history = new SpectrumHistory();
@@ -131,10 +135,19 @@ export class FullscreenVisualizerEngine {
   private final: THREE.ShaderMaterial;
   private onContextLost: (e: Event) => void;
 
-  constructor(canvas: HTMLCanvasElement, mode: SceneMode, config: LightingStudioConfig, onContextLost?: () => void) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    mode: SceneMode,
+    silk: SilkStyle,
+    config: LightingStudioConfig,
+    onContextLost?: () => void,
+    tuning: VizTuning = NEUTRAL_TUNING
+  ) {
     this.canvas = canvas;
     this.mode = mode;
+    this.silk = silk;
     this.config = config;
+    this.tuning = tuning;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       alpha: false,
@@ -195,7 +208,7 @@ export class FullscreenVisualizerEngine {
     this.passMesh.frustumCulled = false;
     this.passScene.add(this.passMesh);
 
-    this.viz = buildScene(mode, this.uniforms, DETAIL[config.quality]);
+    this.viz = this.build();
     this.onContextLost = (e: Event) => {
       e.preventDefault();
       this.stopLoop();
@@ -257,13 +270,35 @@ export class FullscreenVisualizerEngine {
     this.bloomTargets = [];
   }
 
-  public update(mode: SceneMode, config: LightingStudioConfig) {
-    const rebuild = mode !== this.mode || config.quality !== this.config.quality;
+  private build(): VizScene {
+    const viz = buildScene(this.mode, this.silk, this.uniforms, DETAIL[this.config.quality], this.tuning.ribbons);
+    this.music.tune(this.tuning);
+    viz.tune?.(this.tuning);
+    // A scene with a state of its own needs one before its first picture.
+    viz.update?.(this.music, 0);
+    return viz;
+  }
+
+  public update(mode: SceneMode, silk: SilkStyle, config: LightingStudioConfig, tuning: VizTuning = this.tuning) {
+    const rebuild =
+      mode !== this.mode || (mode === 'satin' && silk !== this.silk) || config.quality !== this.config.quality ||
+      ((mode === 'satin' || mode === 'silk') && tuning.ribbons !== this.tuning.ribbons);
     this.mode = mode;
+    this.silk = silk;
     this.config = config;
-    if (!rebuild) return;
+    this.tuning = tuning;
+    if (!rebuild) {
+      this.music.tune(tuning);
+      this.viz.tune?.(tuning);
+      // A still screen shows what was changed.
+      if (!this.pacer.pending) {
+        this.step(0);
+        this.render();
+      }
+      return;
+    }
     this.viz.dispose();
-    this.viz = buildScene(mode, this.uniforms, DETAIL[config.quality]);
+    this.viz = this.build();
     this.governor.reset();
     this.fit();
     // A paused screen still shows the new scene.
@@ -285,10 +320,10 @@ export class FullscreenVisualizerEngine {
     this.layout = layout;
   }
 
-  public setAudioFrame(frame: AudioSpectrumFrame | undefined, isPlaying: boolean) {
-    const now = performance.now();
-    const dt = Math.min(0.1, (now - this.lastHeard) / 1000);
-    this.lastHeard = now;
+  /** `at`: when the frame was captured. */
+  public setAudioFrame(frame: AudioSpectrumFrame | undefined, isPlaying: boolean, at = performance.now()) {
+    const dt = Math.max(0, Math.min(0.1, (at - this.lastHeard) / 1000));
+    this.lastHeard = at;
     this.music.setSensitivity(this.config.audio_sensitivity ?? 1);
     this.music.hear(frame, isAudible(frame, isPlaying, this.config), dt);
   }
@@ -310,7 +345,7 @@ export class FullscreenVisualizerEngine {
   }
 
   private tick = (now: number) => {
-    const frame = 1000 / Math.max(15, Math.min(120, this.config.fps_limit || 60));
+    const frame = 1000 / Math.max(15, Math.min(240, this.config.fps_limit || 60));
     const gap = Math.max(0, now - this.lastRender);
     this.pacer.requestTick(this.tick, now, frame);
     this.lastRender = now;
@@ -323,7 +358,7 @@ export class FullscreenVisualizerEngine {
     const { music, uniforms: u } = this;
     music.step(dt);
     this.time += dt;
-    this.history.step(music.bands, dt, this.viz.rows);
+    this.history.step(music.bands, dt, this.viz.rows * (this.viz.paced ? this.tuning.speed : 1));
 
     u.uTime.value = this.time;
     u.uTravel.value = music.travel;
@@ -337,7 +372,7 @@ export class FullscreenVisualizerEngine {
     u.uHat.value = music.hat;
     u.uMelody.value = music.melody;
     (u.uWaves.value as THREE.Vector2[]).forEach((w, i) => w.set(music.waveAge[i], music.waveStrength[i]));
-    u.uMove.value = 0.8 + this.config.distortion * 0.5;
+    u.uMove.value = (0.8 + this.config.distortion * 0.5) * this.tuning.amplitude;
     u.uHead.value = this.history.head;
     u.uScroll.value = this.history.scroll;
 
@@ -354,6 +389,7 @@ export class FullscreenVisualizerEngine {
       if (r.x > 5 || x > 5) r.set(x, y, w, h);
       else r.lerp(new THREE.Vector4(x, y, w, h), glide);
     });
+    this.viz.update?.(music, dt);
   }
 
   private pass(material: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) {
@@ -387,8 +423,8 @@ export class FullscreenVisualizerEngine {
     const f = this.final.uniforms;
     f.uTex.value = target.texture;
     f.uBloomTex.value = bloomTargets[0].texture;
-    f.uBloom.value = viz.bloom * (0.35 + this.config.glow_intensity * 0.65) * 0.5;
-    const quiet = this.layout.reading ? Math.max(viz.quiet, 0.84) : viz.quiet;
+    f.uBloom.value = viz.bloom * (0.35 + this.config.glow_intensity * 0.65) * 0.5 * this.tuning.glow;
+    const quiet = Math.min(0.96, (this.layout.reading ? Math.max(viz.quiet, 0.84) : viz.quiet) * this.tuning.shield);
     f.uQuiet.value += (quiet - f.uQuiet.value) * 0.08;
     this.pass(this.final, null);
   }

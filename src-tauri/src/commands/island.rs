@@ -555,6 +555,17 @@ pub async fn set_audio_spectrum_subscribed(window: tauri::WebviewWindow, subscri
     Ok(())
 }
 
+/// Hands the calling page its shared spectrum memory. False: the page has to listen to
+/// `audio:spectrum` instead (old WebView2 runtime).
+#[tauri::command]
+pub async fn attach_audio_spectrum_buffer(window: tauri::WebviewWindow) -> AppResult<bool> {
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || crate::platform::spectrum_buffer::attach(&window))
+            .await
+            .unwrap_or(false),
+    )
+}
+
 /// Turns the lens off: pauses the background capture worker and restores screenshot visibility.
 #[tauri::command]
 pub async fn release_island_backdrop(app: AppHandle) -> AppResult<()> {
@@ -715,6 +726,13 @@ pub async fn island_hide_temporarily(app: AppHandle, duration_ms: u32) -> AppRes
 #[tauri::command]
 pub async fn set_media_fullscreen(app: AppHandle, on: bool) -> AppResult<bool> {
     crate::windows::media_fullscreen::set_open(&app, on)
+}
+
+/// The fullscreen player starts to fade out (its window closes when that is done).
+#[tauri::command]
+pub async fn media_fullscreen_leaving() -> AppResult<()> {
+    crate::windows::media_fullscreen::leaving();
+    Ok(())
 }
 
 /// Manual restore before the deadline (cancels it). Returns false when nothing was hidden.

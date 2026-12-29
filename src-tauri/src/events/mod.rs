@@ -105,9 +105,50 @@ fn is_window_audio_subscribed(window_label: &str) -> bool {
         .unwrap_or(true)
 }
 
-pub fn fullscreen_player_visible(app: &AppHandle) -> bool {
-    app.get_webview_window("media-fullscreen")
+/// A window that is on screen, asked of Windows directly. `WebviewWindow::is_visible` waits for
+/// the main thread to answer, and the capture loop asks several times per frame.
+#[cfg(target_os = "windows")]
+pub fn visible_hwnd(app: &AppHandle, label: &'static str) -> Option<isize> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible};
+
+    static HANDLES: Mutex<Vec<(&'static str, isize)>> = Mutex::new(Vec::new());
+    let mut handles = HANDLES.lock().unwrap_or_else(|e| e.into_inner());
+    // A lookup in Tauri's own list: no message to the main thread.
+    let Some(window) = app.get_webview_window(label) else {
+        handles.retain(|(l, _)| *l != label);
+        return None;
+    };
+    let as_hwnd = |raw: isize| HWND(raw as *mut std::ffi::c_void);
+    let known = handles.iter().find(|(l, _)| *l == label).map(|(_, h)| *h);
+    // SAFETY: both calls accept any handle value.
+    let hwnd = match known.filter(|h| unsafe { IsWindow(Some(as_hwnd(*h))).as_bool() }) {
+        Some(h) => h,
+        None => {
+            handles.retain(|(l, _)| *l != label);
+            // The main thread may be waiting for this list: do not hold it while asking.
+            drop(handles);
+            let h = window.hwnd().ok()?.0 as isize;
+            HANDLES.lock().unwrap_or_else(|e| e.into_inner()).push((label, h));
+            h
+        }
+    };
+    unsafe { IsWindowVisible(as_hwnd(hwnd)).as_bool() }.then_some(hwnd)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn visible_hwnd(app: &AppHandle, label: &'static str) -> Option<isize> {
+    app.get_webview_window(label)
         .is_some_and(|w| w.is_visible().unwrap_or(false))
+        .then_some(0)
+}
+
+fn window_visible(app: &AppHandle, label: &'static str) -> bool {
+    visible_hwnd(app, label).is_some()
+}
+
+pub fn fullscreen_player_visible(app: &AppHandle) -> bool {
+    window_visible(app, "media-fullscreen")
 }
 
 /// Returns true when at least one non-dormant, visible window actually wants audio-reactive visuals.
@@ -119,50 +160,43 @@ pub fn has_active_audio_consumers(app: &AppHandle) -> bool {
     }
     if !crate::platform::webview_power::is_main_dormant()
         && is_window_audio_subscribed("main")
+        && window_visible(app, "main")
     {
-        if let Some(main) = app.get_webview_window("main") {
-            if main.is_visible().unwrap_or(false) {
-                return true;
-            }
-        }
+        return true;
     }
-    if is_window_audio_subscribed("media-fullscreen") {
-        if let Some(fs) = app.get_webview_window("media-fullscreen") {
-            if fs.is_visible().unwrap_or(false) {
-                return true;
-            }
-        }
+    is_window_audio_subscribed("media-fullscreen") && fullscreen_player_visible(app)
+}
+
+/// Hands a frame to one page: through its shared memory, or as an event when it has none.
+/// Only the fullscreen player reads the raw levels.
+fn send_audio_spectrum(app: &AppHandle, label: &str, frame: &AudioSpectrumFrame) {
+    let levels = label == "media-fullscreen";
+    if crate::platform::spectrum_buffer::write(label, frame, levels) {
+        return;
     }
-    false
+    let mut payload = quantized_spectrum(frame);
+    if !levels {
+        payload.levels.clear();
+    }
+    let _ = app.emit_to(label, EVENT_AUDIO_SPECTRUM, &payload);
 }
 
 pub fn emit_audio_spectrum(app: &AppHandle, frame: &AudioSpectrumFrame) {
-    let mut payload = quantized_spectrum(frame);
-    // Only the fullscreen player reads the raw levels.
-    let levels = std::mem::take(&mut payload.levels);
     if crate::windows::island_window::IslandWindowManager::is_overlay_actively_visible()
         && is_window_audio_subscribed(crate::windows::island_window::DYNAMIC_ISLAND_LABEL)
     {
-        let _ = app.emit_to(
-            crate::windows::island_window::DYNAMIC_ISLAND_LABEL,
-            EVENT_AUDIO_SPECTRUM,
-            &payload,
-        );
+        send_audio_spectrum(app, crate::windows::island_window::DYNAMIC_ISLAND_LABEL, frame);
     }
     if !crate::platform::webview_power::is_main_dormant()
         && is_window_audio_subscribed("main")
+        && window_visible(app, "main")
+        // Nobody sees the previews behind the player, but they would redraw for every frame.
+        && !crate::windows::media_fullscreen::covers_studio(app)
     {
-        if let Some(main) = app.get_webview_window("main") {
-            if main.is_visible().unwrap_or(false) {
-                let _ = app.emit_to("main", EVENT_AUDIO_SPECTRUM, &payload);
-            }
-        }
+        send_audio_spectrum(app, "main", frame);
     }
-    if let Some(fs) = app.get_webview_window("media-fullscreen") {
-        if fs.is_visible().unwrap_or(false) {
-            payload.levels = levels;
-            let _ = app.emit_to("media-fullscreen", EVENT_AUDIO_SPECTRUM, &payload);
-        }
+    if fullscreen_player_visible(app) {
+        send_audio_spectrum(app, "media-fullscreen", frame);
     }
 }
 
